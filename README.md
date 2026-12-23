@@ -134,12 +134,12 @@ phone, Safari, and the deployed site.
    your group and share its invite link.
 
 **About the Bun runtime.** On Vercel it's in beta, and has no automatic source maps (server errors point at built code) or bytecode caching
-(cold starts can be slower). To go back to Node, remove `bunVersion` from `vercel.json` and `--bun` from the scripts in `package.json`.
+(cold starts can be slower). To go back to Node, remove `bunVersion` and `buildCommand` from `vercel.json`, and `--bun` from the scripts in `package.json`.
 Don't set `engines.node` in `package.json` or `runtime` in `src/proxy.ts`: Vercel's Bun runtime doesn't allow either.
 
-`bunVersion` only covers the running app. `installCommand` pins the Bun that installs packages, because the one on Vercel's build machines
-may be 1.3, which can't read `bun.lock`. The build itself still runs on that machine's Bun. When you update `packageManager` in
-`package.json`, update `installCommand` too.
+`bunVersion` only covers the running app. `installCommand` and `buildCommand` pin the Bun that installs packages and builds the app,
+because the one on Vercel's build machines may be 1.3, which can't read `bun.lock` and doesn't fully support Next.js's Cache Components.
+When you update `packageManager` in `package.json`, update both commands too.
 
 ## Upgrading from the single-group version
 
