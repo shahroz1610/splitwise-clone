@@ -1,0 +1,3 @@
+[test]
+# Unit tests only. They live next to the code they cover.
+root = "./src"
