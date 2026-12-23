@@ -33,21 +33,23 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["replace the invite code", () => ["POST", "/invite", {}]],
 ];
 
+/** The answer has to match, to the byte, the one for a group that was never there and for something that isn't an id. */
+async function expectNoSuchGroup(user: User, group: Group, [method, path, body]: Request) {
+  const reply = await user.send(method, group.path(path), body);
+  expect(reply.status).toBe(404);
+  for (const id of [NO_SUCH_ID, "nonsense"]) {
+    const missing = await user.send(method, `/api/groups/${id}${path}`, body);
+    expect({ status: missing.status, text: missing.text }).toEqual({ status: 404, text: reply.text });
+  }
+}
+
 describe("someone else's group", () => {
   test.each(ROUTES)("can't %s, and it looks like the group doesn't exist", async (_name, request) => {
     const world = await twoGroups();
     const { mallory, target } = world;
     const before = await groupRows(target.id);
-    const [method, path, body] = request(world);
-
-    const foreign = await mallory.send(method, target.path(path), body);
-    expect(foreign.status).toBe(404);
-    // Same answer, to the byte, for a group that was never there and for something that isn't an id.
-    for (const id of [NO_SUCH_ID, "nonsense"]) {
-      const missing = await mallory.send(method, `/api/groups/${id}${path}`, body);
-      expect({ status: missing.status, text: missing.text }).toEqual({ status: 404, text: foreign.text });
-    }
-    await expectSignedOut(target, [method, path, body]);
+    await expectNoSuchGroup(mallory, target, request(world));
+    await expectSignedOut(target, request(world));
     expect(await groupRows(target.id)).toEqual(before);
   });
 
@@ -55,6 +57,20 @@ describe("someone else's group", () => {
     const { mallory, own } = await twoGroups();
     const { groups } = await mallory.must("GET", "/api/groups");
     expect(groups.map((g: { id: string }) => g.id)).toEqual([own.id]);
+  });
+});
+
+describe("a group I was archived in", () => {
+  test.each(ROUTES)("can't %s, and it looks like the group doesn't exist", async (_name, request) => {
+    const world = await twoGroups();
+    const { mallory, olivia, target } = world;
+    await mallory.must("POST", "/api/join", { code: await target.inviteCode(), name: "Former" });
+    const { viewer } = await target.state(mallory);
+    await olivia.must("PATCH", target.path(`/members/${viewer.member_id}`), { archived: true });
+
+    const before = await groupRows(target.id);
+    await expectNoSuchGroup(mallory, target, request(world));
+    expect(await groupRows(target.id)).toEqual(before);
   });
 });
 

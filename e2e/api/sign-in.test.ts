@@ -19,6 +19,16 @@ function writeSession(user: Client, cookie: string, session: Session) {
   user.cookies.set(cookie, `base64-${Buffer.from(JSON.stringify(session)).toString("base64url")}`);
 }
 
+/** Ask the Auth server itself for a new session, as someone who copied the refresh token would. */
+async function refresh(session: Session) {
+  const res = await fetch(`${stack.apiUrl}/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { apikey: stack.anonKey, "content-type": "application/json" },
+    body: JSON.stringify({ refresh_token: session.refresh_token }),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
 describe("email", () => {
   test("a new account works once its emailed code is entered, and the invite still opens", async () => {
     const code = await (await newGroup(await newUser("Anna"), { name: "Flat" })).inviteCode();
@@ -56,11 +66,14 @@ describe("email", () => {
     expect(renewed.refresh_token).not.toBe(old.data.refresh_token);
   });
 
-  test("signing out ends the session", async () => {
+  test("signing out ends the session, also for a copy of it", async () => {
     const anna = await newUser("Anna");
     await anna.must("GET", "/api/groups");
+    const copy = readSession(anna).data;
     await anna.must("POST", "/auth/signout");
     expect((await anna.send("GET", "/api/groups")).status).toBe(401);
+    // The copied access token can stay valid until it expires, but it can't be renewed.
+    expect(await refresh(copy)).toMatchObject({ status: 400, data: { error_code: "refresh_token_not_found" } });
   });
 });
 
