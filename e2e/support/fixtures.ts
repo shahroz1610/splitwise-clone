@@ -1,0 +1,121 @@
+import { randomUUID } from "node:crypto";
+import { authAdmin } from "../../scripts/auth-admin";
+import { LOCAL_PASSCODE, parseStack, SetupError, STACK_ENV } from "../../scripts/local-stack";
+import type { GroupState, SplitType } from "../../src/lib/types";
+import { Client } from "./client";
+
+const status = process.env[STACK_ENV];
+if (!status) throw new SetupError("Run these through `bun run test:api`, `test:browser` or `test:e2e`: they need the app and the local stack.");
+export const stack = parseStack(status);
+
+export const PASSWORD = "password123";
+export const PASSCODE = LOCAL_PASSCODE;
+/** Well formed, but nothing has this id. */
+export const NO_SUCH_ID = "11111111-1111-4111-8111-111111111111";
+
+/** Different on every run, so tests never meet each other's data or the seeded demo groups. */
+export const uniqueEmail = (name: string) => `${name.toLowerCase()}-${randomUUID().slice(0, 13)}@example.com`;
+
+export class User extends Client {
+  constructor(
+    readonly name: string,
+    readonly email: string,
+  ) {
+    super();
+  }
+
+  signIn(password = PASSWORD) {
+    return this.must("POST", "/auth/email/login", { email: this.email, password });
+  }
+}
+
+/** A new, confirmed account. */
+export async function createAccount(name: string) {
+  const user = new User(name, uniqueEmail(name));
+  if (!(await authAdmin(stack).createUser({ name, email: user.email, password: PASSWORD }))) throw new Error(`${user.email} already exists`);
+  return user;
+}
+
+/** A new account, signed in. */
+export async function newUser(name: string) {
+  const user = await createAccount(name);
+  await user.signIn();
+  return user;
+}
+
+export class Group {
+  constructor(
+    readonly id: string,
+    readonly name: string,
+    readonly owner: User,
+    /** Member ids by name. */
+    readonly people: Record<string, string>,
+  ) {}
+
+  /** API path inside this group. */
+  path(rest: string) {
+    return `/api/groups/${this.id}${rest}`;
+  }
+
+  state(as: Client = this.owner): Promise<GroupState> {
+    return as.must("GET", this.path("/state"));
+  }
+
+  async inviteCode(): Promise<string> {
+    return (await this.owner.must("GET", this.path("/invite"))).invite_code;
+  }
+
+  /** Have someone join by claiming the person with this name. */
+  async join(user: User, claim: string) {
+    await user.must("POST", "/api/join", { code: await this.inviteCode(), member_id: this.people[claim] });
+  }
+
+  async addExpense(e: Parameters<typeof expense>[0]): Promise<string> {
+    return (await this.owner.must("POST", this.path("/expenses"), expense(e))).id;
+  }
+
+  async addPayment(from: string, to: string, cents: number): Promise<string> {
+    return (await this.owner.must("POST", this.path("/payments"), payment(from, to, cents))).id;
+  }
+}
+
+/** A new group owned by `owner`, with extra people who haven't joined. */
+export async function newGroup(owner: User, { name = "Trip", currency = "USD", people = [] as string[] } = {}) {
+  const { id } = await owner.must("POST", "/api/groups", { name, currency, member_name: owner.name, passcode: PASSCODE });
+  const group = new Group(id, name, owner, {});
+  // One at a time, so they're listed in this order.
+  for (const person of people) await owner.must("POST", group.path("/members"), { name: person });
+  for (const m of (await group.state()).members) group.people[m.name] = m.id;
+  return group;
+}
+
+/** Request body for an expense. `among` is who shares it, with what was typed next to them (unused for "equal"). */
+export function expense({
+  paidBy,
+  among,
+  cents = 1000,
+  split = "equal",
+  description = "Dinner",
+}: {
+  paidBy: string;
+  among: string[] | Record<string, number>;
+  cents?: number;
+  split?: SplitType;
+  description?: string;
+}) {
+  const entries = Array.isArray(among) ? among.map((id) => [id, 0] as const) : Object.entries(among);
+  return {
+    description,
+    amount_cents: cents,
+    paid_by: paidBy,
+    category: "food",
+    split_type: split,
+    expense_date: "2026-06-01",
+    notes: null,
+    entries: entries.map(([member_id, value]) => ({ member_id, value })),
+  };
+}
+
+export function payment(from: string, to: string, cents = 100) {
+  return { from_member: from, to_member: to, amount_cents: cents, payment_date: "2026-06-02", note: null };
+}

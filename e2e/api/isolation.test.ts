@@ -1,0 +1,138 @@
+import { describe, expect, test } from "bun:test";
+import { Client } from "../support/client";
+import { groupRows, userId } from "../support/database";
+import { expense, newGroup, newUser, NO_SUCH_ID, payment, type Group, type User } from "../support/fixtures";
+
+/** Mallory has a group of her own and tries to get at Olivia's. */
+async function twoGroups() {
+  const [mallory, olivia] = await Promise.all([newUser("Mallory"), newUser("Olivia")]);
+  const [own, target] = await Promise.all([
+    newGroup(mallory, { name: "Own", people: ["Mike"] }),
+    newGroup(olivia, { name: "Target", people: ["Oscar", "Spare"] }),
+  ]);
+  const expenseId = await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Olivia, target.people.Oscar] });
+  const paymentId = await target.addPayment(target.people.Oscar, target.people.Olivia, 100);
+  return { mallory, olivia, own, target, expenseId, paymentId };
+}
+type World = Awaited<ReturnType<typeof twoGroups>>;
+type Request = [method: string, path: string, body?: unknown];
+
+const expectSignedOut = async (group: Group, [method, path, body]: Request) =>
+  expect((await new Client().send(method, group.path(path), body)).status).toBe(401);
+
+/** Every route of a group, called the way one of its members would. */
+const ROUTES: [name: string, (w: World) => Request][] = [
+  ["read the group", () => ["GET", "/state"]],
+  ["add an expense", ({ target: { people: p } }) => ["POST", "/expenses", expense({ paidBy: p.Olivia, among: [p.Oscar] })]],
+  ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
+  ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
+  ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
+  ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+  ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
+  ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
+  ["archive a person", ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
+  ["delete a person", ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
+  ["change the settings", () => ["PATCH", "/settings", { group_name: "Changed" }]],
+  ["read the invite code", () => ["GET", "/invite"]],
+  ["replace the invite code", () => ["POST", "/invite", {}]],
+];
+
+describe("someone else's group", () => {
+  test.each(ROUTES)("can't %s, and it looks like the group doesn't exist", async (_name, request) => {
+    const world = await twoGroups();
+    const { mallory, target } = world;
+    const before = await groupRows(target.id);
+    const [method, path, body] = request(world);
+
+    const foreign = await mallory.send(method, target.path(path), body);
+    expect(foreign.status).toBe(404);
+    // Same answer, to the byte, for a group that was never there and for something that isn't an id.
+    for (const id of [NO_SUCH_ID, "nonsense"]) {
+      const missing = await mallory.send(method, `/api/groups/${id}${path}`, body);
+      expect({ status: missing.status, text: missing.text }).toEqual({ status: 404, text: foreign.text });
+    }
+    await expectSignedOut(target, [method, path, body]);
+    expect(await groupRows(target.id)).toEqual(before);
+  });
+
+  test("isn't in the group list", async () => {
+    const { mallory, own } = await twoGroups();
+    const { groups } = await mallory.must("GET", "/api/groups");
+    expect(groups.map((g: { id: string }) => g.id)).toEqual([own.id]);
+  });
+});
+
+describe("someone else's ids, sent through my own group", () => {
+  /** What Mallory sends to her own group, and the answer she should get. */
+  const ATTEMPTS: [name: string, status: number, (w: World, ownExpense: string) => Request][] = [
+    ["edit their expense", 404, ({ own: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Mallory, among: [p.Mallory] })]],
+    ["delete their expense", 404, ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
+    ["delete their payment", 404, ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+    ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
+    ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
+    ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
+    ["add an expense they paid", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    ["add an expense they share", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Olivia] })]],
+    ["make them the payer of my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    ["add them to my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Oscar] })]],
+    ["record a payment to them", 400, ({ own, target }) => ["POST", "/payments", payment(own.people.Mallory, target.people.Olivia)]],
+    ["record a payment from them", 400, ({ own, target }) => ["POST", "/payments", payment(target.people.Olivia, own.people.Mallory)]],
+    ["record a payment between them", 400, ({ target }) => ["POST", "/payments", payment(target.people.Oscar, target.people.Olivia)]],
+  ];
+
+  test.each(ATTEMPTS)("can't %s (%i)", async (_name, status, request) => {
+    const world = await twoGroups();
+    const { mallory, own, target } = world;
+    const ownExpense = await own.addExpense({ paidBy: own.people.Mallory, among: [own.people.Mallory] });
+    const before = await Promise.all([groupRows(target.id), groupRows(own.id)]);
+
+    const [method, path, body] = request(world, ownExpense);
+    const reply = await mallory.send(method, own.path(path), body);
+
+    expect(reply.status, reply.text).toBe(status);
+    expect(await Promise.all([groupRows(target.id), groupRows(own.id)])).toEqual(before);
+  });
+
+  test("a group id in the body is ignored", async () => {
+    const { mallory, own, target } = await twoGroups();
+    const before = await groupRows(target.id);
+    const body = { ...expense({ paidBy: own.people.Mallory, among: [own.people.Mallory] }), group_id: target.id, p_group_id: target.id };
+    const { id } = await mallory.must("POST", own.path("/expenses"), body);
+    expect((await own.state()).expenses.map((e) => e.id)).toEqual([id]);
+    expect(await groupRows(target.id)).toEqual(before);
+  });
+});
+
+describe("what the browser is sent", () => {
+  test("one group's data has nothing from another", async () => {
+    const { mallory, own, target, expenseId, paymentId } = await twoGroups();
+    const { text } = await mallory.send("GET", own.path("/state"));
+    for (const id of [target.id, expenseId, paymentId, ...Object.values(target.people)]) expect(text).not.toContain(id);
+  });
+
+  test("never an account id", async () => {
+    const olivia = await newUser("Olivia");
+    const group = await newGroup(olivia, { people: ["Pat"] });
+    const pat = await newUser("Pat");
+    const code = await group.inviteCode();
+    const check = (user: User) => user.send("POST", "/api/join/check", { code });
+
+    const replies = [await check(pat)];
+    await group.join(pat, "Pat");
+    replies.push(
+      await check(pat),
+      await pat.send("GET", group.path("/state")),
+      await pat.send("GET", "/api/groups"),
+      await olivia.send("POST", group.path("/members"), { name: "New" }),
+    );
+    const ids = await Promise.all([userId(olivia.email), userId(pat.email)]);
+    for (const { status, text } of replies) {
+      expect(status).toBe(200);
+      for (const secret of [...ids, "auth_user_id"]) expect(text).not.toContain(secret);
+    }
+  });
+
+  test.each(["/api/state", "/api/expenses", "/api/payments", "/api/members", "/api/settings"])("the single-group route %s is gone", async (path) => {
+    expect((await new Client().send("GET", path)).status).toBe(404);
+  });
+});

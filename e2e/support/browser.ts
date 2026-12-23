@@ -1,0 +1,39 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { BASE_URL } from "./app";
+import type { User } from "./fixtures";
+
+/** Every page starts with the install banner dismissed: Chrome decides for itself when to offer it. */
+export const test = base.extend({
+  context: async ({ context }, provide) => {
+    await context.addInitScript(() => localStorage.setItem("splitwisely-install-dismissed", "1"));
+    await provide(context);
+  },
+});
+export { expect };
+
+/**
+ * For tests that hold back or fail a request, with `test.use(INTERCEPT)`. Once the app's service worker takes over, which
+ * can happen at any moment after loading, requests go around `page.route`.
+ */
+export const INTERCEPT = { serviceWorkers: "block" } as const;
+
+/** Give the browser this user's session, for tests that aren't about signing in. */
+export async function signInAs(page: Page, user: User) {
+  await page.context().addCookies([...user.cookies].map(([name, value]) => ({ name, value, url: BASE_URL })));
+}
+
+export async function fillSignIn(page: Page, email: string, password: string) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submit(page, "Sign in").click();
+}
+
+/** The form's own button. The tabs above it have the same names. */
+export const submit = (page: Page, name: string) => page.locator("form").getByRole("button", { name, exact: true });
+
+const nav = (page: Page) => page.getByRole("navigation", { name: "Primary" });
+export const openTab = (page: Page, name: string) => nav(page).getByRole("button", { name }).click();
+export const expectTab = (page: Page, name: string) => expect(nav(page).locator("[aria-current=page]")).toHaveText(name);
+
+/** One of the figures at the top of a group. */
+export const stat = (page: Page, label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::p[1]");

@@ -1,0 +1,82 @@
+import { expect, fillSignIn, INTERCEPT, signInAs, test } from "../support/browser";
+import { createAccount, newGroup, newUser, PASSWORD } from "../support/fixtures";
+
+const signOutButton = { name: "Sign out" };
+
+async function secretHouse() {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "SecretHouse", people: ["Ben"] });
+  await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "SecretDinner" });
+  return { anna, group };
+}
+
+test("Back after signing out shows the sign-in screen, not the group", async ({ page }) => {
+  const { anna, group } = await secretHouse();
+  await signInAs(page, anna);
+  await page.goto("/");
+  await page.getByRole("link", { name: /SecretHouse/ }).click();
+  await expect(page.getByText("SecretDinner")).toBeVisible();
+  // Runs again if the frozen page is restored, and remembers whether it was hidden at that point.
+  await page.evaluate(() => {
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) sessionStorage.setItem("restored", getComputedStyle(document.documentElement).display);
+    });
+  });
+  await page.getByRole("button", signOutButton).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(`/groups/${group.id}`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByText(/Secret/)).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("restored"))).toBe("none");
+});
+
+test("the same after opening the group by its address", async ({ page }) => {
+  const { anna, group } = await secretHouse();
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await expect(page.getByText("SecretDinner")).toBeVisible();
+  await page.getByRole("button", signOutButton).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(`/groups/${group.id}`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByText(/Secret/)).toHaveCount(0);
+});
+
+test("the next person to sign in sees nothing of the last one", async ({ page }) => {
+  const { anna, group } = await secretHouse();
+  const ben = await createAccount("Ben");
+  await signInAs(page, anna);
+  await page.goto("/");
+  await page.getByRole("link", { name: /SecretHouse/ }).click();
+  await expect(page.getByText("SecretDinner")).toBeVisible();
+  // The session ends without the Sign out button, as when it expires.
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await fillSignIn(page, ben.email, PASSWORD);
+  await expect(page.getByText("Group not found")).toBeVisible();
+  await expect(page).toHaveURL(`/groups/${group.id}`);
+  expect(await page.content()).not.toContain("Secret");
+});
+
+test.describe("without a connection", () => {
+  test.use(INTERCEPT);
+
+  test("a sign-out that fails says so", async ({ page }) => {
+    const { anna, group } = await secretHouse();
+    await signInAs(page, anna);
+    const failed = page.getByRole("alert").filter({ hasText: "you're still signed in" });
+    for (const path of ["/", `/groups/${group.id}`]) {
+      await page.goto(path);
+      await expect(page.getByText("SecretHouse")).toBeVisible();
+      await page.route("**/auth/signout", (route) => route.abort());
+      await page.getByRole("button", signOutButton).click();
+      await expect(failed).toBeVisible();
+      await page.unroute("**/auth/signout");
+    }
+    await page.getByRole("button", signOutButton).click();
+    await expect(page.getByLabel("Email")).toBeVisible();
+  });
+});

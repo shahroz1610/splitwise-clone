@@ -75,16 +75,66 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
    Open http://localhost:3000, create an account (or continue with Google), and create a group with the passcode. Then add
    the others in **People** (they can claim their entry when they join) and send them the invite link from **Settings**.
 
-   Bun installs packages, type-checks and runs the unit tests: `bun run typecheck` and `bun test`. Use the version in
-   `package.json` or newer; 1.3 can't read `bun.lock` and has no type checker. Next.js itself still runs on Node.
+Bun is the package manager, type checker (`bun run typecheck`), test runner (`bun test`) and the runtime for Next.js. Use the
+version in `package.json` or newer; 1.3 can't read `bun.lock` and has no type checker.
+
+To try the app without a Supabase project, use the local one below.
+
+## Local database and tests
+
+You need [Docker](https://docs.docker.com/get-docker/) running, and Node 22 or newer for Playwright. Nothing here uses `.env.local`: the
+address and keys come from the local Supabase stack each time, and every command refuses to run if that address isn't on this computer.
+
+```bash
+bun install
+bun run db:start     # Postgres, Auth and a test mailbox in Docker, with the migrations applied
+bun run db:seed      # demo users and groups; safe to run again
+bun run dev:local    # the app on http://localhost:3000, using the local database
+```
+
+| Sign in as | Password | In |
+| --- | --- | --- |
+| `anna@example.com` | `splitwisely-local` | Flat 12 (EUR) and Goa trip (INR) |
+| `ben@example.com` | `splitwisely-local` | Flat 12 |
+| `carla@example.com` | `splitwisely-local` | Goa trip |
+
+These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
+at http://127.0.0.1:54324. `bun run db:reset` deletes everything local and seeds it again; `bun run db:stop` stops Docker and keeps the data.
+
+**Tests**
+
+```bash
+bun test                                          # unit tests, no Docker needed
+bunx playwright install chromium --no-shell       # once, for the browser tests
+bun run test:e2e                                  # builds the app, then runs both suites below on it
+bun run test:api                                  # API and database rules, with bun test
+bun run test:browser                              # phone-sized Chromium, with Playwright
+```
+
+The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
+make stays in the local database until `db:reset`. They run the app on port 3100. To run a few of them:
+`bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
+
+Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
+phone, Safari, and the deployed site.
 
 ## Deploy to Vercel
+
+[`vercel.json`](vercel.json) runs the app on Bun and installs packages exactly as `bun.lock` says.
 
 1. Push this folder to a Git repo and import it in Vercel (framework preset: Next.js — no extra config needed).
 2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `GROUP_PASSCODE` under
    **Project → Settings → Environment Variables**.
 3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
    your group and share its invite link.
+
+**About the Bun runtime.** On Vercel it's in beta, and has no automatic source maps (server errors point at built code) or bytecode caching
+(cold starts can be slower). To go back to Node, remove `bunVersion` from `vercel.json` and `--bun` from the scripts in `package.json`.
+Don't set `engines.node` in `package.json` or `runtime` in `src/proxy.ts`: Vercel's Bun runtime doesn't allow either.
+
+`bunVersion` only covers the running app. `installCommand` pins the Bun that installs packages, because the one on Vercel's build machines
+may be 1.3, which can't read `bun.lock`. The build itself still runs on that machine's Bun. When you update `packageManager` in
+`package.json`, update `installCommand` too.
 
 ## Upgrading from the single-group version
 
@@ -93,7 +143,10 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 1. **Check that the new version builds**: `bun install --frozen-lockfile && bun run build` must finish without an
    error. If it stops with a security warning about Next.js, sort that out first. Once 004 is applied the old version is no
    use, so you need a new one ready to deploy.
-2. **Take a backup.** Free Supabase projects have no downloadable backups, so make one yourself. This needs Docker.
+2. **Check that it builds on Vercel too**: push the branch and open the build log of its preview deployment. It should show
+   `bun install` 1.4 or newer and finish without errors. In **Project → Settings → Build and Deployment**, check that no Install Command
+   override is saved.
+3. **Take a backup.** Free Supabase projects have no downloadable backups, so make one yourself. This needs Docker.
    Copy the **Session pooler** connection string from **Connect** in the Supabase dashboard; the direct one often works only
    over IPv6. Put your database password in it, with special characters percent-encoded (`@` is `%40`, `#` is `%23`, `/` is `%2F`):
    ```bash
@@ -102,7 +155,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
    ```
    Check that `backup-data.sql` has your expenses in it, and keep both files out of Git. Sign-in accounts live in
    Supabase Auth, which 004 doesn't touch, so they aren't included.
-3. **Check the members table** in the SQL editor:
+4. **Check the members table** in the SQL editor:
    ```sql
    select conname from pg_constraint where conrelid = 'members'::regclass and contype = 'u';
    ```
@@ -141,6 +194,8 @@ src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/money.ts             parsing and formatting amounts
 src/lib/*.test.ts            unit tests (bun test)
+scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
+e2e/                         API, database and browser tests, and the script that runs them
 src/proxy.ts                 refreshes the Supabase Auth session cookie on API requests
 src/app/auth/                email sign-in, confirmation, password reset, Google sign-in, sign-out
 src/lib/server/              Supabase clients, group access checks, invites, validation, data loading
