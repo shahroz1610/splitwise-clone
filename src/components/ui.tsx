@@ -10,12 +10,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
-export function Button({
-  variant = "secondary",
-  size = "md",
-  className,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
+export function Button({ variant = "secondary", size = "md", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
   return (
     <button
       {...props}
@@ -41,7 +36,9 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
 
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...props} className={cx(inputClass, "appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-8", className)}
+    <select
+      {...props}
+      className={cx(inputClass, "appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-8", className)}
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -135,15 +132,17 @@ export function Modal({
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the dialog, see above */}
       <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
       <div
-        className={cx(
-          "relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-border bg-surface shadow-xl sm:rounded-2xl",
-          wide ? "sm:max-w-xl" : "sm:max-w-md",
-        )}
+        className={cx("relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-border bg-surface shadow-xl sm:rounded-2xl", wide ? "sm:max-w-xl" : "sm:max-w-md")}
       >
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border sm:hidden" aria-hidden />
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <h2 className="text-base font-semibold">{title}</h2>
-          <button type="button" onClick={onClose} className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label="Close">
+          <button
+            type="button"
+            onClick={onClose}
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg"
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>

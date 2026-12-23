@@ -72,6 +72,9 @@ test("rejects other bad input", () => {
   expect(error(1000, "exact", [-1, 11])).toMatch(/negative/);
   expect(error(1000, "percent", [50, 40])).toMatch(/90%/);
   expect(error(1000, "shares", [0, 0])).toMatch(/at least one person a share/);
-  const twice = computeSplits(1000, "equal", [{ member_id: "a", value: 0 }, { member_id: "a", value: 0 }]);
+  const twice = computeSplits(1000, "equal", [
+    { member_id: "a", value: 0 },
+    { member_id: "a", value: 0 },
+  ]);
   expect(twice.ok).toBe(false);
 });

@@ -12,11 +12,7 @@ export interface SettlePrefill {
   amount?: number;
 }
 
-type Dialog =
-  | { kind: "expense"; expense: Expense | null }
-  | { kind: "expense-detail"; expense: Expense }
-  | { kind: "settle"; prefill: SettlePrefill }
-  | null;
+type Dialog = { kind: "expense"; expense: Expense | null } | { kind: "expense-detail"; expense: Expense } | { kind: "settle"; prefill: SettlePrefill } | null;
 
 interface Store {
   state: GroupState | null;

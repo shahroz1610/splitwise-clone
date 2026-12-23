@@ -94,9 +94,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
 
       {months.map(([month, rows]) => (
         <section key={month}>
-          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-            {formatDate(`${month}-01`, { month: "long", year: "numeric" })}
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{formatDate(`${month}-01`, { month: "long", year: "numeric" })}</h3>
           <Card className="divide-y divide-border overflow-hidden">
             {rows.map((r) => (r.kind === "expense" ? <ExpenseRow key={r.item.id} e={r.item} /> : <PaymentRow key={r.item.id} p={r.item} />))}
           </Card>
@@ -150,9 +148,7 @@ function ExpenseRow({ e }: { e: Expense }) {
       {meId ? (
         <div className="shrink-0 text-right">
           <p className={cx("text-[11px]", right.tone === "owe" ? "text-owe" : right.tone === "owed" ? "text-owed" : "text-muted")}>{right.label}</p>
-          {right.amount !== undefined && (
-            <p className={cx("text-sm font-medium tabular", right.tone === "owe" ? "text-owe" : "text-owed")}>{fmt(right.amount)}</p>
-          )}
+          {right.amount !== undefined && <p className={cx("text-sm font-medium tabular", right.tone === "owe" ? "text-owe" : "text-owed")}>{fmt(right.amount)}</p>}
         </div>
       ) : (
         <p className="shrink-0 text-sm font-medium tabular">{fmt(e.amount_cents)}</p>
@@ -164,7 +160,7 @@ function ExpenseRow({ e }: { e: Expense }) {
 function PaymentRow({ p }: { p: Payment }) {
   const { member, meId, fmt, api } = useGroup();
   const [confirm, setConfirm] = useState(false);
-  const name = (id: string) => (id === meId ? "You" : member(id)?.name ?? "?");
+  const name = (id: string) => (id === meId ? "You" : (member(id)?.name ?? "?"));
   return (
     <div className="flex items-center gap-3 px-4 py-3">
       <DateBadge date={p.payment_date} />

@@ -8,9 +8,11 @@ type Ctx = RouteContext<"/api/groups/[groupId]/payments/[id]">;
 export const DELETE = mutation<Ctx>(async (_body, ctx, { group, member }) => {
   const { id } = await ctx.params;
   if (!isUuid(id)) throw new HttpError(404, "Payment not found.");
-  const row = check(
-    await db().from("payments").delete().eq("group_id", group.id).eq("id", id).select("from_member, to_member, amount_cents").maybeSingle(),
-  ) as { from_member: string; to_member: string; amount_cents: number } | null;
+  const row = check(await db().from("payments").delete().eq("group_id", group.id).eq("id", id).select("from_member, to_member, amount_cents").maybeSingle()) as {
+    from_member: string;
+    to_member: string;
+    amount_cents: number;
+  } | null;
   if (!row) throw new HttpError(404, "Payment not found.");
 
   const name = (memberId: string) => group.members.get(memberId)?.name ?? "?";

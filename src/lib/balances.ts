@@ -112,12 +112,7 @@ export function simplifyDebts(nets: Map<string, number>): Debt[] {
   return debts;
 }
 
-export function groupDebts(
-  memberIds: string[],
-  expenses: Expense[],
-  payments: Payment[],
-  simplify: boolean,
-): { stats: Map<string, MemberStats>; debts: Debt[] } {
+export function groupDebts(memberIds: string[], expenses: Expense[], payments: Payment[], simplify: boolean): { stats: Map<string, MemberStats>; debts: Debt[] } {
   const stats = memberStats(memberIds, expenses, payments);
   const nets = new Map([...stats].map(([id, s]) => [id, s.net]));
   return { stats, debts: simplify ? simplifyDebts(nets) : pairwiseDebts(expenses, payments) };

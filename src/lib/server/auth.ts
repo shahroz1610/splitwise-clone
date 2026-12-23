@@ -82,10 +82,7 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   // One wave: the group plus every member (the viewer is among them), so mutations need no further lookups.
   const [groupRes, rows] = await timed(
     "viewer group+members",
-    Promise.all([
-      db().from("groups").select("name, currency, simplify_debts").eq("id", groupId).maybeSingle(),
-      allGroupRows<MemberRow>("members", "*", groupId),
-    ]),
+    Promise.all([db().from("groups").select("name, currency, simplify_debts").eq("id", groupId).maybeSingle(), allGroupRows<MemberRow>("members", "*", groupId)]),
   );
   const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean } | null;
   const own = rows.find((m) => m.auth_user_id === user.id);

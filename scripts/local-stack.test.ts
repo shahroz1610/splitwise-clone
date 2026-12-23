@@ -59,12 +59,7 @@ test.each(["API_URL", "DB_URL", "MAILPIT_URL"])("one hosted address is enough to
   expect(() => parseStack(JSON.stringify({ ...LOCAL, [key]: "https://abcdefgh.supabase.co" }))).toThrow('"abcdefgh.supabase.co"');
 });
 
-test.each([
-  "scripts/db.ts seed",
-  "scripts/db.ts reset",
-  "scripts/db.ts dev",
-  "e2e/support/fixtures.ts",
-])("%s stops before contacting a hosted project", async (command) => {
+test.each(["scripts/db.ts seed", "scripts/db.ts reset", "scripts/db.ts dev", "e2e/support/fixtures.ts"])("%s stops before contacting a hosted project", async (command) => {
   const status = JSON.stringify({ ...LOCAL, API_URL: hostedUrl, DB_URL: hostedUrl.replace("http", "postgresql") });
   const run = Bun.spawn(["bun", ...command.split(" ")], { cwd: ROOT, env: { ...process.env, [STACK_ENV]: status }, stdout: "pipe", stderr: "pipe" });
   expect(await run.exited).toBe(1);

@@ -9,7 +9,13 @@ export const POST = mutation(async (body, _ctx, { group, member }) => {
     throw new HttpError(409, `${name} is already in the group.`);
   }
 
-  const row = check(await db().from("members").insert({ group_id: group.id, name, color: pickColor(existing) }).select("id").single());
+  const row = check(
+    await db()
+      .from("members")
+      .insert({ group_id: group.id, name, color: pickColor(existing) })
+      .select("id")
+      .single(),
+  );
   await logActivity(group.id, member.name, { kind: "member_added", message: `Added ${name} to the group` });
   return row;
 });

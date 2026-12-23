@@ -48,8 +48,7 @@ export function InstallPrompt({ className }: { className?: string }) {
   useEffect(() => {
     if (localStorage.getItem(DISMISS_KEY)) return;
     const standalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+      window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
     if (standalone) return;
 
     const onPrompt = (event: Event) => {
@@ -86,9 +85,7 @@ export function InstallPrompt({ className }: { className?: string }) {
       <div className="flex items-start gap-3 rounded-xl border border-border bg-surface p-3 shadow-sm">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">Install Splitwisely</p>
-          <p className="mt-0.5 text-xs text-muted">
-            {deferred ? "Add it to your home screen and open it like an app." : "Tap Share, then Add to Home Screen."}
-          </p>
+          <p className="mt-0.5 text-xs text-muted">{deferred ? "Add it to your home screen and open it like an app." : "Tap Share, then Add to Home Screen."}</p>
         </div>
         {deferred ? (
           <button type="button" onClick={install} className="h-10 shrink-0 rounded-lg bg-accent px-3 text-sm font-medium text-accent-fg">
@@ -97,7 +94,12 @@ export function InstallPrompt({ className }: { className?: string }) {
         ) : (
           <Share size={16} className="mt-1 shrink-0 text-muted" aria-hidden />
         )}
-        <button type="button" onClick={dismiss} className="-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-subtle" aria-label="Dismiss install prompt">
+        <button
+          type="button"
+          onClick={dismiss}
+          className="-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-subtle"
+          aria-label="Dismiss install prompt"
+        >
           <X size={16} />
         </button>
       </div>

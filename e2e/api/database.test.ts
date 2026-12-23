@@ -33,7 +33,9 @@ describe("rows that mix two groups are refused", () => {
     const { a, b } = await twoGroups();
     const before = await groupRows(a.id);
     expect(await refusal(save(a.id, null, b.people.Ben, [a.people.Anna]))).toContain("expenses_payer_fkey");
-    expect(await refusal(sql`insert into expenses (group_id, description, amount_cents, paid_by, split_type) values (${a.id}, 'x', 1, ${b.people.Ben}, 'equal')`)).toContain("expenses_payer_fkey");
+    expect(await refusal(sql`insert into expenses (group_id, description, amount_cents, paid_by, split_type) values (${a.id}, 'x', 1, ${b.people.Ben}, 'equal')`)).toContain(
+      "expenses_payer_fkey",
+    );
     expect(await groupRows(a.id)).toEqual(before);
   });
 

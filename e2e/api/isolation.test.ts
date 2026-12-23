@@ -6,10 +6,7 @@ import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, type User 
 /** Mallory has a group of her own and tries to get at Olivia's. */
 async function twoGroups() {
   const [mallory, olivia] = await Promise.all([newUser("Mallory"), newUser("Olivia")]);
-  const [own, target] = await Promise.all([
-    newGroup(mallory, { name: "Own", people: ["Mike"] }),
-    newGroup(olivia, { name: "Target", people: ["Oscar", "Spare"] }),
-  ]);
+  const [own, target] = await Promise.all([newGroup(mallory, { name: "Own", people: ["Mike"] }), newGroup(olivia, { name: "Target", people: ["Oscar", "Spare"] })]);
   const expenseId = await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Olivia, target.people.Oscar] });
   const paymentId = await target.addPayment(target.people.Oscar, target.people.Olivia, 100);
   return { mallory, olivia, own, target, expenseId, paymentId };
@@ -17,8 +14,7 @@ async function twoGroups() {
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
 
-const expectSignedOut = async (group: Group, [method, path, body]: Request) =>
-  expect((await new Client().send(method, group.path(path), body)).status).toBe(401);
+const expectSignedOut = async (group: Group, [method, path, body]: Request) => expect((await new Client().send(method, group.path(path), body)).status).toBe(401);
 
 /** Every route of a group, called the way one of its members would. */
 const ROUTES: [name: string, (w: World) => Request][] = [

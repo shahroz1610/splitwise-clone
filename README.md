@@ -55,7 +55,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 1. **Create a Supabase project**, open the SQL editor, and run [`supabase/schema.sql`](supabase/schema.sql).
    (Already have an older version running? See [Upgrading](#upgrading-from-the-single-group-version) instead.)
 2. **Create Google OAuth credentials** — Google Cloud Console → APIs & Services → Credentials →
-   *Create OAuth client ID* (type: Web application). Add this **Authorized redirect URI**:
+   _Create OAuth client ID_ (type: Web application). Add this **Authorized redirect URI**:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
 3. **Enable Google in Supabase** — Authentication → Sign In / Providers → Google: paste the client ID and secret.
    Email is already enabled. Leave **Confirm email** on.
@@ -64,14 +64,16 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
    [`supabase/templates/recovery.html`](supabase/templates/recovery.html). Both templates include `{{ .Token }}`,
    the 6-digit code the app asks for. The built-in mailer is rate-limited; add custom SMTP on that same page
    before the group relies on it.
-5. **Allow your app's callback** — Authentication → URL Configuration: set *Site URL* to your production URL and add
-   `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to *Redirect URLs*.
+5. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
+   `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to _Redirect URLs_.
 6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in all four values.
 7. **Run locally**:
+
    ```bash
    bun install
    bun run dev
    ```
+
    Open http://localhost:3000, create an account (or continue with Google), and create a group with the passcode. Then add
    the others in **People** (they can claim their entry when they join) and send them the invite link from **Settings**.
 
@@ -95,11 +97,11 @@ bun run db:seed      # demo users and groups; safe to run again
 bun run dev:local    # the app on http://localhost:3000, using the local database
 ```
 
-| Sign in as | Password | In |
-| --- | --- | --- |
-| `anna@example.com` | `splitwisely-local` | Flat 12 (EUR) and Goa trip (INR) |
-| `ben@example.com` | `splitwisely-local` | Flat 12 |
-| `carla@example.com` | `splitwisely-local` | Goa trip |
+| Sign in as          | Password            | In                               |
+| ------------------- | ------------------- | -------------------------------- |
+| `anna@example.com`  | `splitwisely-local` | Flat 12 (EUR) and Goa trip (INR) |
+| `ben@example.com`   | `splitwisely-local` | Flat 12                          |
+| `carla@example.com` | `splitwisely-local` | Goa trip                         |
 
 These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
 at http://127.0.0.1:54324. `bun run db:reset` deletes everything local and seeds it again; `bun run db:stop` stops Docker and keeps the data.
@@ -152,16 +154,20 @@ may be 1.3, which can't read `bun.lock`. The build itself still runs on that mac
 3. **Take a backup.** Free Supabase projects have no downloadable backups, so make one yourself. This needs Docker.
    Copy the **Session pooler** connection string from **Connect** in the Supabase dashboard; the direct one often works only
    over IPv6. Put your database password in it, with special characters percent-encoded (`@` is `%40`, `#` is `%23`, `/` is `%2F`):
+
    ```bash
    bunx supabase db dump --remote="<connection string>" -f backup-schema.sql
    bunx supabase db dump --remote="<connection string>" --data-only --schema public -f backup-data.sql
    ```
+
    Check that `backup-data.sql` has your expenses in it, and keep both files out of Git. Sign-in accounts live in
    Supabase Auth, which 004 doesn't touch, so they aren't included.
 4. **Check the members table** in the SQL editor:
+
    ```sql
    select conname from pg_constraint where conrelid = 'members'::regclass and contype = 'u';
    ```
+
    Before 004 this should return only `members_auth_user_id_key`. Nothing at all means 002 is missing. If there is anything
    else, stop and look into it: an extra unique rule could stop someone from being in more than one group.
 

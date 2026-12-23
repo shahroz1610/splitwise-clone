@@ -94,8 +94,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
   const [error, setError] = useState<string | null>(null);
 
   const referenced =
-    state!.expenses.some((e) => e.paid_by === id || e.splits.some((s) => s.member_id === id)) ||
-    state!.payments.some((p) => p.from_member === id || p.to_member === id);
+    state!.expenses.some((e) => e.paid_by === id || e.splits.some((s) => s.member_id === id)) || state!.payments.some((p) => p.from_member === id || p.to_member === id);
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);

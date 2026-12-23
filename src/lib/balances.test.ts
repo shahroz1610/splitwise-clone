@@ -31,7 +31,10 @@ function history(ids: string[], seed: number) {
     return Math.floor((seed / 2147483648) * n);
   };
   const expenses = Array.from({ length: 30 }, () => {
-    const parts = allocate(1 + next(100000), ids.map((_, i) => next(4) + (i === 0 ? 1 : 0)));
+    const parts = allocate(
+      1 + next(100000),
+      ids.map((_, i) => next(4) + (i === 0 ? 1 : 0)),
+    );
     return expense(ids[next(ids.length)], Object.fromEntries(ids.map((id, i) => [id, parts[i]])));
   });
   const payments = Array.from({ length: 10 }, () => {

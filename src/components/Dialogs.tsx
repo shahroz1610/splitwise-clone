@@ -193,8 +193,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
             <li key={s.member_id} className="flex items-center gap-2.5 text-sm">
               <Avatar member={member(s.member_id)} size={22} />
               <span className="flex-1">
-                {s.member_id === meId ? "You" : member(s.member_id)?.name} {s.member_id === meId ? "owe" : "owes"}{" "}
-                <span className="tabular">{fmt(s.share_cents)}</span>
+                {s.member_id === meId ? "You" : member(s.member_id)?.name} {s.member_id === meId ? "owe" : "owes"} <span className="tabular">{fmt(s.share_cents)}</span>
               </span>
               {expense.split_type === "percent" && <span className="text-xs text-muted">{s.input_value}%</span>}
               {expense.split_type === "shares" && <span className="text-xs text-muted">{s.input_value} sh</span>}

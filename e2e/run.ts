@@ -28,7 +28,10 @@ async function checkSchema(stack: LocalStack) {
 }
 
 async function startApp(env: Record<string, string | undefined>) {
-  const taken = await fetch(BASE_URL).then(() => true, () => false);
+  const taken = await fetch(BASE_URL).then(
+    () => true,
+    () => false,
+  );
   if (taken) throw new SetupError(`Something is already using ${BASE_URL}, where the tests run the app. Stop it and try again.`);
 
   const buildLog = join(OUTPUT, "build.log");
@@ -41,7 +44,12 @@ async function startApp(env: Record<string, string | undefined>) {
   const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(PORT)], { cwd: ROOT, env, stdin: "ignore", stdout: log, stderr: log });
   const deadline = Date.now() + 30_000;
   // 401 is the healthy answer when signed out. It means the app is up and has its Supabase settings.
-  while ((await fetch(`${BASE_URL}/api/groups`).then((r) => r.status, () => 0)) !== 401) {
+  while (
+    (await fetch(`${BASE_URL}/api/groups`).then(
+      (r) => r.status,
+      () => 0,
+    )) !== 401
+  ) {
     if (server.exitCode !== null || Date.now() > deadline) {
       server.kill();
       console.error(readFileSync(SERVER_LOG, "utf8"));

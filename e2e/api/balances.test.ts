@@ -4,8 +4,7 @@ import type { GroupSummary } from "../../src/lib/types";
 import { sql } from "../support/database";
 import { type Group, newGroup, newUser, type User } from "../support/fixtures";
 
-const listed = async (user: User, group: Group) =>
-  ((await user.must("GET", "/api/groups")).groups as GroupSummary[]).find((g) => g.id === group.id)!.net_cents;
+const listed = async (user: User, group: Group) => ((await user.must("GET", "/api/groups")).groups as GroupSummary[]).find((g) => g.id === group.id)!.net_cents;
 
 test("the group list and the group page agree on a balance worked out by hand", async () => {
   const [anna, ben] = await Promise.all([newUser("Anna"), newUser("Ben")]);
@@ -17,7 +16,13 @@ test("the group list and the group page agree on a balance worked out by hand", 
   await group.addPayment(Ben, Anna, 500);
 
   const { members, expenses, payments } = await group.state();
-  const nets = [...memberStats(members.map((m) => m.id), expenses, payments)].map(([id, s]) => [id, s.net]);
+  const nets = [
+    ...memberStats(
+      members.map((m) => m.id),
+      expenses,
+      payments,
+    ),
+  ].map(([id, s]) => [id, s.net]);
   expect(Object.fromEntries(nets)).toEqual({ [Anna]: 9000 - 3000 - 1000 - 500, [Ben]: 2000 - 3000 + 500, [Cleo]: -3000 - 1000 });
   expect(await listed(anna, group)).toBe(4500);
   expect(await listed(ben, group)).toBe(-500);
@@ -47,9 +52,16 @@ test("nothing is lost past 1,000 expenses and payments", async () => {
   const dates = expenses.map((e) => e.expense_date);
   expect(dates).toEqual(dates.toSorted().reverse());
 
-  const stats = memberStats(members.map((m) => m.id), expenses, payments);
+  const stats = memberStats(
+    members.map((m) => m.id),
+    expenses,
+    payments,
+  );
   expect([...stats.values()].reduce((sum, s) => sum + s.net, 0)).toBe(0);
-  for (const [user, id] of [[anna, Anna], [ben, Ben]] as const) {
+  for (const [user, id] of [
+    [anna, Anna],
+    [ben, Ben],
+  ] as const) {
     // Worked out separately, straight from the tables.
     const [{ net }] = await sql`
       select ((select sum(amount_cents) from expenses where paid_by = ${id}) - (select sum(share_cents) from expense_splits where member_id = ${id})

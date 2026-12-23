@@ -75,8 +75,7 @@ function Shell() {
 
   if (!state) return loadError ? <LoadFailed title="Couldn't load the group" message={loadError} onRetry={reload} /> : <Loading />;
 
-  const addExpense = () =>
-    (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
+  const addExpense = () => (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
   const settleUp = () => setDialog({ kind: "settle", prefill: {} });
 
   return (
@@ -192,7 +191,13 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
           <div className="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pr-1 pl-1">
             <Avatar member={me} size={28} />
             <span className="hidden max-w-32 truncate text-[13px] font-medium md:inline">{me?.name}</span>
-            <button type="button" onClick={signOut} className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8" title={`Sign out ${s.viewer.email}`} aria-label="Sign out">
+            <button
+              type="button"
+              onClick={signOut}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8"
+              title={`Sign out ${s.viewer.email}`}
+              aria-label="Sign out"
+            >
               <LogOut size={16} />
             </button>
           </div>

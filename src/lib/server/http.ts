@@ -71,11 +71,7 @@ export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, un
   };
 }
 
-export async function logActivity(
-  groupId: string,
-  actorName: string,
-  entry: { kind: string; message: string; amount_cents?: number | null },
-) {
+export async function logActivity(groupId: string, actorName: string, entry: { kind: string; message: string; amount_cents?: number | null }) {
   const { error } = await timed(
     "activity insert",
     db()

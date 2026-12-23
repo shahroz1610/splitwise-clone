@@ -1,8 +1,6 @@
 import type { SplitType } from "./types";
 
-export type SplitResult =
-  | { ok: true; shares: { member_id: string; share_cents: number; input_value: number | null }[] }
-  | { ok: false; error: string };
+export type SplitResult = { ok: true; shares: { member_id: string; share_cents: number; input_value: number | null }[] } | { ok: false; error: string };
 
 /**
  * Distribute `total` cents proportionally to `weights` using the largest-remainder method,
@@ -14,9 +12,7 @@ export function allocate(total: number, weights: number[]): number[] {
   const raw = weights.map((w) => (total * w) / sum);
   const parts = raw.map(Math.floor);
   let remainder = total - parts.reduce((a, b) => a + b, 0);
-  const order = raw
-    .map((r, i) => ({ i, frac: r - Math.floor(r) }))
-    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
   for (let k = 0; remainder > 0; k = (k + 1) % order.length, remainder--) {
     parts[order[k].i] += 1;
   }
@@ -24,11 +20,7 @@ export function allocate(total: number, weights: number[]): number[] {
 }
 
 /** Turn the form's per-person inputs into exact cent shares for an expense. */
-export function computeSplits(
-  amountCents: number,
-  type: SplitType,
-  entries: { member_id: string; value: number }[],
-): SplitResult {
+export function computeSplits(amountCents: number, type: SplitType, entries: { member_id: string; value: number }[]): SplitResult {
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
     return { ok: false, error: "Enter an amount greater than zero." };
   }
@@ -42,7 +34,10 @@ export function computeSplits(
 
   switch (type) {
     case "equal": {
-      const parts = allocate(amountCents, entries.map(() => 1));
+      const parts = allocate(
+        amountCents,
+        entries.map(() => 1),
+      );
       return {
         ok: true,
         shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: parts[i], input_value: null })),
@@ -72,7 +67,10 @@ export function computeSplits(
       if (Math.abs(sum - 100) > 0.001) {
         return { ok: false, error: `Percentages add up to ${round2(sum)}%, they need to total 100%.` };
       }
-      const parts = allocate(amountCents, entries.map((e) => e.value));
+      const parts = allocate(
+        amountCents,
+        entries.map((e) => e.value),
+      );
       return {
         ok: true,
         shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: parts[i], input_value: e.value })),
@@ -84,7 +82,10 @@ export function computeSplits(
       }
       const sum = entries.reduce((a, e) => a + e.value, 0);
       if (sum <= 0) return { ok: false, error: "Give at least one person a share." };
-      const parts = allocate(amountCents, entries.map((e) => e.value));
+      const parts = allocate(
+        amountCents,
+        entries.map((e) => e.value),
+      );
       return {
         ok: true,
         shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: parts[i], input_value: e.value })),

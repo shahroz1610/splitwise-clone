@@ -14,11 +14,7 @@ export const POST = mutation(async (body, _ctx, { group, member }) => {
   if (!members.has(from) || !members.has(to)) throw new HttpError(400, "One of the selected people no longer exists.");
 
   const row = check(
-    await db()
-      .from("payments")
-      .insert({ group_id: group.id, from_member: from, to_member: to, amount_cents: amount, payment_date: paymentDate, note })
-      .select("id")
-      .single(),
+    await db().from("payments").insert({ group_id: group.id, from_member: from, to_member: to, amount_cents: amount, payment_date: paymentDate, note }).select("id").single(),
   ) as { id: string };
 
   await logActivity(group.id, member.name, {

@@ -52,7 +52,16 @@ const GROUPS: SeedGroup[] = [
       { daysAgo: 33, description: "Rent", category: "rent", cents: 144000, paidBy: "Anna", split: "percent", entries: { Anna: 40, Ben: 35, Dora: 25 } },
       { daysAgo: 20, description: "Weekly shop", category: "groceries", cents: 8437, paidBy: "Ben", split: "equal", entries: { Anna: 0, Ben: 0, Dora: 0 } },
       { daysAgo: 9, description: "Electricity", category: "utilities", cents: 7250, paidBy: "Dora", split: "shares", entries: { Anna: 2, Ben: 1, Dora: 1 } },
-      { daysAgo: 3, description: "Pizza night", category: "food", cents: 4180, paidBy: "Ben", split: "exact", entries: { Anna: 15.8, Ben: 14, Dora: 12 }, notes: "Dora had the small one" },
+      {
+        daysAgo: 3,
+        description: "Pizza night",
+        category: "food",
+        cents: 4180,
+        paidBy: "Ben",
+        split: "exact",
+        entries: { Anna: 15.8, Ben: 14, Dora: 12 },
+        notes: "Dora had the small one",
+      },
     ],
     payments: [
       { daysAgo: 58, from: "Emil", to: "Anna", cents: 2000, note: "Internet" },
@@ -124,7 +133,11 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
 
   for (const e of group.expenses) {
     // The same split code as the app, so the seeded shares are what it would have saved.
-    const split = computeSplits(e.cents, e.split, Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value })));
+    const split = computeSplits(
+      e.cents,
+      e.split,
+      Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value })),
+    );
     if (!split.ok) throw new Error(`Seed expense "${e.description}": ${split.error}`);
     await tx`
       select save_expense(${group.id}, null, ${e.description}, ${e.cents}, ${ids.get(e.paidBy)!}, ${e.category}, ${e.split},

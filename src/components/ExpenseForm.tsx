@@ -44,9 +44,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const [date, setDate] = useState(expense?.expense_date ?? today());
   const [notes, setNotes] = useState(expense?.notes ?? "");
   const [splitType, setSplitType] = useState<SplitType>(expense?.split_type ?? "equal");
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(expense ? expense.splits.map((s) => s.member_id) : activeMembers.map((m) => m.id)),
-  );
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(expense ? expense.splits.map((s) => s.member_id) : activeMembers.map((m) => m.id)));
   const [values, setValues] = useState<Record<string, string>>(() => {
     if (!expense || expense.split_type === "equal") return {};
     return Object.fromEntries(expense.splits.map((s) => [s.member_id, s.input_value == null ? "" : String(s.input_value)]));
@@ -62,10 +60,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     return people.map((p) => ({ member_id: p.id, value: entryValue(values[p.id], splitType) })).filter((e) => e.value !== 0);
   }, [splitType, people, selected, values]);
 
-  const preview = useMemo(
-    () => (amountCents > 0 ? computeSplits(amountCents, splitType, entries) : null),
-    [amountCents, splitType, entries],
-  );
+  const preview = useMemo(() => (amountCents > 0 ? computeSplits(amountCents, splitType, entries) : null), [amountCents, splitType, entries]);
   const shareOf = (id: string) => (preview?.ok ? preview.shares.find((s) => s.member_id === id)?.share_cents : undefined);
 
   function changeType(t: SplitType) {
@@ -186,10 +181,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                 key={t.id}
                 type="button"
                 onClick={() => changeType(t.id)}
-                className={cx(
-                  "rounded-md py-1.5 font-medium transition-colors",
-                  splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg",
-                )}
+                className={cx("rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
               >
                 {t.label}
               </button>
@@ -217,12 +209,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                       }
                       className="flex flex-1 items-center gap-3 text-left"
                     >
-                      <span
-                        className={cx(
-                          "flex h-5 w-5 items-center justify-center rounded-md border",
-                          isIn ? "border-fg bg-fg text-bg" : "border-border",
-                        )}
-                      >
+                      <span className={cx("flex h-5 w-5 items-center justify-center rounded-md border", isIn ? "border-fg bg-fg text-bg" : "border-border")}>
                         {isIn && <Check size={13} strokeWidth={3} />}
                       </span>
                       <Avatar member={p} size={26} />

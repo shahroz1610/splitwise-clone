@@ -35,7 +35,11 @@ export async function POST(req: Request) {
       if (members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
         throw new HttpError(409, `${name} is already in the group — pick them from the list, or use a different name.`);
       }
-      result = await db().from("members").insert({ group_id: group.id, name, color: pickColor(members), ...profile }).select("name").single();
+      result = await db()
+        .from("members")
+        .insert({ group_id: group.id, name, color: pickColor(members), ...profile })
+        .select("name")
+        .single();
     }
     // The unique (group_id, auth_user_id) constraint catches two joins racing each other.
     if (result.error?.code === "23505") throw new HttpError(409, "You've already joined this group.");

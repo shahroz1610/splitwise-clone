@@ -37,22 +37,25 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const split = computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
 
-  const { data, error } = await timed("save_expense rpc", db().rpc("save_expense", {
-    p_group_id: group.id,
-    p_id: id,
-    p_description: description,
-    p_amount_cents: amount,
-    p_paid_by: paidBy,
-    p_category: category,
-    p_split_type: splitType,
-    p_expense_date: expenseDate,
-    p_notes: notes,
-    p_splits: split.shares,
-    p_activity_kind: id ? "expense_updated" : "expense_added",
-    p_activity_message: `${id ? "Updated" : "Added"} “${description}” — ${formatMoney(amount, settings.currency)} paid by ${members.get(paidBy)!.name}`,
-    p_actor_name: member.name,
-    p_activity_amount_cents: amount,
-  }));
+  const { data, error } = await timed(
+    "save_expense rpc",
+    db().rpc("save_expense", {
+      p_group_id: group.id,
+      p_id: id,
+      p_description: description,
+      p_amount_cents: amount,
+      p_paid_by: paidBy,
+      p_category: category,
+      p_split_type: splitType,
+      p_expense_date: expenseDate,
+      p_notes: notes,
+      p_splits: split.shares,
+      p_activity_kind: id ? "expense_updated" : "expense_added",
+      p_activity_message: `${id ? "Updated" : "Added"} “${description}” — ${formatMoney(amount, settings.currency)} paid by ${members.get(paidBy)!.name}`,
+      p_actor_name: member.name,
+      p_activity_amount_cents: amount,
+    }),
+  );
   if (error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
   if (error) throw new HttpError(500, error.message);
 
@@ -61,9 +64,10 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
 
 export async function deleteExpense(id: string, { group, member }: Viewer) {
   if (!isUuid(id)) throw new HttpError(404, "Expense not found.");
-  const row = check(
-    await db().from("expenses").delete().eq("group_id", group.id).eq("id", id).select("description, amount_cents").maybeSingle(),
-  ) as { description: string; amount_cents: number } | null;
+  const row = check(await db().from("expenses").delete().eq("group_id", group.id).eq("id", id).select("description, amount_cents").maybeSingle()) as {
+    description: string;
+    amount_cents: number;
+  } | null;
   if (!row) throw new HttpError(404, "Expense not found.");
   await logActivity(group.id, member.name, {
     kind: "expense_deleted",

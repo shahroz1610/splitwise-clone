@@ -13,10 +13,7 @@ const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date,
 
 /** All expenses and payments of a group, newest first. */
 export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]; payments: Payment[] }> {
-  const [expenses, payments] = await Promise.all([
-    allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId),
-    allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId),
-  ]);
+  const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId)]);
   return {
     expenses: expenses
       .map(({ expense_splits, ...e }) => ({

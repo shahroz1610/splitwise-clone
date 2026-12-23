@@ -22,11 +22,7 @@ export function compare(a: string, b: string) {
  * by id until the exact count says nothing is left. Continuing after the last id seen, rather than by
  * offset, means rows added or deleted meanwhile can't shift others onto a page already read.
  */
-export async function allGroupRows<T extends { id: string }>(
-  table: "members" | "expenses" | "payments",
-  columns: string,
-  groupId: string,
-): Promise<T[]> {
+export async function allGroupRows<T extends { id: string }>(table: "members" | "expenses" | "payments", columns: string, groupId: string): Promise<T[]> {
   const rows: T[] = [];
   for (;;) {
     let page = db().from(table).select(columns, { count: "exact" }).eq("group_id", groupId).order("id").limit(PAGE);

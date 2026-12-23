@@ -77,13 +77,7 @@ function AccountRow({ account }: { account: Account }) {
         <p className="truncate text-sm font-medium">{account.name}</p>
         <p className="truncate text-xs text-muted">{account.email}</p>
       </div>
-      <button
-        type="button"
-        onClick={signOut}
-        className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg"
-        title="Use a different account"
-        aria-label="Sign out"
-      >
+      <button type="button" onClick={signOut} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" title="Use a different account" aria-label="Sign out">
         <LogOut size={16} />
       </button>
       {signOutError}
@@ -157,10 +151,7 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick: (
     <button
       type="button"
       onClick={onClick}
-      className={cx(
-        "flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors",
-        selected ? "border-fg bg-subtle" : "border-border hover:bg-subtle",
-      )}
+      className={cx("flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors", selected ? "border-fg bg-subtle" : "border-border hover:bg-subtle")}
     >
       {children}
       {selected && <Check size={16} />}
