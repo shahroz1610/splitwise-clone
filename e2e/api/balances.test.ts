@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { memberStats } from "../../src/lib/balances";
 import type { GroupSummary } from "../../src/lib/types";
 import { sql } from "../support/database";
-import { newGroup, newUser, type Group, type User } from "../support/fixtures";
+import { type Group, newGroup, newUser, type User } from "../support/fixtures";
 
 const listed = async (user: User, group: Group) =>
   ((await user.must("GET", "/api/groups")).groups as GroupSummary[]).find((g) => g.id === group.id)!.net_cents;

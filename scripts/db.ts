@@ -1,6 +1,6 @@
 /** The local database: `bun run db:start`, `db:stop`, `db:reset`, `db:seed`, and `dev:local` to run the app on it. */
 import { authAdmin } from "./auth-admin";
-import { appEnv, cliEnv, main, readStack, requireDocker, ROOT, SetupError, SUPABASE_BIN } from "./local-stack";
+import { appEnv, cliEnv, main, ROOT, readStack, requireDocker, SetupError, SUPABASE_BIN } from "./local-stack";
 import { PASSWORD, seed, USERS } from "./seed";
 
 async function sh(command: string[], env: Record<string, string | undefined> = cliEnv) {

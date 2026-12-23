@@ -22,21 +22,17 @@ export function useSignOut({ stay = false } = {}) {
     }
     if (stay || window.location.pathname === "/") window.location.reload();
     // A full page load on purpose: client-side navigation would keep this account's pages in memory.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     else window.location.assign("/");
   }
 
   const signOutError =
     failed &&
     createPortal(
-      <button
-        type="button"
-        role="alert"
-        onClick={() => setFailed(false)}
-        className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-sm rounded-lg text-left shadow-lg"
-      >
-        <ErrorText>Couldn&apos;t sign out, so you&apos;re still signed in. Check your connection and try again.</ErrorText>
-      </button>,
+      <div role="alert" className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-sm rounded-lg shadow-lg">
+        <button type="button" onClick={() => setFailed(false)} className="block w-full text-left">
+          <ErrorText>Couldn&apos;t sign out, so you&apos;re still signed in. Check your connection and try again.</ErrorText>
+        </button>
+      </div>,
       document.body,
     );
 

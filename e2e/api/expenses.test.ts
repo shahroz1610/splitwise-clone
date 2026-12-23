@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SplitType } from "../../src/lib/types";
-import { expense, newGroup, newUser, NO_SUCH_ID, payment } from "../support/fixtures";
+import { expense, NO_SUCH_ID, newGroup, newUser, payment } from "../support/fixtures";
 
 async function flat() {
   const anna = await newUser("Anna");

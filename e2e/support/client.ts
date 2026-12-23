@@ -4,7 +4,7 @@ export interface Reply {
   status: number;
   /** Raw body, for comparing answers byte for byte. */
   text: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON of whichever route was called
+  // biome-ignore lint/suspicious/noExplicitAny: JSON of whichever route was called
   data: any;
   headers: Headers;
 }

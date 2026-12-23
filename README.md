@@ -78,6 +78,9 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 Bun is the package manager, type checker (`bun run typecheck`), test runner (`bun test`) and the runtime for Next.js. Use the
 version in `package.json` or newer; 1.3 can't read `bun.lock` and has no type checker.
 
+Biome lints and formats: `bun run lint` checks the code, formatting and import order without changing anything, `bun run lint:fix`
+also applies the safe fixes, and `bun run format` only formats. The rules and the reasons for the exceptions are in `biome.jsonc`.
+
 To try the app without a Supabase project, use the local one below.
 
 ## Local database and tests

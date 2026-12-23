@@ -1,7 +1,7 @@
 import { expect, fillSignIn, INTERCEPT, signInAs, test } from "../support/browser";
 import { createAccount, newGroup, newUser, PASSWORD } from "../support/fixtures";
 
-const signOutButton = { name: "Sign out" };
+const signOutButton = { name: "Sign out", exact: true };
 
 async function secretHouse() {
   const anna = await newUser("Anna");

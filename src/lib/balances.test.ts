@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { groupDebts, memberStats, pairwiseDebts, simplifyDebts, totalsByCurrency, type Debt } from "./balances";
+import { type Debt, groupDebts, memberStats, pairwiseDebts, simplifyDebts, totalsByCurrency } from "./balances";
 import { allocate } from "./splits";
 import type { Expense, Payment } from "./types";
 

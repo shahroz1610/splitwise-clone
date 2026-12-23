@@ -1,7 +1,7 @@
+import { formatMoney } from "@/lib/money";
 import { check, HttpError, logActivity, mutation } from "@/lib/server/http";
 import { isUuid } from "@/lib/server/rows";
 import { db } from "@/lib/server/supabase";
-import { formatMoney } from "@/lib/money";
 
 type Ctx = RouteContext<"/api/groups/[groupId]/payments/[id]">;
 

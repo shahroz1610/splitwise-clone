@@ -1,6 +1,6 @@
 import "server-only";
 import { connection } from "next/server";
-import { getUser, getViewer, type AuthUser, type Viewer } from "./auth";
+import { type AuthUser, getUser, getViewer, type Viewer } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
 import { timed } from "./http-timing";

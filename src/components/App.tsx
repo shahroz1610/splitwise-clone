@@ -3,7 +3,9 @@
 import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AuthScreen, CenteredCard } from "./AuthScreen";
 import { Dialogs } from "./Dialogs";
+import { InstallPrompt } from "./Pwa";
 import { useSignOut } from "./SignOut";
 import { GroupProvider, useGroup } from "./store";
 import { ActivityTab } from "./tabs/ActivityTab";
@@ -12,8 +14,6 @@ import { ExpensesTab } from "./tabs/ExpensesTab";
 import { InsightsTab } from "./tabs/InsightsTab";
 import { PeopleTab } from "./tabs/PeopleTab";
 import { SettingsTab } from "./tabs/SettingsTab";
-import { AuthScreen, CenteredCard } from "./AuthScreen";
-import { InstallPrompt } from "./Pwa";
 import { Avatar, Button, Card, cx, LoadFailed, Loading } from "./ui";
 
 const TABS = [
@@ -91,6 +91,7 @@ function Shell() {
             {TABS.map((t) => (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setTab(t.id)}
                 className={cx(
                   "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
@@ -191,7 +192,7 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
           <div className="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pr-1 pl-1">
             <Avatar member={me} size={28} />
             <span className="hidden max-w-32 truncate text-[13px] font-medium md:inline">{me?.name}</span>
-            <button onClick={signOut} className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8" title={`Sign out ${s.viewer.email}`} aria-label="Sign out">
+            <button type="button" onClick={signOut} className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8" title={`Sign out ${s.viewer.email}`} aria-label="Sign out">
               <LogOut size={16} />
             </button>
           </div>

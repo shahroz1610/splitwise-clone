@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { CATEGORIES, getCategory } from "@/lib/categories";
 import type { Expense, Payment } from "@/lib/types";
 import { useGroup } from "../store";
-import { Button, Card, cx, Empty, Input, Select, formatDate } from "../ui";
+import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
 
 type Row = { kind: "expense"; date: string; created: string; item: Expense } | { kind: "payment"; date: string; created: string; item: Payment };
 
@@ -136,7 +136,7 @@ function ExpenseRow({ e }: { e: Expense }) {
   }
 
   return (
-    <button onClick={() => setDialog({ kind: "expense-detail", expense: e })} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-subtle/60">
+    <button type="button" onClick={() => setDialog({ kind: "expense-detail", expense: e })} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-subtle/60">
       <DateBadge date={e.expense_date} />
       <span className="rounded-lg p-2" style={{ background: `${cat.color}1f`, color: cat.color }}>
         <Icon size={18} />
@@ -188,7 +188,7 @@ function PaymentRow({ p }: { p: Payment }) {
           </Button>
         </div>
       ) : (
-        <button onClick={() => setConfirm(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete payment">
+        <button type="button" onClick={() => setConfirm(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete payment">
           <Trash2 size={15} />
         </button>
       )}

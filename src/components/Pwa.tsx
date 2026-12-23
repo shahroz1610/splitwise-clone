@@ -61,7 +61,6 @@ export function InstallPrompt({ className }: { className?: string }) {
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const safari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
     // Depends on the browser, so it can only be decided after mounting.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (ios && safari) setIosHint(true);
 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);

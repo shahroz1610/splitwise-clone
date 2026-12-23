@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "../support/client";
 import { groupRows, userId } from "../support/database";
-import { expense, newGroup, newUser, NO_SUCH_ID, payment, type Group, type User } from "../support/fixtures";
+import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, type User } from "../support/fixtures";
 
 /** Mallory has a group of her own and tries to get at Olivia's. */
 async function twoGroups() {

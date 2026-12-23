@@ -33,7 +33,6 @@ export function JoinGroup({ code }: { code: string }) {
 
   useEffect(() => {
     // load() only sets state after the fetch resolves, so this doesn't cascade renders.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, [load]);
 
@@ -79,6 +78,7 @@ function AccountRow({ account }: { account: Account }) {
         <p className="truncate text-xs text-muted">{account.email}</p>
       </div>
       <button
+        type="button"
         onClick={signOut}
         className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg"
         title="Use a different account"

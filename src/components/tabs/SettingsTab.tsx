@@ -88,7 +88,7 @@ export function SettingsTab() {
 
       <Card className="flex items-center gap-4 p-5">
         {state!.viewer.avatar_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
+          // biome-ignore lint/performance/noImgElement: a tiny Google profile picture, already sized and served by Google
           <img src={state!.viewer.avatar_url} alt="" className="h-10 w-10 rounded-full" referrerPolicy="no-referrer" />
         ) : (
           <Avatar member={me} size={40} />
@@ -134,7 +134,6 @@ function InviteCard() {
 
   useEffect(() => {
     // load() only sets state after the fetch resolves, so this doesn't cascade renders.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
     // Someone else may have replaced the link in the meantime.
     window.addEventListener("focus", load);

@@ -1,3 +1,4 @@
+import type { PostgrestSingleResponse } from "@supabase/supabase-js";
 import { pickColor } from "@/lib/categories";
 import { errorResponse, HttpError, json, logActivity, readBody, requireUser, str } from "@/lib/server/http";
 import { openInvite } from "@/lib/server/join";
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
     if (own) throw new HttpError(409, "You've already joined this group.");
     const profile = { auth_user_id: user.id, email: user.email, avatar_url: user.avatar_url };
 
-    let result;
+    let result: PostgrestSingleResponse<{ name: string } | null>;
     if (body.member_id) {
       if (!isUuid(body.member_id)) throw new HttpError(400, "Choose who you are.");
       result = await db()

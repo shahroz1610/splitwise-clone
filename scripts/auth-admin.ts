@@ -1,4 +1,4 @@
-import { SetupError, type LocalStack } from "./local-stack";
+import { type LocalStack, SetupError } from "./local-stack";
 import { emailedCode } from "./mailbox";
 
 /** The parts of the local Auth admin API that the seed and the tests need. */

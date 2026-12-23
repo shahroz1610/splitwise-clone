@@ -1,6 +1,6 @@
+import { formatMoney } from "@/lib/money";
 import { cents, check, date, HttpError, logActivity, mutation, str } from "@/lib/server/http";
 import { db } from "@/lib/server/supabase";
-import { formatMoney } from "@/lib/money";
 
 export const POST = mutation(async (body, _ctx, { group, member }) => {
   const from = str(body.from_member, "Payer");

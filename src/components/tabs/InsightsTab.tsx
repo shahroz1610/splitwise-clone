@@ -181,6 +181,7 @@ function Segmented({ options, value, onChange }: { options: { id: string; label:
       {options.map((o) => (
         <button
           key={o.id}
+          type="button"
           onClick={() => onChange(o.id)}
           className={cx("min-h-9 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors", value === o.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
         >

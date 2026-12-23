@@ -6,8 +6,8 @@ import { getCategory } from "@/lib/categories";
 import { ambiguousAmount, centsToInput, toCents } from "@/lib/money";
 import type { Expense } from "@/lib/types";
 import { ExpenseForm } from "./ExpenseForm";
-import { useGroup, type SettlePrefill } from "./store";
-import { Avatar, Button, ErrorText, Field, Input, Modal, Select, formatDate, today } from "./ui";
+import { type SettlePrefill, useGroup } from "./store";
+import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
 export function Dialogs() {
   const { dialog, setDialog } = useGroup();
@@ -35,7 +35,7 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
 
   // Suggested amount for the currently selected pair, if they have an outstanding debt.
   const suggested = debts.find((d) => d.from === from && d.to === to)?.amount;
-  const people = [...activeMembers, ...[prefill.from, prefill.to].map((id) => id && member(id)).filter((m) => m && m.archived)] as typeof activeMembers;
+  const people = [...activeMembers, ...[prefill.from, prefill.to].map((id) => (id ? member(id) : undefined)).filter((m) => m?.archived)] as typeof activeMembers;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

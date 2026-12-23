@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { groupDebts, type Debt, type MemberStats } from "@/lib/balances";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
 import type { Expense, GroupState, Member } from "@/lib/types";
@@ -69,7 +69,6 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
 
   useEffect(() => {
     // reload() only sets state after the fetch resolves, so this doesn't cascade renders.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     // Pick up changes made by other people when the tab regains focus.
     const onFocus = () => reload();

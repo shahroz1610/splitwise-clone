@@ -1,16 +1,16 @@
 import {
   Car,
   Film,
+  Gift,
+  HeartPulse,
   Home,
   Lightbulb,
+  type LucideIcon,
   Plane,
   Receipt,
   ShoppingBag,
   ShoppingCart,
   Utensils,
-  HeartPulse,
-  Gift,
-  type LucideIcon,
 } from "lucide-react";
 
 export interface Category {

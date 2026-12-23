@@ -105,7 +105,7 @@ function run(command: string, args: string[]) {
 }
 
 /** Run a command-line entry point, printing setup problems as one plain line. */
-export async function main(action: () => Promise<number | void>) {
+export async function main(action: () => Promise<number> | Promise<void>) {
   try {
     process.exit((await action()) ?? 0);
   } catch (err) {

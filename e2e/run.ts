@@ -1,7 +1,7 @@
 /** Builds the app, starts it against the local Supabase stack, and runs `api`, `browser` or both suites on it. */
 import { mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appEnv, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson, type LocalStack } from "../scripts/local-stack";
+import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
 import { BASE_URL, PORT } from "./support/app";
 
 const OUTPUT = join(ROOT, "e2e/.output");

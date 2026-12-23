@@ -125,7 +125,17 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
             <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name">
               <Check size={15} />
             </Button>
-            <Button size="sm" type="button" variant="ghost" className="h-9" onClick={() => (setEditing(false), setName(m.name))} aria-label="Cancel">
+            <Button
+              size="sm"
+              type="button"
+              variant="ghost"
+              className="h-9"
+              onClick={() => {
+                setEditing(false);
+                setName(m.name);
+              }}
+              aria-label="Cancel"
+            >
               <X size={15} />
             </Button>
           </form>
@@ -141,11 +151,12 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </p>
               <p className="truncate text-[11px] text-muted">{m.linked ? m.email : "Hasn't signed in yet"}</p>
             </div>
-            <button onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
+            <button type="button" onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
               <Pencil size={15} />
             </button>
             {isMe ? null : referenced ? (
               <button
+                type="button"
                 onClick={() => run(() => api("PATCH", `/members/${id}`, { archived: true }))}
                 disabled={net !== 0}
                 title={net !== 0 ? "Settle up before removing" : "Remove from group (keeps history)"}
@@ -156,6 +167,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => run(() => api("DELETE", `/members/${id}`))}
                 className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger"
                 aria-label={`Delete ${m.name}`}

@@ -43,7 +43,6 @@ export function Groups() {
 
   useEffect(() => {
     // Also runs when coming back from a group, which refreshes the balances.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     const onFocus = () => reload();
     window.addEventListener("focus", onFocus);

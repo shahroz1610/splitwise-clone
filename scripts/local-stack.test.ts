@@ -19,7 +19,14 @@ let hostedUrl: string;
 let dir: string;
 
 beforeAll(() => {
-  hosted = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => (calls++, new Response("{}")) });
+  hosted = Bun.serve({
+    hostname: "0.0.0.0",
+    port: 0,
+    fetch: () => {
+      calls++;
+      return new Response("{}");
+    },
+  });
   hostedUrl = `http://0.0.0.0:${hosted.port}`;
   dir = mkdtempSync(join(tmpdir(), "splitwisely-env-"));
   writeFileSync(join(dir, ".env.local"), `SUPABASE_URL=${hostedUrl}\nSUPABASE_ANON_KEY=hosted\nSUPABASE_SERVICE_ROLE_KEY=hosted\nGROUP_PASSCODE=hosted\n`);

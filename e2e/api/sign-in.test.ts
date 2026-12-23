@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { emailedCode } from "../../scripts/mailbox";
 import { BASE_URL } from "../support/app";
 import { Client } from "../support/client";
-import { createAccount, newGroup, newUser, PASSWORD, uniqueEmail, User, stack } from "../support/fixtures";
+import { createAccount, newGroup, newUser, PASSWORD, stack, User, uniqueEmail } from "../support/fixtures";
 
 interface Session {
   access_token: string;

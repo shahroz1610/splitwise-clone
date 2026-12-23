@@ -1,6 +1,6 @@
 import { emailedCode } from "../../scripts/mailbox";
 import { expect, fillSignIn, INTERCEPT, submit, test } from "../support/browser";
-import { createAccount, newGroup, newUser, PASSCODE, PASSWORD, uniqueEmail, stack } from "../support/fixtures";
+import { createAccount, newGroup, newUser, PASSCODE, PASSWORD, stack, uniqueEmail } from "../support/fixtures";
 
 test("sign up with the emailed code, then create a first group", async ({ page }) => {
   const email = uniqueEmail("nina");
