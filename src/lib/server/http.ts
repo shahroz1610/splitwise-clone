@@ -1,69 +1,86 @@
 import "server-only";
-import { getViewer, type GroupContext, type Viewer } from "./auth";
+import { connection } from "next/server";
+import { getUser, getViewer, type AuthUser, type Viewer } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
 import { timed } from "./http-timing";
 import { db } from "./supabase";
 
 export function json(data: unknown, status = 200) {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export type MemberViewer = Viewer & { member: NonNullable<Viewer["member"]>; group: GroupContext };
-
-/** Signed-in user who has joined the group, or an HttpError explaining what's missing. */
-export async function requireMember(): Promise<MemberViewer> {
-  const viewer = await getViewer({ withGroup: true });
-  if (!viewer) throw new HttpError(401, "Sign in to continue.");
-  if (!viewer.member) throw new HttpError(403, "Join the group with the passcode first.");
-  return viewer as MemberViewer;
+/** Turn anything a handler threw into a JSON error response. */
+export function errorResponse(err: unknown) {
+  if (err instanceof HttpError) return json({ error: err.message }, err.status);
+  console.error(err);
+  return json({ error: err instanceof Error ? err.message : "Something went wrong." }, 500);
 }
 
-/**
- * Wrap a mutating route handler: require a joined member, parse JSON, and map errors to responses.
- * `body.actor` is always overwritten with the signed-in member's id, so activity can't be spoofed.
- */
-export function mutation<Ctx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: MemberViewer) => Promise<unknown>) {
-  return async (req: Request, ctx: Ctx) => {
+export async function requireUser(): Promise<AuthUser> {
+  const user = await getUser();
+  if (!user) throw new HttpError(401, "Sign in to continue.");
+  return user;
+}
+
+/** Signed-in user who is an active member of this group. Everyone else gets the same 404 as for a group that doesn't exist. */
+export async function requireMember(groupId: string): Promise<Viewer> {
+  const viewer = await getViewer(await requireUser(), groupId);
+  if (!viewer) throw new HttpError(404, "Group not found.");
+  return viewer;
+}
+
+export async function readBody(req: Request): Promise<Record<string, unknown>> {
+  if (!req.headers.get("content-type")?.includes("application/json")) return {};
+  const body: unknown = await req.json().catch(() => null);
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+type GroupCtx = { params: Promise<{ groupId: string }> };
+
+/** Wrap a route handler that reads group data: require an active member of the group in the URL. */
+export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) => Promise<unknown>) {
+  return async (_req: Request, ctx: Ctx) => {
+    // Always run at request time; never prerender group data at build.
+    // Must stay outside the try so the prerender bail-out isn't swallowed.
+    await connection();
     try {
-      const started = performance.now();
-      const viewer = await timed("auth+member", requireMember());
-      let body: Record<string, unknown> = {};
-      if (req.headers.get("content-type")?.includes("application/json")) {
-        body = (await req.json().catch(() => ({}))) ?? {};
-      }
-      body.actor = viewer.member.id;
-      body.actor_name = viewer.member.name;
-      const result = await timed("handler", handler(body, ctx, viewer));
-      console.log(`[timing] ${req.method} ${new URL(req.url).pathname} total ${(performance.now() - started).toFixed(0)}ms`);
-      return json(result ?? { ok: true });
+      return json(await handler(await requireMember((await ctx.params).groupId), ctx));
     } catch (err) {
-      if (err instanceof HttpError) return json({ error: err.message }, err.status);
-      console.error(err);
-      const message = err instanceof Error ? err.message : "Something went wrong.";
-      return json({ error: message }, 500);
+      return errorResponse(err);
     }
   };
 }
 
-export async function logActivity(entry: {
-  kind: string;
-  message: string;
-  actor: unknown;
-  /** Actor's display name when the caller already has it, which saves a lookup. */
-  actorName?: unknown;
-  amount_cents?: number | null;
-}) {
-  let actorName: string | null = typeof entry.actorName === "string" ? entry.actorName : null;
-  if (!actorName && typeof entry.actor === "string" && entry.actor) {
-    const { data } = await db().from("members").select("name").eq("id", entry.actor).maybeSingle();
-    actorName = data?.name ?? null;
-  }
+/**
+ * Wrap a mutating route handler: require an active member of the group in the URL, parse JSON, and map
+ * errors to responses. Handlers must take the group and the actor from `viewer`, never from the body.
+ */
+export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: Viewer) => Promise<unknown>) {
+  return async (req: Request, ctx: Ctx) => {
+    try {
+      const started = performance.now();
+      const viewer = await timed("auth+member", requireMember((await ctx.params).groupId));
+      const body = await readBody(req);
+      const result = await timed("handler", handler(body, ctx, viewer));
+      console.log(`[timing] ${req.method} ${new URL(req.url).pathname} total ${(performance.now() - started).toFixed(0)}ms`);
+      return json(result ?? { ok: true });
+    } catch (err) {
+      return errorResponse(err);
+    }
+  };
+}
+
+export async function logActivity(
+  groupId: string,
+  actorName: string,
+  entry: { kind: string; message: string; amount_cents?: number | null },
+) {
   const { error } = await timed(
     "activity insert",
     db()
       .from("activity")
-      .insert({ kind: entry.kind, message: entry.message, actor_name: actorName, amount_cents: entry.amount_cents ?? null }),
+      .insert({ group_id: groupId, kind: entry.kind, message: entry.message, actor_name: actorName, amount_cents: entry.amount_cents ?? null }),
   );
   if (error) console.error("activity log failed", error);
 }

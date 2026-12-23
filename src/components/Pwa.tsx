@@ -19,6 +19,28 @@ export function ServiceWorkerRegister() {
   return null;
 }
 
+/**
+ * Browsers can freeze a page on the way out and show it again, data included, when someone presses Back, even
+ * after signing out. Hide pages as they leave, and load them again if they come back that way.
+ */
+export function ReloadOnRestore() {
+  useEffect(() => {
+    const onHide = (e: PageTransitionEvent) => {
+      if (e.persisted) document.documentElement.hidden = true;
+    };
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, []);
+  return null;
+}
+
 export function InstallPrompt({ className }: { className?: string }) {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
   const [iosHint, setIosHint] = useState(false);
@@ -38,6 +60,8 @@ export function InstallPrompt({ className }: { className?: string }) {
 
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const safari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
+    // Depends on the browser, so it can only be decided after mounting.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (ios && safari) setIosHint(true);
 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);

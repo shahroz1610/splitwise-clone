@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from "react";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -35,7 +35,7 @@ export function Button({
 export const inputClass =
   "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base outline-none transition-colors placeholder:text-muted focus:border-fg/40 focus:ring-2 focus:ring-fg/10 md:h-10 md:text-sm";
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input {...props} className={cx(inputClass, className)} />;
 }
 
@@ -66,7 +66,7 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cx("rounded-xl border border-border bg-surface", className)}>{children}</div>;
 }
 
-export function Avatar({ member, size = 32 }: { member?: Member | null; size?: number }) {
+export function Avatar({ member, size = 32 }: { member?: (Pick<Member, "name"> & Partial<Pick<Member, "color" | "avatar_url">>) | null; size?: number }) {
   const [broken, setBroken] = useState(false);
   if (member?.avatar_url && !broken) {
     return (
@@ -176,6 +176,30 @@ export function Empty({ icon, title, children }: { icon: ReactNode; title: strin
       <div className="mb-3 rounded-full bg-subtle p-3 text-muted">{icon}</div>
       <p className="font-medium">{title}</p>
       {children && <div className="mt-1 max-w-sm text-sm text-muted">{children}</div>}
+    </div>
+  );
+}
+
+/** Full-screen spinner. */
+export function Loading() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center p-6">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-fg" aria-label="Loading" />
+    </div>
+  );
+}
+
+/** Full-screen error with a way to retry. */
+export function LoadFailed({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center p-6">
+      <Card className="max-w-md p-6 text-center">
+        <p className="font-medium">{title}</p>
+        <p className="mt-1 text-sm text-muted">{message}</p>
+        <Button className="mt-4" onClick={onRetry}>
+          Try again
+        </Button>
+      </Card>
     </div>
   );
 }

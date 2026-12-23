@@ -1,5 +1,5 @@
-import App from "@/components/App";
+import { Groups } from "@/components/Groups";
 
 export default function Page() {
-  return <App />;
+  return <Groups />;
 }

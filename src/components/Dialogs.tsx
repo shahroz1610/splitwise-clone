@@ -3,7 +3,7 @@
 import { ArrowRight, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { getCategory } from "@/lib/categories";
-import { centsToInput, toCents } from "@/lib/money";
+import { ambiguousAmount, centsToInput, toCents } from "@/lib/money";
 import type { Expense } from "@/lib/types";
 import { ExpenseForm } from "./ExpenseForm";
 import { useGroup, type SettlePrefill } from "./store";
@@ -42,10 +42,10 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
     setError(null);
     const cents = toCents(amount);
     if (from === to) return setError("Choose two different people.");
-    if (!(cents > 0)) return setError("Enter an amount greater than zero.");
+    if (!(cents > 0)) return setError(ambiguousAmount(amount) ?? "Enter an amount greater than zero.");
     setSaving(true);
     try {
-      await api("POST", "/api/payments", { from_member: from, to_member: to, amount_cents: cents, payment_date: date, note: note.trim() || null });
+      await api("POST", "/payments", { from_member: from, to_member: to, amount_cents: cents, payment_date: date, note: note.trim() || null });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not record the payment.");
@@ -131,7 +131,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
 
   async function remove() {
     try {
-      await api("DELETE", `/api/expenses/${expense.id}`);
+      await api("DELETE", `/expenses/${expense.id}`);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete.");

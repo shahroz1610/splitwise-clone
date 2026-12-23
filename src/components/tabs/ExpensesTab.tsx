@@ -183,7 +183,7 @@ function PaymentRow({ p }: { p: Payment }) {
           <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
             Keep
           </Button>
-          <Button size="sm" variant="danger" onClick={() => api("DELETE", `/api/payments/${p.id}`).catch(() => {})}>
+          <Button size="sm" variant="danger" onClick={() => api("DELETE", `/payments/${p.id}`).catch(() => {})}>
             Delete
           </Button>
         </div>

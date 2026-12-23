@@ -1,44 +1,60 @@
 import "server-only";
-import type { Activity, Expense, Member, Payment, Settings } from "../types";
-import { check } from "./http";
+import type { Activity, Expense, GroupState, Payment } from "../types";
+import { publicAccount, type Viewer } from "./auth";
+import { check } from "./check";
+import { allGroupRows, compare } from "./rows";
 import { db } from "./supabase";
 
 type ExpenseRow = Omit<Expense, "splits"> & { expense_splits: Expense["splits"] };
 
-export async function loadGroup() {
-  const [settings, members, expenses, payments, activity] = await Promise.all([
-    db().from("settings").select("group_name, currency, simplify_debts").eq("id", 1).maybeSingle(),
-    db().from("members").select("*").order("created_at"),
-    db()
-      .from("expenses")
-      .select("*, expense_splits(member_id, share_cents, input_value)")
-      .order("expense_date", { ascending: false })
-      .order("created_at", { ascending: false }),
-    db().from("payments").select("*").order("payment_date", { ascending: false }).order("created_at", { ascending: false }),
-    db().from("activity").select("*").order("created_at", { ascending: false }).limit(200),
-  ]);
+const EXPENSE_COLUMNS =
+  "id, description, amount_cents, paid_by, category, split_type, expense_date, notes, created_at, updated_at, expense_splits(member_id, share_cents, input_value)";
+const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
 
-  const expenseRows = (check(expenses) ?? []) as ExpenseRow[];
+/** All expenses and payments of a group, newest first. */
+export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]; payments: Payment[] }> {
+  const [expenses, payments] = await Promise.all([
+    allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId),
+    allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId),
+  ]);
   return {
-    settings: (check(settings) as Settings | null) ?? { group_name: "Our Group", currency: "USD", simplify_debts: true },
-    // Don't send auth user ids to the browser; the client only needs to know who has joined.
-    members: ((check(members) ?? []) as (Member & { auth_user_id: string | null })[]).map(({ auth_user_id, ...m }) => ({
-      ...m,
-      linked: Boolean(auth_user_id),
-    })),
-    expenses: expenseRows.map(({ expense_splits, ...e }) => ({
-      ...e,
-      amount_cents: Number(e.amount_cents),
-      splits: expense_splits.map((s) => ({
-        ...s,
-        share_cents: Number(s.share_cents),
-        input_value: s.input_value == null ? null : Number(s.input_value),
-      })),
-    })) as Expense[],
-    payments: ((check(payments) ?? []) as Payment[]).map((p) => ({ ...p, amount_cents: Number(p.amount_cents) })),
+    expenses: expenses
+      .map(({ expense_splits, ...e }) => ({
+        ...e,
+        amount_cents: Number(e.amount_cents),
+        splits: expense_splits.map((s) => ({
+          ...s,
+          share_cents: Number(s.share_cents),
+          input_value: s.input_value == null ? null : Number(s.input_value),
+        })),
+      }))
+      .sort((a, b) => compare(b.expense_date, a.expense_date) || compare(b.created_at, a.created_at) || compare(b.id, a.id)),
+    payments: payments
+      .map((p) => ({ ...p, amount_cents: Number(p.amount_cents) }))
+      .sort((a, b) => compare(b.payment_date, a.payment_date) || compare(b.created_at, a.created_at) || compare(b.id, a.id)),
+  };
+}
+
+/** Everything the group screen shows. The viewer already carries the group's settings and members. */
+export async function loadState({ user, member, group }: Viewer): Promise<GroupState> {
+  const [ledger, activity] = await Promise.all([
+    loadLedger(group.id),
+    db()
+      .from("activity")
+      .select("id, kind, message, actor_name, amount_cents, created_at")
+      .eq("group_id", group.id)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(200),
+  ]);
+  return {
+    settings: group.settings,
+    members: [...group.members.values()],
+    ...ledger,
     activity: ((check(activity) ?? []) as Activity[]).map((a) => ({
       ...a,
       amount_cents: a.amount_cents == null ? null : Number(a.amount_cents),
     })),
+    viewer: { member_id: member.id, ...publicAccount(user) },
   };
 }

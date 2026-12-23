@@ -1,14 +1,17 @@
-# Splitwisely — a Splitwise clone for one group
+# Splitwisely — a personal Splitwise clone
 
-Track shared expenses for a single group: add people, log expenses with four split methods,
+Track shared expenses in as many groups as you like: add people, log expenses with four split methods,
 see who owes whom (with **simplify debts**), record settle-up payments, and browse activity and spending charts.
 
 Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 
 ## Features
 
+- **Groups** — the home screen lists your groups with your balance in each and an overall total per currency
+  (different currencies are never added together). Each group has its own people, currency and settings.
+- **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
 - **Expenses** — description, amount, payer, date, category, notes. Split **equally**, by **exact amounts**,
-  **percentages**, or **shares**, with a live per-person preview. Edit and delete. Search and filter by category/person.
+  **percentages**, or **shares**, with a live per-person preview. Amounts can be typed as `1,250.00` or `1.250,00`. Edit and delete. Search and filter by category/person.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it.
@@ -16,25 +19,33 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
-- **Settings** — group name, display currency, simplify-debts default, account / sign out.
+- **Settings** — group name, display currency, invite link, simplify-debts default, account / sign out.
 
-## Access: sign-in + one-time passcode
+## Access: sign-in, groups and invites
 
 - **Email and password, or Google** (Supabase Auth). Signed-out visitors only see the sign-in screen.
 - **Email sign-up sends a 6-digit code.** The account stays unconfirmed until that code is entered.
   Passwords are hashed by Supabase Auth (bcrypt) in `auth.users`; the app never stores the password itself.
 - **Forgot password** emails a 6-digit code, then saves a new password the same way.
-- **First sign-in = join.** An account that isn't linked to a group member must enter the
-  `GROUP_PASSCODE` once, then either claim an existing (not-yet-claimed) member or join as a new one.
-  The link is stored in `members.auth_user_id`, so every later visit is just signing in.
-- **Only joined members can see or change data.** Archiving or deleting a member revokes their access
-  (restoring them gives it back). You can't remove yourself.
-- If `GROUP_PASSCODE` isn't set, nobody new can join.
+- **Creating a group.** Sign-up is open to anyone, so an account that isn't active in any group must enter
+  `GROUP_PASSCODE` to create one. People already in a group can create more without it.
+  If `GROUP_PASSCODE` isn't set, accounts with no group can't create one.
+- **Joining a group = its invite link**, `/join/<code>`, with no passcode. After signing in, you either claim an existing
+  (not-yet-claimed) person or join as a new one. The link is stored in `members.auth_user_id`, once per group,
+  so every later visit is just signing in. The invite is kept through Google sign-in and the email code.
+- **The link is the key.** Codes are 128 random bits. Anyone who has one can join, so send it only to the group and
+  replace it in **Settings** if it gets out.
+- **Only a group's active members can see or change its data.** To everyone else the group looks like it doesn't exist.
+- **Archiving** a member revokes their access, and they can't come back by invite link until someone restores them.
+  **Deleting** one (only possible with no history) leaves no record of them, so replace the link too if they shouldn't return.
+  You can't remove yourself.
 - The browser never talks to Supabase. Google sign-in runs through `/auth/login` → Google → `/auth/callback`.
   Email sign-in, confirmation, and password reset run through `/auth/email/*`.
   Sessions live in httpOnly cookies (refreshed by `src/proxy.ts`), and all data goes through
   the route handlers in `src/app/api/`, which use the **service role key**. RLS is on with no policies,
   so the anon key can't read or write any table.
+- Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
+  someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total.
@@ -42,7 +53,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 ## Setup
 
 1. **Create a Supabase project**, open the SQL editor, and run [`supabase/schema.sql`](supabase/schema.sql).
-   (Already ran an older schema? Run [`supabase/migrations/002_google_auth.sql`](supabase/migrations/002_google_auth.sql) instead.)
+   (Already have an older version running? See [Upgrading](#upgrading-from-the-single-group-version) instead.)
 2. **Create Google OAuth credentials** — Google Cloud Console → APIs & Services → Credentials →
    *Create OAuth client ID* (type: Web application). Add this **Authorized redirect URI**:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
@@ -58,29 +69,86 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in all four values.
 7. **Run locally**:
    ```bash
-   npm install
-   npm run dev
+   bun install
+   bun run dev
    ```
-   Open http://localhost:3000, create an account (or continue with Google), enter the passcode, and join. Then add the others in **People**
-   (they can claim their entry when they first sign in) or just share the link and passcode.
+   Open http://localhost:3000, create an account (or continue with Google), and create a group with the passcode. Then add
+   the others in **People** (they can claim their entry when they join) and send them the invite link from **Settings**.
+
+   Bun installs packages, type-checks and runs the unit tests: `bun run typecheck` and `bun test`. Use the version in
+   `package.json` or newer; 1.3 can't read `bun.lock` and has no type checker. Next.js itself still runs on Node.
 
 ## Deploy to Vercel
 
 1. Push this folder to a Git repo and import it in Vercel (framework preset: Next.js — no extra config needed).
 2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `GROUP_PASSCODE` under
    **Project → Settings → Environment Variables**.
-3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then share
-   the URL and the passcode with the group.
+3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
+   your group and share its invite link.
+
+## Upgrading from the single-group version
+
+**Before you start:**
+
+1. **Check that the new version builds**: `bun install --frozen-lockfile && bun run build` must finish without an
+   error. If it stops with a security warning about Next.js, sort that out first. Once 004 is applied the old version is no
+   use, so you need a new one ready to deploy.
+2. **Take a backup.** Free Supabase projects have no downloadable backups, so make one yourself. This needs Docker.
+   Copy the **Session pooler** connection string from **Connect** in the Supabase dashboard; the direct one often works only
+   over IPv6. Put your database password in it, with special characters percent-encoded (`@` is `%40`, `#` is `%23`, `/` is `%2F`):
+   ```bash
+   bunx supabase db dump --remote="<connection string>" -f backup-schema.sql
+   bunx supabase db dump --remote="<connection string>" --data-only --schema public -f backup-data.sql
+   ```
+   Check that `backup-data.sql` has your expenses in it, and keep both files out of Git. Sign-in accounts live in
+   Supabase Auth, which 004 doesn't touch, so they aren't included.
+3. **Check the members table** in the SQL editor:
+   ```sql
+   select conname from pg_constraint where conrelid = 'members'::regclass and contype = 'u';
+   ```
+   Before 004 this should return only `members_auth_user_id_key`. Nothing at all means 002 is missing. If there is anything
+   else, stop and look into it: an extra unique rule could stop someone from being in more than one group.
+
+Run the migrations you haven't run yet in the SQL editor, one file at a time and in this order:
+
+1. [`002_google_auth.sql`](supabase/migrations/002_google_auth.sql) — only if you installed before Google sign-in. Safe to run again.
+2. [`003_save_expense_activity.sql`](supabase/migrations/003_save_expense_activity.sql) — if you haven't yet. The single-group
+   version needs it to save expenses. Never run it after 004.
+3. [`004_multi_group.sql`](supabase/migrations/004_multi_group.sql) — multiple groups.
+
+**Run 004 first, then deploy the new version straight away.** The two don't mix:
+
+- Once 004 is applied, the old version can't add expenses, payments or people, or edit expenses. Settings changed there are
+  lost. It also ignores group boundaries, so don't keep it running next to the new one or roll back to it.
+- The new version doesn't work at all until 004 is applied.
+
+**After deploying, delete the old deployments** in Vercel (**Project → Deployments**). Each one keeps running at its own URL with
+the service role key it was built with, and its code shows every group's data to anyone who is a member of any group.
+
+004 moves everything you have into one group named after your old settings. People, balances and history don't change, and
+everyone who had joined still has access. It runs in one transaction, so if it fails nothing has changed. The old
+`settings` table is kept but no longer used.
+
+The passcode no longer lets people join: send them the invite link from **Settings**. If nobody had joined yet, no one can
+open that screen, so read the code with `select name, invite_code from groups;` in the SQL editor and open `/join/<code>`.
 
 ## Project layout
 
 ```
-supabase/schema.sql          tables, RLS, save_expense()
+supabase/schema.sql          tables, RLS and functions for new installs
+supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
-src/lib/balances.ts          net balances, pairwise debts, simplify debts
+src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
+src/lib/money.ts             parsing and formatting amounts
+src/lib/*.test.ts            unit tests (bun test)
 src/proxy.ts                 refreshes the Supabase Auth session cookie on API requests
 src/app/auth/                email sign-in, confirmation, password reset, Google sign-in, sign-out
-src/lib/server/              Supabase clients, viewer lookup, join passcode, validation, data loading
-src/app/api/                 route handlers (state, join, expenses, payments, members, settings)
-src/components/              client UI: store (context), sign-in/join screen, dialogs, expense form, tabs
+src/lib/server/              Supabase clients, group access checks, invites, validation, data loading
+src/app/page.tsx             my groups
+src/app/groups/[groupId]/    one group
+src/app/join/[code]/         invite links
+src/app/api/groups/          list and create groups
+src/app/api/groups/[groupId] state, expenses, payments, members, settings, invite (active members only)
+src/app/api/join/            open an invite, then join
+src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

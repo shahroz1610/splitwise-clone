@@ -16,7 +16,7 @@ export function BalancesTab() {
   async function toggleSimplify(v: boolean) {
     setBusy(true);
     try {
-      await api("PATCH", "/api/settings", { simplify_debts: v });
+      await api("PATCH", "/settings", { simplify_debts: v });
     } finally {
       setBusy(false);
     }

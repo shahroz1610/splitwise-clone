@@ -2,7 +2,7 @@ import { cents, check, date, HttpError, logActivity, mutation, str } from "@/lib
 import { db } from "@/lib/server/supabase";
 import { formatMoney } from "@/lib/money";
 
-export const POST = mutation(async (body, _ctx, { group }) => {
+export const POST = mutation(async (body, _ctx, { group, member }) => {
   const from = str(body.from_member, "Payer");
   const to = str(body.to_member, "Recipient");
   if (from === to) throw new HttpError(400, "Payer and recipient must be different people.");
@@ -10,22 +10,20 @@ export const POST = mutation(async (body, _ctx, { group }) => {
   const paymentDate = date(body.payment_date, "Date");
   const note = str(body.note, "Note", { max: 300, optional: true }) || null;
 
-  const { members, currency: cur } = group;
+  const { members, settings } = group;
   if (!members.has(from) || !members.has(to)) throw new HttpError(400, "One of the selected people no longer exists.");
 
   const row = check(
     await db()
       .from("payments")
-      .insert({ from_member: from, to_member: to, amount_cents: amount, payment_date: paymentDate, note })
+      .insert({ group_id: group.id, from_member: from, to_member: to, amount_cents: amount, payment_date: paymentDate, note })
       .select("id")
       .single(),
   ) as { id: string };
 
-  await logActivity({
+  await logActivity(group.id, member.name, {
     kind: "payment_added",
-    message: `${members.get(from)!.name} paid ${members.get(to)!.name} ${formatMoney(amount, cur)}`,
-    actor: body.actor,
-    actorName: body.actor_name,
+    message: `${members.get(from)!.name} paid ${members.get(to)!.name} ${formatMoney(amount, settings.currency)}`,
     amount_cents: amount,
   });
   return row;

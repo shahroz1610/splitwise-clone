@@ -2,9 +2,10 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import type { Member } from "../types";
+import type { Account, Member, Settings } from "../types";
 import { check } from "./check";
 import { timed } from "./http-timing";
+import { allGroupRows, compare, isUuid } from "./rows";
 import { db } from "./supabase";
 
 export function authEnv() {
@@ -32,30 +33,12 @@ export async function authClient() {
   });
 }
 
-export interface AuthUser {
+export interface AuthUser extends Account {
   id: string;
-  email: string;
-  name: string;
-  avatar_url: string | null;
 }
 
-export interface Viewer {
-  user: AuthUser;
-  /** The group member this account is linked to; null until they join with the passcode. */
-  member: Member | null;
-  /** True when their member was archived: they've been removed and can't rejoin until restored. */
-  removed: boolean;
-  /** Present when requested: all members and the currency, fetched in the same round trip as the viewer's own member. */
-  group?: GroupContext;
-}
-
-export interface GroupContext {
-  members: Map<string, Member>;
-  currency: string;
-}
-
-/** The signed-in user and their linked member, or null when signed out. */
-export async function getViewer({ withGroup = false } = {}): Promise<Viewer | null> {
+/** The signed-in account, or null when signed out. */
+export async function getUser(): Promise<AuthUser | null> {
   const supabase = await authClient();
   // getClaims verifies the JWT signature locally (cached JWKS) instead of calling the Auth server.
   const { data, error } = await timed("auth getClaims", supabase.auth.getClaims());
@@ -63,38 +46,76 @@ export async function getViewer({ withGroup = false } = {}): Promise<Viewer | nu
   if (error || !c?.sub) return null;
   const meta = (c.user_metadata ?? {}) as Record<string, unknown>;
   const email = typeof c.email === "string" ? c.email : "";
-  const user: AuthUser = {
+  return {
     id: c.sub,
     email,
     name: String(meta.full_name ?? meta.name ?? email.split("@")[0] ?? "Me"),
     avatar_url: (meta.avatar_url ?? meta.picture ?? null) as string | null,
   };
-  if (withGroup) {
-    // One wave: every member (the viewer is among them) plus the currency, so mutations need no further lookups.
-    const [membersRes, settingsRes] = await timed(
-      "viewer members+currency",
-      Promise.all([db().from("members").select("*"), db().from("settings").select("currency").eq("id", 1).maybeSingle()]),
-    );
-    const rows = check(membersRes) as (Member & { auth_user_id: string | null })[];
-    const member = rows.find((m) => m.auth_user_id === user.id) ?? null;
-    const currency = (check(settingsRes) as { currency: string } | null)?.currency ?? "USD";
-    return {
-      user,
-      member: member && !member.archived ? member : null,
-      removed: Boolean(member?.archived),
-      group: { members: new Map(rows.map((m) => [m.id, m])), currency },
-    };
-  }
-  const { data: member } = await timed("viewer member lookup", db().from("members").select("*").eq("auth_user_id", user.id).maybeSingle());
-  // Archived members have been removed from the group and lose access.
-  return { user, member: member && !member.archived ? (member as Member) : null, removed: Boolean(member?.archived) };
+}
+
+/** The part of the user the browser may see: everything except their auth user id. */
+export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
+  return { email, name, avatar_url };
+}
+
+export interface GroupContext {
+  id: string;
+  settings: Settings;
+  /** Everyone in the group, archived people included, oldest first. */
+  members: Map<string, Member>;
+}
+
+/** A signed-in user together with the group they are an active member of. */
+export interface Viewer {
+  user: AuthUser;
+  member: Member;
+  group: GroupContext;
+}
+
+/**
+ * Load a group for one of its active members. Returns null when the group doesn't exist, when the user
+ * isn't in it and when they were archived, so callers can't tell those cases apart.
+ */
+export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer | null> {
+  if (!isUuid(groupId)) return null;
+  // One wave: the group plus every member (the viewer is among them), so mutations need no further lookups.
+  const [groupRes, rows] = await timed(
+    "viewer group+members",
+    Promise.all([
+      db().from("groups").select("name, currency, simplify_debts").eq("id", groupId).maybeSingle(),
+      allGroupRows<MemberRow>("members", "*", groupId),
+    ]),
+  );
+  const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean } | null;
+  const own = rows.find((m) => m.auth_user_id === user.id);
+  if (!group || !own || own.archived) return null;
+
+  rows.sort((a, b) => compare(a.created_at, b.created_at) || compare(a.id, b.id));
+  const members = new Map(rows.map((row) => [row.id, publicMember(row)]));
+  return {
+    user,
+    member: members.get(own.id)!,
+    group: {
+      id: groupId,
+      settings: { group_name: group.name, currency: group.currency, simplify_debts: group.simplify_debts },
+      members,
+    },
+  };
+}
+
+type MemberRow = Omit<Member, "linked"> & { auth_user_id: string | null; group_id: string };
+
+/** Drop the auth user id: the browser only needs to know who has joined. */
+function publicMember({ id, name, color, archived, created_at, email, avatar_url, auth_user_id }: MemberRow): Member {
+  return { id, name, color, archived, created_at, email, avatar_url, linked: Boolean(auth_user_id) };
 }
 
 function digest(s: string) {
   return createHmac("sha256", "splitwise-clone:v1").update(s).digest();
 }
 
-/** Check the one-time join passcode. Joining is disabled entirely if GROUP_PASSCODE isn't configured. */
+/** Check the passcode that lets someone with no group create one. Never matches if GROUP_PASSCODE isn't configured. */
 export function passcodeMatches(input: string): boolean {
   const expected = process.env.GROUP_PASSCODE;
   if (!expected) return false;

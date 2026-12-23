@@ -5,6 +5,7 @@ import { useGroup } from "../store";
 import { Card, Empty } from "../ui";
 
 const ICONS: Record<string, typeof Plus> = {
+  group_created: Plus,
   expense_added: Plus,
   expense_updated: Pencil,
   expense_deleted: Trash2,

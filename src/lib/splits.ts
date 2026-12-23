@@ -36,6 +36,10 @@ export function computeSplits(
   const ids = new Set(entries.map((e) => e.member_id));
   if (ids.size !== entries.length) return { ok: false, error: "A person appears twice in the split." };
 
+  if (type !== "equal" && entries.some((e) => !Number.isFinite(e.value))) {
+    return { ok: false, error: "Enter a valid number for each person." };
+  }
+
   switch (type) {
     case "equal": {
       const parts = allocate(amountCents, entries.map(() => 1));
@@ -46,7 +50,7 @@ export function computeSplits(
     }
     case "exact": {
       const cents = entries.map((e) => Math.round(e.value * 100));
-      if (cents.some((c) => !Number.isFinite(c) || c < 0)) return { ok: false, error: "Amounts can't be negative." };
+      if (cents.some((c) => c < 0)) return { ok: false, error: "Amounts can't be negative." };
       const sum = cents.reduce((a, b) => a + b, 0);
       if (sum !== amountCents) {
         const diff = amountCents - sum;
@@ -61,7 +65,7 @@ export function computeSplits(
       };
     }
     case "percent": {
-      if (entries.some((e) => !Number.isFinite(e.value) || e.value < 0)) {
+      if (entries.some((e) => e.value < 0)) {
         return { ok: false, error: "Percentages can't be negative." };
       }
       const sum = entries.reduce((a, e) => a + e.value, 0);
@@ -75,7 +79,7 @@ export function computeSplits(
       };
     }
     case "shares": {
-      if (entries.some((e) => !Number.isFinite(e.value) || e.value < 0)) {
+      if (entries.some((e) => e.value < 0)) {
         return { ok: false, error: "Shares can't be negative." };
       }
       const sum = entries.reduce((a, e) => a + e.value, 0);
