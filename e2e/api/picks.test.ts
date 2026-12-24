@@ -237,6 +237,16 @@ describe("picking", () => {
     expect((await pick(Ben, ["Wine"])).data.picks).toEqual({ [Ben]: [items.Wine] });
   });
 
+  test("the same once more counts as saved, also without knowing about the first time", async () => {
+    const { Ben, pick, items, view } = await dinner();
+    for (let n = 0; n < 2; n++) {
+      const reply = await pick(Ben, ["Pasta", "Wine"], { seen: [] });
+      expect([reply.status, reply.data]).toEqual([200, await view()]);
+    }
+    expect((await view()).picks).toEqual({ [Ben]: [items.Pasta, items.Wine].sort() });
+    expect((await pick(Ben, ["Pasta"], { seen: [] })).data.code).toBe("taken");
+  });
+
   test("for the same person at the same time never mixes", async () => {
     const { Ben, Cleo, pick, view, items } = await dinner();
     const choices = [["Pasta"], ["Pizza", "Wine"], ["Wine"], ["Pasta", "Pizza"]];
@@ -452,6 +462,38 @@ describe("saving at the same time as someone is deleted", () => {
     expect((await sql`select made_by, told from pick_links where expense_id = ${id}`)[0]).toEqual({ made_by: null, told: true });
   });
 
+  test("turning the link off waits for someone being deleted before it touches the link or the picks", async () => {
+    const { anna, group, id, path, items, Ben, link } = await dinner();
+    const [gus, maker] = (await sql`insert into members (group_id, name) values (${group.id}, 'Gus'), (${group.id}, 'Maker') returning id`).map((m: { id: string }) => m.id);
+    for (const who of [gus, maker]) {
+      await anna.must("POST", `${path}/link`, {});
+      await sql`update pick_links set made_by = ${maker} where expense_id = ${id}`;
+      for (const [person, names] of [
+        [gus, ["Pasta", "Wine"]],
+        [Ben, ["Pizza"]],
+      ] as const) {
+        const token = (await link())!.token;
+        const { version, picks }: PickView = (await open(token)).data;
+        const body = { token, member_id: person, item_ids: names.map((n) => items[n]), version, seen: picks[person] ?? [] };
+        // Gus is gone the second time.
+        if (person !== gus || who === gus) expect((await visitor.send("PUT", "/api/picks", body)).status).toBe(200);
+      }
+      const removing = await sql.begin(async (tx) => {
+        // What deleting them locks first. The rest is still to come.
+        await tx`select 1 from members where id = ${who} for update`;
+        const removing = anna.send("DELETE", `${path}/link`);
+        await untilWaitingFor(tx);
+        // Fails right away if turning it off has any of these already.
+        await tx`select 1 from pick_links where expense_id = ${id} for update nowait`;
+        await tx`select 1 from picks where expense_id = ${id} for update nowait`;
+        await tx`delete from members where id = ${who}`;
+        return { removing };
+      });
+      expect((await removing.removing).status).toBe(200);
+      expect(await link()).toBeNull();
+    }
+  });
+
   test("an edit that takes an item off goes through while someone who picked it, and pays now, is deleted", async () => {
     const { anna, group, id, path, items, Anna, body, pick } = await dinner();
     const [{ id: gus }] = await sql`insert into members (group_id, name) values (${group.id}, 'Gus') returning id`;
@@ -535,7 +577,18 @@ describe("using the picks", () => {
     ]);
     expect(now.version).toBe(picks.version);
     expect(await groupRows(group.id)).toEqual(before);
-    for (const bad of [{}, { ...now, version: "x" }, { ...now, version: "\u0000" }, { ...now, updated_at: null }, { ...now, updated_at: "\u0000" }, [], "x"]) {
+    for (const bad of [
+      {},
+      { ...now, version: { toString: 1 } },
+      { ...now, updated_at: { toString: 1 } },
+      { ...now, version: [now.version] },
+      { ...now, version: "x" },
+      { ...now, version: "\u0000" },
+      { ...now, updated_at: null },
+      { ...now, updated_at: "\u0000" },
+      [],
+      "x",
+    ]) {
       expect((await anna.send("PUT", path, { ...all, picks: bad })).status, JSON.stringify(bad)).toBe(400);
     }
     expect(await groupRows(group.id)).toEqual(before);

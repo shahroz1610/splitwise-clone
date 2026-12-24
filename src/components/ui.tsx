@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Member } from "@/lib/types";
 
@@ -157,6 +157,21 @@ export function Modal({
       </div>
     </div>
   );
+}
+
+/**
+ * Whether this is still on screen, for going to another page once an answer is there. Next keeps pages someone left mounted, and
+ * only runs the clean-up of their effects.
+ */
+export function useOnScreen() {
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+  return onScreen;
 }
 
 /**

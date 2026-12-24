@@ -433,9 +433,60 @@ test.describe("using picks of someone who was added since the group was loaded",
     await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Expense details" })).toBeVisible();
     await page.unroute("**/state");
+
+    // Someone it still doesn't know after loading the group. What it says stays, although that also loads the link again.
+    await page.route("**/state", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      await route.fulfill({ json: { ...state, members: state.members.filter((m: { name: string }) => m.name !== "Eva") } });
+    });
+    await comeBack(page);
+    await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
+    await page.getByRole("button", { name: "Use these picks" }).click();
+    await expect(page.getByRole("button", { name: "Use these picks" })).toBeEnabled();
+    await comeBack(page);
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
+    await page.unroute("**/state");
     await page.getByRole("button", { name: "Use these picks" }).click();
     await expect(page.getByText("The people on the items are the ones who picked them.")).toBeVisible();
   });
+});
+
+test("replacing someone's picks is asked about, also if they changed while someone else was chosen", async ({ browser }) => {
+  const { group, share } = await dinner();
+  const url = await share();
+  const page = await visit(browser, url);
+  await person(page, "Ben").tap();
+  await tick(page, "Pasta");
+  await save(page).tap();
+  await expect(saved(page)).toBeVisible();
+  await person(page, "Cleo").tap();
+  await pickElsewhere(url, group.people.Ben, ["Pizza"]);
+  await comeBack(page);
+  await expect(item(page, "Pizza")).toContainText("Ben");
+  await person(page, "Ben").tap();
+  await tick(page, "Wine");
+  await save(page).tap();
+  await expect(page.getByText("Replace what was picked for Ben?")).toBeVisible();
+});
+
+test("saving again works if only the answer got lost", async ({ browser }) => {
+  const { share } = await dinner();
+  const page = await visit(browser, await share(), INTERCEPT);
+  await page.route("**/api/picks", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await person(page, "Ben").tap();
+  await tick(page, "Pasta");
+  await save(page).tap();
+  await expect(save(page)).toBeEnabled();
+  await expect(saved(page)).toBeHidden();
+  await page.unroute("**/api/picks");
+  await save(page).tap();
+  await expect(saved(page)).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
 });
 
 test("an older service worker's copy of the page goes", async ({ page }) => {

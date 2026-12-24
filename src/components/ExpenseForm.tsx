@@ -89,13 +89,6 @@ export function ExpenseForm({
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
@@ -128,10 +121,6 @@ export function ExpenseForm({
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
-  /** Close this once everything is saved, unless someone already did: they may have another dialog open by now. */
-  const finish = () => {
-    if (mounted.current) onClose();
-  };
 
   const typed = readAmount(amount);
   const bill = split.type === "itemized" ? readBill(split.bill) : null;
@@ -202,7 +191,7 @@ export function ExpenseForm({
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
-        return finish();
+        return onClose();
       }
       const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", {
         ...payload,
@@ -224,7 +213,7 @@ export function ExpenseForm({
   async function addPhotos(id: string) {
     if (photos.length) setSending("photos");
     const { failed, reason } = await uploadPhotos(api, id, photos);
-    if (!failed.length) return finish();
+    if (!failed.length) return onClose();
     setPhotos(failed);
     setSavedId(id);
     setError(uploadError(failed, reason));

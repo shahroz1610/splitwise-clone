@@ -72,10 +72,10 @@ function withView(s: Shown, next: PickView, reason?: string): Shown {
   const changed = new Set<string>();
   for (const { id, name, amount_cents } of next.bill.items) {
     const was = old.get(id);
-    const differs = [was?.name !== name, was?.amount_cents !== amount_cents];
-    if (differs.includes(true)) changed.add(id);
+    const changes = [was?.name !== name, was?.amount_cents !== amount_cents];
+    if (changes.includes(true)) changed.add(id);
     // With another name and another amount it's another item, as for the picks that are saved.
-    if (was && differs.includes(false)) there.add(id);
+    if (was && changes.includes(false)) there.add(id);
   }
   const kept = (ids: ReadonlySet<string>) => new Set([...ids].filter((id) => there.has(id)));
   const isOtherBill = view.version !== next.version;
@@ -87,8 +87,14 @@ function withView(s: Shown, next: PickView, reason?: string): Shown {
   if (me && !next.people.some((p) => p.id === me)) {
     return { ...now, me: null, asking: false, saved: false, notice: `${name} is no longer in the group. Choose who you are again.` };
   }
-  if (me && !same(theirs, kept(pickedBy(view, me)))) {
-    Object.assign(now, { mine: null, asking: false, saved: false, notice: `What was picked for ${name} was changed in the meantime.` });
+  // Whether someone else picked for them since. What went with an item doesn't count.
+  const differs = (id: string | null) => !same(pickedBy(next, id), kept(pickedBy(view, id)));
+  if (differs(s.mine)) now.mine = null;
+  if (differs(me)) {
+    Object.assign(now, { mine: null, asking: false, saved: false });
+    // It's what this page wanted to save, so that worked and only the answer got lost.
+    if (touched && same(now.ticked, theirs)) Object.assign(now, { touched: false, error: null });
+    else now.notice = `What was picked for ${name} was changed in the meantime.`;
   }
   return reason ? { ...now, notice: reason } : now;
 }

@@ -46,7 +46,11 @@ interface Store {
   stats: Map<string, MemberStats>;
   debts: Debt[];
   dialog: Dialog;
+  /** Another number each time one is opened. */
+  dialogId: number;
   setDialog: (d: Dialog) => void;
+  /** Close the dialog with this number, or have it show something else, unless it isn't the open one any more. For anything that waited for an answer. */
+  changeDialog: (id: number, d: Dialog) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -55,7 +59,9 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const [state, setState] = useState<GroupState | null>(null);
   const [blocked, setBlocked] = useState<Store["blocked"]>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [{ dialog, dialogId }, setOpened] = useState<{ dialog: Dialog; dialogId: number }>({ dialog: null, dialogId: 0 });
+  const setDialog = useCallback((dialog: Dialog) => setOpened((o) => ({ dialog, dialogId: o.dialogId + 1 })), []);
+  const changeDialog = useCallback((id: number, dialog: Dialog) => setOpened((o) => (o.dialog && o.dialogId === id ? { ...o, dialog } : o)), []);
 
   const start = useLatest();
 
@@ -78,7 +84,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       } else setLoadError(err instanceof Error ? err.message : "Could not load the group.");
       return null;
     }
-  }, [groupId, start]);
+  }, [groupId, start, setDialog]);
 
   useEffect(() => {
     // reload() only sets state after the fetch resolves, so this doesn't cascade renders.
@@ -135,9 +141,11 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       stats,
       debts,
       dialog,
+      dialogId,
       setDialog,
+      changeDialog,
     };
-  }, [groupId, state, blocked, loadError, reload, api, dialog]);
+  }, [groupId, state, blocked, loadError, reload, api, dialog, dialogId, setDialog, changeDialog]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

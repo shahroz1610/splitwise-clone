@@ -54,23 +54,33 @@ grant select, insert, update, delete on table pick_links, picks to service_role;
 -- Links for picking what someone had. Everything here takes its locks in this order, and what changes an expense or a person already does: the expense, the
 -- person, the link, the picks. So an expense can't change while picks are being saved, and these don't end up waiting for each other.
 
--- Before an expense changes, lock whoever has a pick on it or made its link: changing it can take those along, and only then needs the people who are on it.
-create or replace function lock_pickers()
-returns trigger
+-- Lock whoever has a pick on an expense or made its link. For whatever takes those along, once it has the expense and before it touches them.
+create or replace function lock_pickers(p_group_id uuid, p_expense_id uuid)
+returns void
 language plpgsql
 as $$
 begin
   perform 1 from members
-    where group_id = new.group_id
-      and (id in (select member_id from picks where group_id = new.group_id and expense_id = new.id)
-           or id in (select made_by from pick_links where group_id = new.group_id and expense_id = new.id))
+    where group_id = p_group_id
+      and (id in (select member_id from picks where group_id = p_group_id and expense_id = p_expense_id)
+           or id in (select made_by from pick_links where group_id = p_group_id and expense_id = p_expense_id))
     order by id for key share;
+end;
+$$;
+
+-- Changing an expense can take picks along, and only then needs the people who are on it.
+create or replace function lock_pickers_first()
+returns trigger
+language plpgsql
+as $$
+begin
+  perform lock_pickers(new.group_id, new.id);
   return new;
 end;
 $$;
 
-create trigger lock_pickers before update on expenses
-  for each row execute function lock_pickers();
+create trigger lock_pickers_first before update on expenses
+  for each row execute function lock_pickers_first();
 
 -- With another name and another amount it's most likely another item, so nobody picked that one. With only one of them changed it was corrected.
 create or replace function drop_item_picks()
@@ -147,7 +157,7 @@ $$;
 
 -- Replace what one person picked. p_version is the bill the choice was made on, and p_seen what they had picked by then. Returns null if the link doesn't
 -- work, and otherwise what the link shows now and a result: 'saved', or why nothing was saved: 'changed' if it's another bill by now, or they left the group,
--- 'taken' if someone else picked for them meanwhile, and 'busy' after 30 tries in a minute. With 'first', someone has to be told.
+-- 'taken' if someone else picked something else for them meanwhile, and 'busy' after 30 tries in a minute. With 'first', someone has to be told.
 create or replace function save_picks(p_token text, p_member_id uuid, p_item_ids uuid[], p_version text, p_seen uuid[])
 returns jsonb
 language plpgsql
@@ -158,6 +168,7 @@ declare
   v_view jsonb;
   v_result text := 'saved';
   v_recent boolean;
+  v_stored uuid[];
   v_first boolean;
 begin
   select * into v_link from pick_links where token = p_token and expires_at > now();
@@ -174,6 +185,7 @@ begin
     return null;
   end if;
 
+  v_stored := array(select item_id from picks where group_id = v_link.group_id and expense_id = v_link.expense_id and member_id = p_member_id order by 1);
   v_recent := v_link.counted_since > now() - interval '1 minute';
   if v_recent and v_link.saves >= 30 then
     return jsonb_build_object('result', 'busy', 'view', v_view);
@@ -183,8 +195,9 @@ begin
      or exists (select 1 from unnest(p_item_ids) as x (id)
                  where not exists (select 1 from expense_items i where i.group_id = v_link.group_id and i.expense_id = v_link.expense_id and i.id = x.id)) then
     v_result := 'changed';
-  elsif array(select item_id from picks where group_id = v_link.group_id and expense_id = v_link.expense_id and member_id = p_member_id order by 1)
-        <> array(select distinct id from unnest(p_seen) as x (id) order by 1) then
+  -- What's there already may have come from the same page, if the answer got lost. Saving that again is fine.
+  elsif v_stored <> array(select distinct id from unnest(p_seen) as x (id) order by 1)
+        and v_stored <> array(select distinct id from unnest(p_item_ids) as x (id) order by 1) then
     v_result := 'taken';
   end if;
   v_first := v_result = 'saved' and not v_link.told and cardinality(p_item_ids) > 0;
@@ -256,6 +269,7 @@ declare
   v_description text;
 begin
   select description into v_description from expenses where group_id = p_group_id and id = p_expense_id for no key update;
+  perform lock_pickers(p_group_id, p_expense_id);
   delete from pick_links where group_id = p_group_id and expense_id = p_expense_id;
   if not found then
     return false;
@@ -326,7 +340,8 @@ end;
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function lock_pickers() from public, anon, authenticated;
+revoke execute on function lock_pickers(uuid, uuid) from public, anon, authenticated;
+revoke execute on function lock_pickers_first() from public, anon, authenticated;
 revoke execute on function drop_item_picks() from public, anon, authenticated;
 revoke execute on function end_pick_link() from public, anon, authenticated;
 revoke execute on function shared_bill(uuid, uuid) from public, anon, authenticated;
@@ -337,7 +352,8 @@ revoke execute on function expense_picks(uuid, uuid) from public, anon, authenti
 revoke execute on function make_pick_link(uuid, uuid, uuid, text, boolean) from public, anon, authenticated;
 revoke execute on function remove_pick_link(uuid, uuid, text) from public, anon, authenticated;
 revoke execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
-grant execute on function lock_pickers() to service_role;
+grant execute on function lock_pickers(uuid, uuid) to service_role;
+grant execute on function lock_pickers_first() to service_role;
 grant execute on function drop_item_picks() to service_role;
 grant execute on function end_pick_link() to service_role;
 grant execute on function shared_bill(uuid, uuid) to service_role;

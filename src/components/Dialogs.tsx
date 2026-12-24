@@ -18,21 +18,23 @@ import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
 export function Dialogs() {
-  const { dialog, setDialog } = useGroup();
-  const close = () => setDialog(null);
+  const { dialog, dialogId, changeDialog } = useGroup();
+  // Saving can finish long after this was closed. Then whatever was opened since stays open.
+  const close = useCallback(() => changeDialog(dialogId, null), [changeDialog, dialogId]);
   if (!dialog) return null;
+  // The key makes each opening start afresh. Otherwise what's typed in one form could end up in, and change, what the next one is about.
   switch (dialog.kind) {
     case "expense":
-      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
+      return <ExpenseForm key={dialogId} expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
     case "schedule":
-      return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
+      return <ExpenseForm key={dialogId} expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
-      return <ExpenseDetail expense={dialog.expense} onClose={close} />;
+      return <ExpenseDetail key={dialogId} expense={dialog.expense} onClose={close} />;
     case "settle":
-      return <PaymentForm payment={null} prefill={dialog.prefill} onClose={close} />;
+      return <PaymentForm key={dialogId} payment={null} prefill={dialog.prefill} onClose={close} />;
     case "payment": {
       const { payment } = dialog;
-      return <PaymentForm payment={payment} prefill={{ from: payment.from_member, to: payment.to_member, amount: payment.amount_cents }} onClose={close} />;
+      return <PaymentForm key={dialogId} payment={payment} prefill={{ from: payment.from_member, to: payment.to_member, amount: payment.amount_cents }} onClose={close} />;
     }
   }
 }
@@ -148,7 +150,7 @@ const NOT_LOADED = "Couldn't load the items.";
 
 /** The bill of an expense that's split by item, once it's loaded. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
-  const { groupId, state, loadError, reload, setDialog } = useGroup();
+  const { groupId, state, loadError, reload, dialogId, changeDialog } = useGroup();
   const [bill, setBill] = useState<Bill | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
@@ -182,8 +184,8 @@ function useBill(expense: Expense) {
 
   const latest = state!.expenses.find((e) => e.id === id);
   useEffect(() => {
-    if (changed && latest && latest.updated_at !== updated_at) setDialog({ kind: "expense-detail", expense: latest });
-  }, [changed, latest, updated_at, setDialog]);
+    if (changed && latest && latest.updated_at !== updated_at) changeDialog(dialogId, { kind: "expense-detail", expense: latest });
+  }, [changed, latest, updated_at, dialogId, changeDialog]);
 
   // Another reload can take over from the one above, so this goes by how the last one went.
   const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);

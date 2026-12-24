@@ -422,6 +422,7 @@ describe("only the server's role gets in", () => {
       "list_schedules",
       "local_date",
       "lock_pickers",
+      "lock_pickers_first",
       "make_pick_link",
       "member_net",
       "members_with_history",

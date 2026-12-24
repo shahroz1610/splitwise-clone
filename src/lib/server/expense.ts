@@ -91,8 +91,9 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
 /** Which picks a form was filled in from, and for which version of the expense. */
 function readPicksUsed(v: unknown) {
   const { version, updated_at } = v as Record<string, unknown>;
-  if (!/^[0-9a-f]{32}$/.test(String(version)) || !/^[0-9T:.+-]{19,40}$/.test(String(updated_at))) throw new HttpError(400, "Open the picks again.");
-  return { version: String(version), updated_at: String(updated_at) };
+  const isRight = (value: unknown, pattern: RegExp): value is string => typeof value === "string" && pattern.test(value);
+  if (!isRight(version, /^[0-9a-f]{32}$/) || !isRight(updated_at, /^[0-9T:.+-]{19,40}$/)) throw new HttpError(400, "Open the picks again.");
+  return { version, updated_at };
 }
 
 /** Validate an expense payload, save it atomically and log the activity. */
