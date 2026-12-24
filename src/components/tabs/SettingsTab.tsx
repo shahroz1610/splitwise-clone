@@ -7,6 +7,7 @@ import { useLatest } from "@/lib/request";
 import type { GroupState, Settings } from "@/lib/types";
 import { CategoriesCard } from "../Categories";
 import { DefaultSplitCard } from "../DefaultSplit";
+import { ImportCard } from "../Import";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
@@ -101,6 +102,8 @@ export function SettingsTab() {
           <Download size={15} /> Download
         </a>
       </Card>
+
+      <ImportCard />
 
       <Card className="flex items-center gap-4 p-5">
         {state!.viewer.avatar_url ? (

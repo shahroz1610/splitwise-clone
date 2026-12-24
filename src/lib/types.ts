@@ -200,3 +200,51 @@ export interface PaymentInput {
   payment_date: string;
   note: string | null;
 }
+
+/** A row of an imported file that's left out, and why. */
+export interface LeftOutRow {
+  line: number;
+  date: string;
+  description: string;
+  cost: string;
+  reason: string;
+}
+
+/** What importing a file from Splitwise would do. */
+export interface ImportPreview {
+  /** One for each column. */
+  people: {
+    name: string;
+    /** On at least one new row, so they have to be matched to someone. */
+    used: boolean;
+    /** What the new rows change about their balance. */
+    change_cents: number;
+    /** Who it probably is. */
+    member_id: string | null;
+  }[];
+  /** What's new. */
+  rows: {
+    line: number;
+    date: string;
+    description: string;
+    cents: number;
+    type: ExpenseKind | "payment";
+    category: string;
+    /** Who paid how much had to be assumed. */
+    assumed: boolean;
+    /** The group has something like it, which wasn't imported from the same row. */
+    similar: boolean;
+  }[];
+  /** How many rows were imported before, and how many of those have been deleted since. */
+  already: number;
+  already_deleted: number;
+  skipped: LeftOutRow[];
+  problems: LeftOutRow[];
+  /** People whose total at the end of the file isn't what its rows add up to. */
+  totals_differ: string[];
+}
+
+export interface ImportResult {
+  expenses: number;
+  payments: number;
+}

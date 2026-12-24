@@ -21,6 +21,7 @@ async function twoGroups() {
   const scheduleId = await target.addSchedule({ paidBy: target.people.Olivia, among: [target.people.Oscar] });
   return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId, scheduleId };
 }
+const SPLITWISE = "Date,Description,Category,Cost,Currency,A,B\n2026-07-04,Imported,General,20.00,USD,10.00,-10.00\n";
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
 
@@ -45,6 +46,8 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add a repeating expense", ({ target: { people: p } }) => ["POST", "/schedules", schedule({ paidBy: p.Olivia, among: [p.Oscar] })]],
   ["change a repeating expense", ({ target: { people: p }, scheduleId }) => ["PUT", `/schedules/${scheduleId}`, schedule({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["stop a repeating expense", ({ scheduleId }) => ["DELETE", `/schedules/${scheduleId}`]],
+  ["look at a file to import", () => ["POST", "/import/preview", { csv: SPLITWISE }]],
+  ["import a file", ({ target: { people: p } }) => ["POST", "/import", { csv: SPLITWISE, people: [{ member_id: p.Olivia }, { member_id: p.Oscar }] }]],
   ["list what was deleted", () => ["GET", "/deleted"]],
   ["restore an expense", ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
   ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
@@ -122,6 +125,7 @@ describe("someone else's ids, sent through my own group", () => {
     ["stop their repeating expense", 404, ({ scheduleId }) => ["DELETE", `/schedules/${scheduleId}`]],
     ["repeat an expense they pay", 400, ({ own, target }) => ["POST", "/schedules", schedule({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
     ["repeat an expense they share", 400, ({ own, target }) => ["POST", "/schedules", schedule({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Oscar] })]],
+    ["import a file for them", 400, ({ own, target }) => ["POST", "/import", { csv: SPLITWISE, people: [{ member_id: own.people.Mallory }, { member_id: target.people.Oscar }] }]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],

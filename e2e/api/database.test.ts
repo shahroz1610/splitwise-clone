@@ -18,6 +18,7 @@ const TABLES = [
   "schedule_payers",
   "schedule_splits",
   "payments",
+  "splitwise_rows",
   "activity",
 ];
 const ROLES = ["anon", "authenticated"];
@@ -285,6 +286,8 @@ describe("only the server's role gets in", () => {
       "group_by_invite",
       "groups_with_due_expenses",
       "has_due_expenses",
+      "import_splitwise",
+      "imported_rows",
       "list_schedules",
       "members_with_history",
       "my_groups",

@@ -42,6 +42,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   says how much each: `Anna 30.00 + Ben 20.00`. Money back has the type `Income` and positive amounts: "Paid by" is who received it,
   and the shares are what each person gets, so take these rows off when adding up. If Excel shows it all in one column, it's set to a region that separates with
   semicolons: import the file with **Data → From Text/CSV** instead.
+- **Import from Splitwise** — bring in a group's expenses and payments from the spreadsheet Splitwise exports. You see what's in it and say who
+  is who before anything is saved, and importing a newer export later only adds what's new. [How it works](#importing-from-splitwise).
 - **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites
@@ -75,6 +77,31 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total.
+
+## Importing from Splitwise
+
+On Splitwise's website, open the group and choose **Export as spreadsheet**. Then choose that file here under **Settings → Import from Splitwise**.
+
+**What's in the file.** Splitwise doesn't document it. This is based on exports people have published and on open-source projects that read them: the columns
+`Date, Description, Category, Cost, Currency` in the language of the account, then one for each person, and a "Total balance" row for each
+currency at the end. A person's column says what the row changed for them: what they paid minus their share. A payment is a row in the category
+Payment. Files saved again by Excel, with semicolons, decimal commas or other dates, work too. There can be up to 5,000 rows, 50 people and 2 MB.
+
+**What you get**
+
+- Everyone's balance changes by exactly what the file says, to the cent.
+- The file doesn't say who paid what, only the difference. If one person gets money back, they paid all of it. If several do, they're taken to
+  have shared equally what the others don't owe, and each to have paid their own part and what they get back. That's what happened if the
+  expense was split equally. The preview marks these rows.
+- Nothing is guessed or adjusted. A date like `4/7/2026` or an amount like `1.234` that could mean two things, and rows that don't add up, are listed as problems and left out.
+  A date only counts as clear if others in the file show whether the day or the month comes first.
+- Rows in another currency than the group's are left out, and so are the ones where nobody owes anything, because the file doesn't say who paid them.
+- Categories go to the group's one with the same name or the obvious one, such as Dining out to Food & drink, otherwise to General. Splitwise's own names are only known
+  in English. Comments, notes and photos aren't in the file.
+
+**Importing again.** Each row is remembered by its date, description, cost and what it changed for each name in the file. So the same row is never imported
+twice, even if you match people differently or deleted the expense here in the meantime, and two rows that are exactly alike both count. If something is
+changed on Splitwise after an import, or someone is renamed there, it's a new row: the preview points out rows that look like something the group already has.
 
 ## Setup
 
@@ -195,6 +222,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
    If you already have a bucket with that name, this fails without changing anything.
 8. [`012_recurring_expenses.sql`](supabase/migrations/012_recurring_expenses.sql) — repeating expenses. Add `CRON_SECRET` in Vercel before you
    deploy, see [Deploy to Vercel](#deploy-to-vercel).
+9. [`013_splitwise_import.sql`](supabase/migrations/013_splitwise_import.sql) — importing from Splitwise.
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
@@ -266,6 +294,7 @@ src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
 src/lib/schedules.ts         how often expenses can repeat (when exactly is up to `occurrence_date` in the database)
+src/lib/splitwise.ts         reads Splitwise's spreadsheet
 src/lib/scale-photo.ts       makes photos smaller in the browser
 src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
@@ -278,7 +307,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import (active members only)
 src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
