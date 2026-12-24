@@ -1,5 +1,6 @@
-import type { Browser, Page } from "@playwright/test";
-import { expect, INTERCEPT, signInAs, test } from "../support/browser";
+import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
+import { expect, holdNext, INTERCEPT, signInAs, test } from "../support/browser";
+import { Client } from "../support/client";
 import { itemized, newGroup, newUser } from "../support/fixtures";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -25,8 +26,8 @@ async function dinner() {
 }
 
 /** A browser that has never been here, on a phone, with nobody signed in. */
-async function visit(browser: Browser, url: string) {
-  const context = await browser.newContext();
+async function visit(browser: Browser, url: string, options: BrowserContextOptions = {}) {
+  const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(url);
   return page;
@@ -35,6 +36,41 @@ const person = (page: Page, name: string) => page.getByRole("group", { name: "Wh
 const item = (page: Page, name: string) => page.getByRole("list", { name: "Items" }).getByRole("listitem").filter({ hasText: name });
 const tick = (page: Page, name: string) => item(page, name).locator("label").tap();
 const box = (page: Page, name: string) => item(page, name).getByRole("checkbox");
+const saved = (page: Page) => page.getByText("Saved.", { exact: true });
+/** Pick for someone on another phone, straight through the API. */
+async function pickElsewhere(url: string, member_id: string, names: string[]) {
+  const visitor = new Client();
+  const token = url.split("#")[1];
+  const { bill, version, picks } = await visitor.must("POST", "/api/picks/open", { token });
+  const item_ids = bill.items.filter((i: { name: string }) => names.includes(i.name)).map((i: { id: string }) => i.id);
+  await visitor.must("PUT", "/api/picks", { token, member_id, item_ids, version, seen: picks[member_id] ?? [] });
+}
+/** As when someone comes back to the page. */
+const comeBack = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event("focus")));
+/** From now on, refreshes get their answer from the server right away, but the page only gets each when the function for it is called. */
+async function holdRefreshes(page: Page) {
+  await expect(person(page, "Ben")).toBeVisible();
+  const held: (() => Promise<void>)[] = [];
+  await page.route("**/api/picks/open", async (route) => {
+    const response = await route.fetch();
+    await new Promise<void>((go) =>
+      held.push(async () => {
+        const answer = page.waitForResponse("**/api/picks/open");
+        go();
+        await (await answer).finished();
+        // Two frames, for React to have acted on it.
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }),
+    );
+    await route.fulfill({ response });
+  });
+  return async () => {
+    const n = held.length;
+    await comeBack(page);
+    await expect.poll(() => held.length).toBe(n + 1);
+    return held[n];
+  };
+}
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 
 test("share a bill, let two people pick without an account, and use what they picked", async ({ page, browser }) => {
@@ -116,23 +152,26 @@ test("an old page is told that the bill changed, and saves nothing for something
   const url = await share();
   const page = await visit(browser, url);
   await person(page, "Ben").tap();
-  await tick(page, "Pasta");
-  await tick(page, "Wine");
+  for (const name of ["Pasta", "Pizza", "Wine"]) await tick(page, name);
   const { items } = await anna.must("GET", `${path}/bill`);
-  const [pasta, , wine] = items;
+  const [pasta, pizza, wine] = items;
   const { Anna } = group.people;
   const changed = [
     { id: null, name: "Soup", amount_cents: 500, member_ids: [Anna] },
-    { id: wine.id, name: "Two bottles of wine", amount_cents: 3600, member_ids: [Anna] },
+    { id: pizza.id, name: "Lobster", amount_cents: 400, member_ids: [Anna] },
+    { id: wine.id, name: "Wine", amount_cents: 3600, member_ids: [Anna] },
   ];
   expect(pasta.name).toBe("Pasta");
-  await anna.must("PUT", path, { ...bill, amount_cents: 4500, payers: [{ member_id: Anna, paid_cents: 4500 }], bill: { ...bill.bill, items: changed } });
+  await anna.must("PUT", path, { ...bill, amount_cents: 4900, payers: [{ member_id: Anna, paid_cents: 4900 }], bill: { ...bill.bill, items: changed } });
   await save(page).tap();
   await expect(page.getByText("The bill or the group was changed in the meantime. Nothing was saved.")).toBeVisible();
   await expect(item(page, "Soup")).toContainText("Changed");
   await expect(item(page, "Pasta")).toHaveCount(0);
-  await expect(item(page, "Two bottles of wine")).toContainText("Changed");
-  await expect(box(page, "Two bottles of wine")).toBeChecked();
+  // The pizza is another item now, with another name and amount.
+  await expect(item(page, "Lobster")).toContainText("Changed");
+  await expect(box(page, "Lobster")).not.toBeChecked();
+  await expect(item(page, "Wine")).toContainText("Changed");
+  await expect(box(page, "Wine")).toBeChecked();
   expect((await anna.must("GET", `${path}/link`)).link.picks).toEqual({});
   await save(page).tap();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
@@ -251,4 +290,157 @@ test.describe("while using the picks", () => {
     expect(await shares()).toEqual({ [Ben]: 4400 });
     expect((await anna.must("GET", `${path}/link`)).link).toBeNull();
   });
+});
+
+test.describe("a refresh whose answer takes a while", () => {
+  /** Ben has picked the pasta and the pizza, and the page is open on a phone. */
+  async function opened(browser: Browser) {
+    const { group, share } = await dinner();
+    const url = await share();
+    await pickElsewhere(url, group.people.Ben, ["Pasta", "Pizza"]);
+    const page = await visit(browser, url, INTERCEPT);
+    const refresh = await holdRefreshes(page);
+    const expectTicked = async (...names: string[]) => {
+      for (const name of ["Pasta", "Pizza", "Wine"]) await expect(box(page, name)).toBeChecked({ checked: names.includes(name) });
+    };
+    return { page, refresh, expectTicked };
+  }
+
+  test("doesn't undo the choice of a person", async ({ browser }) => {
+    const { page, refresh, expectTicked } = await opened(browser);
+    const answer = await refresh();
+    await person(page, "Ben").tap();
+    await answer();
+    await expect(person(page, "Ben")).toHaveAttribute("aria-pressed", "true");
+    await expectTicked("Pasta", "Pizza");
+  });
+
+  test("doesn't undo an untick", async ({ browser }) => {
+    const { page, refresh, expectTicked } = await opened(browser);
+    await person(page, "Ben").tap();
+    const answer = await refresh();
+    await tick(page, "Pasta");
+    await answer();
+    await expectTicked("Pizza");
+  });
+
+  test("doesn't undo a tick, which is what gets saved", async ({ browser }) => {
+    const { page, refresh, expectTicked } = await opened(browser);
+    await person(page, "Cleo").tap();
+    await tick(page, "Pasta");
+    const answer = await refresh();
+    await tick(page, "Wine");
+    await answer();
+    await expectTicked("Pasta", "Wine");
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    const sent = page.waitForRequest((r) => r.method() === "PUT");
+    await save(page).tap();
+    expect((await sent).postDataJSON().item_ids).toHaveLength(2);
+    await expect(saved(page)).toBeVisible();
+    await expectTicked("Pasta", "Wine");
+  });
+
+  test("doesn't undo what was saved, or a later refresh", async ({ browser }) => {
+    const { group, share } = await dinner();
+    const url = await share();
+    const page = await visit(browser, url, INTERCEPT);
+    // Before holding refreshes, whose address starts the same.
+    const letGo = await holdNext(page, "PUT", "/api/picks");
+    const refresh = await holdRefreshes(page);
+    await person(page, "Ben").tap();
+    await tick(page, "Pasta");
+    const beforeSave = await refresh();
+    await save(page).tap();
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+    // The answer comes while it's still being saved, from before that.
+    await beforeSave();
+    await expect(box(page, "Pasta")).toBeChecked();
+    await letGo();
+    await expect(saved(page)).toBeVisible();
+    await expect(box(page, "Pasta")).toBeChecked();
+
+    const early = await refresh();
+    await pickElsewhere(url, group.people.Cleo, ["Pizza"]);
+    const late = await refresh();
+    await late();
+    await expect(item(page, "Pizza")).toContainText("Cleo");
+    await early();
+    await expect(item(page, "Pizza")).toContainText("Cleo");
+  });
+});
+
+test("it says so when someone else changed what was picked for me, asks before replacing that, and moves there", async ({ browser }) => {
+  const { group, share } = await dinner();
+  const url = await share();
+  const page = await visit(browser, url);
+  await person(page, "Ben").tap();
+  await tick(page, "Pasta");
+  await save(page).tap();
+  await expect(saved(page)).toBeVisible();
+  await tick(page, "Wine");
+  await pickElsewhere(url, group.people.Ben, ["Pizza"]);
+  await comeBack(page);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("What was picked for Ben was changed in the meantime.");
+  await expect(box(page, "Pasta")).toBeChecked();
+  await expect(box(page, "Wine")).toBeChecked();
+  await save(page).tap();
+  const question = page.getByRole("group", { name: "Replace what was picked for Ben?" });
+  await expect(question).toBeFocused();
+  // Someone changes it once more while it asks: that's another question.
+  await pickElsewhere(url, group.people.Ben, ["Pasta"]);
+  await comeBack(page);
+  await expect(question).toBeHidden();
+  await save(page).tap();
+  await question.getByRole("button", { name: "Replace" }).tap();
+  await expect(saved(page)).toBeVisible();
+  await expect(page.getByRole("status")).toBeFocused();
+});
+
+test.describe("using picks of someone who was added since the group was loaded", () => {
+  test.use(INTERCEPT);
+
+  async function eva(page: Page) {
+    const d = await dinner();
+    const url = await d.share();
+    await signInAs(page, d.anna);
+    await page.goto(`/groups/${d.group.id}?expense=${d.id}`);
+    await expect(page.getByText("Nobody has picked yet.")).toBeVisible();
+    await pickElsewhere(url, d.group.people.Ben, ["Pasta"]);
+    // Coming back shows Ben's picks. Eva is only added after that.
+    await comeBack(page);
+    await expect(page.getByText("Ben has picked.")).toBeVisible();
+    const { id } = await d.anna.must("POST", d.group.path("/members"), { name: "Eva" });
+    await pickElsewhere(url, id, ["Pizza", "Wine"]);
+    return { ...d, id };
+  }
+
+  test("shows them on the items and what they owe", async ({ page }) => {
+    const { group, shares, id } = await eva(page);
+    await page.getByRole("button", { name: "Use these picks" }).click();
+    const form = page.getByRole("dialog");
+    const row = (n: number) => form.getByRole("list", { name: "Items" }).locator("> li").nth(n);
+    for (const n of [1, 2]) await expect(row(n).getByRole("button", { pressed: true })).toHaveText([/Eva$/]);
+    await expect(form.getByRole("list", { name: "What each person owes" }).getByRole("listitem")).toHaveText([/Ben€13\.20/, /Eva€30\.80/]);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(form).toBeHidden();
+    expect(await shares()).toEqual({ [group.people.Ben]: 1320, [id]: 3080 });
+  });
+
+  test("doesn't open the form if they can't be loaded", async ({ page }) => {
+    await eva(page);
+    await page.route("**/state", (route) => route.abort());
+    await page.getByRole("button", { name: "Use these picks" }).click();
+    await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Expense details" })).toBeVisible();
+    await page.unroute("**/state");
+    await page.getByRole("button", { name: "Use these picks" }).click();
+    await expect(page.getByText("The people on the items are the ones who picked them.")).toBeVisible();
+  });
+});
+
+test("an older service worker's copy of the page goes", async ({ page }) => {
+  await page.goto("/icons/icon-192.png");
+  await page.evaluate(async () => (await caches.open("splitwisely-v3")).put("/pick", new Response("old")));
+  await page.goto("/pick#x");
+  await expect.poll(() => page.evaluate(() => caches.has("splitwisely-v3"))).toBe(false);
 });

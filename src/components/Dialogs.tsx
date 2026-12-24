@@ -23,7 +23,7 @@ export function Dialogs() {
   if (!dialog) return null;
   switch (dialog.kind) {
     case "expense":
-      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} picksVersion={dialog.picksVersion} onClose={close} />;
+      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
     case "schedule":
       return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":

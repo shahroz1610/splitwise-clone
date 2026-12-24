@@ -5,7 +5,7 @@ import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
-import type { Bill, Category, Expense, GroupState, Member, Payment, Schedule } from "@/lib/types";
+import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -13,9 +13,12 @@ export interface SettlePrefill {
   amount?: number;
 }
 
+/** Which picks a form was filled in from, and for which version of the expense. */
+export type PicksUsed = Pick<PickLink, "updated_at"> & { version: string };
+
 type Dialog =
-  // An expense that's split by item needs its bill to be edited. With the version of the picks if that's filled in from those.
-  | { kind: "expense"; expense: Expense | null; bill?: Bill; picksVersion?: string }
+  // An expense that's split by item needs its bill to be edited. With `picks` if that's filled in from what people picked.
+  | { kind: "expense"; expense: Expense | null; bill?: Bill; picks?: PicksUsed }
   | { kind: "expense-detail"; expense: Expense }
   | { kind: "schedule"; schedule: Schedule }
   | { kind: "settle"; prefill: SettlePrefill }
@@ -28,7 +31,8 @@ interface Store {
   /** Set when the group can't be shown. Not being a member looks the same as the group not existing. */
   blocked: "signed_out" | "not_found" | null;
   loadError: string | null;
-  reload: () => Promise<void>;
+  /** Returns what it loaded, or null if that failed or something newer is on its way. */
+  reload: () => Promise<GroupState | null>;
   /** Call an endpoint of this group; `path` is relative to it, like "/expenses". */
   api: <T = unknown>(method: string, path: string, body?: RequestBody) => Promise<T>;
   /** The signed-in user's member id. */
@@ -55,22 +59,24 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
 
   const start = useLatest();
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<GroupState | null> => {
     const isLatest = start();
     try {
       const next = await request<GroupState>("GET", `/api/groups/${groupId}/state`);
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       setState(next);
       setBlocked(null);
       setLoadError(null);
+      return next;
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
         setBlocked(err.status === 401 ? "signed_out" : "not_found");
         setState(null);
         setDialog(null);
         setLoadError(null);
       } else setLoadError(err instanceof Error ? err.message : "Could not load the group.");
+      return null;
     }
   }, [groupId, start]);
 

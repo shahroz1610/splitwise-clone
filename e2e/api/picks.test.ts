@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { ROOT } from "../../scripts/local-stack";
 import type { PickLink, PickView } from "../../src/lib/types";
 import { Client } from "../support/client";
-import { groupRows, sql, untilWaitingFor, userId } from "../support/database";
+import { addMeanwhile, groupRows, sql, untilWaitingFor, userId } from "../support/database";
 import { expense, type Group, itemized, NO_SUCH_ID, newGroup, newUser } from "../support/fixtures";
 import { Device } from "../support/push";
+
+/** What the form sends to say which picks it was filled in from, and for which version of the expense. */
+const used = ({ picks_version, updated_at }: PickLink) => ({ version: picks_version, updated_at });
 
 /** Someone without an account, who only has a link. */
 const visitor = new Client();
@@ -165,8 +168,7 @@ describe("a link that ended", () => {
     ],
     [
       "was used",
-      async ({ anna, path, Anna, filled, link }) =>
-        anna.must("PUT", path, { ...(await filled({ Pasta: [Anna], Pizza: [Anna], Wine: [Anna] })), picks: { version: (await link())!.picks_version } }),
+      async ({ anna, path, Anna, filled, link }) => anna.must("PUT", path, { ...(await filled({ Pasta: [Anna], Pizza: [Anna], Wine: [Anna] })), picks: used((await link())!) }),
     ],
   ];
 
@@ -262,8 +264,10 @@ describe("picking", () => {
       [409, { item_ids: [other.items.Pasta] }],
       [409, { item_ids: [items.Pasta, view2.bill.items[0].id] }],
       [409, { item_ids: [NO_SUCH_ID] }],
-      [409, { version: other.id }],
-      [409, { version: "" }],
+      [400, { version: other.id }],
+      [400, { version: "" }],
+      [400, { version: "\u0000" }],
+      [409, { version: "0".repeat(32) }],
       [400, { version: null }],
       [400, { member_id: null }],
       [400, { member_id: "Ben" }],
@@ -294,6 +298,7 @@ describe("picking", () => {
       expect((await visitor.send(method, path, { token, more: "x".repeat(16 * 1024) })).status).toBe(413);
       // As from a form on another site, which can't say it's JSON.
       expect((await visitor.send(method, path, new Blob([JSON.stringify({ token })], { type: "text/plain" }))).status).toBe(415);
+      expect((await visitor.send(method, path, { token }, { "content-type": "text/plain; x=application/json" })).status).toBe(415);
       expect((await visitor.send(method, path, new Blob(["{"], { type: "application/json" }))).status).toBe(404);
       expect((await visitor.send(method, path, new Blob(["null"], { type: "application/json" }))).status).toBe(404);
     }
@@ -337,6 +342,22 @@ describe("when the bill changes while people pick", () => {
     expect([reply.status, reply.data]).toEqual([409, { code: "changed", error: "The bill or the group was changed in the meantime.", view: now }]);
     expect((await view()).picks).toEqual(now.picks);
     expect(await ledger(group)).toEqual(before);
+  });
+
+  test("an item with another name keeps its picks, and so does one with another amount, but not one with both", async () => {
+    const { anna, Anna, Ben, path, pick, view, items } = await dinner();
+    const save = async (list: [string, number, string][]) => {
+      const body = itemized({ paidBy: Anna, items: list.map(([name, amount]) => [name, amount, [Anna]]) });
+      body.bill.items = body.bill.items.map((i, n) => ({ ...i, id: items[list[n][2]] }));
+      await anna.must("PUT", path, body);
+    };
+    await pick(Ben, ["Pasta", "Pizza", "Wine"]);
+    await save([
+      ["Penne", 1200, "Pasta"],
+      ["Pizza", 1100, "Pizza"],
+      ["Lobster", 5000, "Wine"],
+    ]);
+    expect((await view()).picks).toEqual({ [Ben]: [items.Pasta, items.Pizza].sort() });
   });
 
   test("anything on it counts, and what isn't on it doesn't", async () => {
@@ -398,20 +419,75 @@ describe("when the bill changes while people pick", () => {
   });
 });
 
+describe("saving at the same time as someone is deleted", () => {
+  /** Wait until deleting this person has to wait for something. */
+  async function untilStuck(id: string) {
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
+      const rows = await sql`select 1 from pg_stat_activity where query like ${`delete from members%${id}%`} and cardinality(pg_blocking_pids(pid)) > 0`;
+      if (rows.length) return;
+    }
+    throw new Error("Nothing had to wait.");
+  }
+  const remove = (id: string) =>
+    sql.unsafe(`delete from members where id = '${id}'`).then(
+      () => "deleted",
+      (err: { code: string; errno?: string }) => err.errno ?? err.code,
+    );
+
+  test("picks go through while whoever made the link is deleted", async () => {
+    const { group, id, items, Ben, pick, view } = await dinner();
+    const [{ id: maker }] = await sql`insert into members (group_id, name) values (${group.id}, 'Maker') returning id`;
+    await sql`update pick_links set made_by = ${maker} where expense_id = ${id}`;
+    // Saving has done everything to the link by the time it needs the item.
+    const { picking, removing } = await sql.begin(async (tx) => {
+      await tx`select 1 from expense_items where id = ${items.Pasta} for update`;
+      const picking = pick(Ben, ["Pasta"]);
+      await untilWaitingFor(tx);
+      const removing = remove(maker);
+      await untilStuck(maker);
+      return { picking, removing };
+    });
+    expect([(await picking).status, await removing]).toEqual([200, "deleted"]);
+    expect((await view()).picks).toEqual({ [Ben]: [items.Pasta] });
+    expect((await sql`select made_by, told from pick_links where expense_id = ${id}`)[0]).toEqual({ made_by: null, told: true });
+  });
+
+  test("an edit that takes an item off goes through while someone who picked it, and pays now, is deleted", async () => {
+    const { anna, group, id, path, items, Anna, body, pick } = await dinner();
+    const [{ id: gus }] = await sql`insert into members (group_id, name) values (${group.id}, 'Gus') returning id`;
+    expect((await pick(gus, ["Pasta"])).status).toBe(200);
+    const { bill } = body();
+    const kept = bill.items.slice(1).map((i) => ({ ...i, id: items[i.name] }));
+    const edit = { ...body(), amount_cents: 3200, payers: [{ member_id: gus, paid_cents: 3200 }], bill: { ...bill, items: kept } };
+    // The edit has taken off the pasta, and with it the pick, by the time it needs who's on the pizza.
+    const { editing, removing } = await sql.begin(async (tx) => {
+      await tx`select 1 from expense_item_people where item_id = ${items.Pizza} and member_id = ${Anna} for update`;
+      const editing = anna.send("PUT", path, edit);
+      await untilWaitingFor(tx);
+      const removing = remove(gus);
+      await untilStuck(gus);
+      return { editing, removing };
+    });
+    // Whoever pays for something can't be deleted.
+    expect([(await editing).status, await removing]).toEqual([200, "23503"]);
+    expect((await sql`select member_id from expense_payers where expense_id = ${id}`)[0].member_id).toBe(gus);
+  });
+});
+
 describe("using the picks", () => {
   test("saves the expense like any other, ends the link, and says so in the activity", async () => {
     const { anna, group, Anna, Ben, Cleo, path, pick, link, filled, token } = await dinner();
     await pick(Ben, ["Pasta", "Wine"]);
     await pick(Cleo, ["Wine"]);
-    const { picks_version } = (await link())!;
+    const picks = used((await link())!);
     const body = await filled({ Pasta: [Ben], Pizza: [Anna], Wine: [Ben, Cleo] });
     // All of the usual checks apply.
     const before = await groupRows(group.id);
-    const unfilled = await anna.send("PUT", path, { ...(await filled({ Pasta: [Ben], Pizza: [], Wine: [Ben] })), picks: { version: picks_version } });
+    const unfilled = await anna.send("PUT", path, { ...(await filled({ Pasta: [Ben], Pizza: [], Wine: [Ben] })), picks });
     expect([unfilled.status, unfilled.data.error]).toEqual([400, "Item 2 (“Pizza”): choose who had it."]);
     expect(await groupRows(group.id)).toEqual(before);
 
-    await anna.must("PUT", path, { ...body, picks: { version: picks_version } });
+    await anna.must("PUT", path, { ...body, picks });
     const { expenses, activity } = await group.state();
     // 44.00 for 40.00 worth of items: 21.00, 10.00 and 9.00.
     expect(Object.fromEntries(expenses[0].splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [Ben]: 2310, [Anna]: 1100, [Cleo]: 990 });
@@ -424,27 +500,58 @@ describe("using the picks", () => {
     const { anna, group, Anna, Ben, path, pick, link, filled } = await dinner();
     const all = { Pasta: [Anna], Pizza: [Anna], Wine: [Anna] };
     await pick(Ben, ["Pasta"]);
-    const { picks_version } = (await link())!;
+    const picks = used((await link())!);
     await pick(Ben, ["Wine"]);
     const before = await groupRows(group.id);
-    const reply = await anna.send("PUT", path, { ...(await filled(all)), picks: { version: picks_version } });
+    const reply = await anna.send("PUT", path, { ...(await filled(all)), picks });
     const { picks_version: now } = (await link())!;
     expect([reply.status, reply.data]).toEqual([
       409,
-      { code: "picks_changed", picks_version: now, error: expect.stringContaining("Someone changed what they picked since you opened this.") },
+      { code: "picks_changed", picks_version: now, updated_at: picks.updated_at, error: expect.stringContaining("Someone changed what they picked since you opened this.") },
     ]);
     expect(await groupRows(group.id)).toEqual(before);
     await anna.must("DELETE", `${path}/link`);
-    const gone = await anna.send("PUT", path, { ...(await filled(all)), picks: { version: now } });
-    expect([gone.status, gone.data]).toEqual([409, { code: "picks_changed", picks_version: null, error: expect.stringContaining("The link was turned off") }]);
+    const gone = await anna.send("PUT", path, { ...(await filled(all)), picks: { ...picks, version: now } });
+    expect([gone.status, gone.data]).toEqual([
+      409,
+      { code: "picks_changed", picks_version: null, updated_at: picks.updated_at, error: expect.stringContaining("The link was turned off") },
+    ]);
     // After that it's an edit like any other.
     await anna.must("PUT", path, await filled(all));
+  });
+
+  test("on an expense someone changed since it was opened isn't done without saying so either", async () => {
+    const { anna, group, Anna, Ben, path, pick, link, filled } = await dinner();
+    const all = await filled({ Pasta: [Anna], Pizza: [Anna], Wine: [Anna] });
+    await pick(Ben, ["Pasta"]);
+    const picks = used((await link())!);
+    await anna.must("PUT", path, { ...all, notes: "From someone else" });
+    const before = await groupRows(group.id);
+    const reply = await anna.send("PUT", path, { ...all, picks });
+    const now = used((await link())!);
+    expect([reply.status, reply.data]).toEqual([
+      409,
+      { code: "picks_changed", picks_version: now.version, updated_at: now.updated_at, error: expect.stringContaining("Someone changed this expense since you opened it.") },
+    ]);
+    expect(now.version).toBe(picks.version);
+    expect(await groupRows(group.id)).toEqual(before);
+    for (const bad of [{}, { ...now, version: "x" }, { ...now, version: "\u0000" }, { ...now, updated_at: null }, { ...now, updated_at: "\u0000" }, [], "x"]) {
+      expect((await anna.send("PUT", path, { ...all, picks: bad })).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await groupRows(group.id)).toEqual(before);
+    await anna.must("PUT", path, { ...all, picks: now });
+
+    // Someone else was first to use them.
+    const gone = await anna.send("PUT", path, { ...all, picks: now });
+    expect([gone.status, gone.data.picks_version, gone.data.error]).toEqual([409, null, expect.stringContaining("The link was turned off or its picks were used")]);
+    await anna.must("DELETE", path);
+    expect((await anna.send("PUT", path, { ...all, picks: now })).status).toBe(404);
   });
 
   test("twice at once only works once, and picks at the same moment are either in it or refused", async () => {
     const { anna, group, Anna, Ben, Cleo, path, pick, link, filled } = await dinner();
     await pick(Ben, ["Pasta"]);
-    const body = { ...(await filled({ Pasta: [Ben], Pizza: [Anna], Wine: [Anna] })), picks: { version: (await link())!.picks_version } };
+    const body = { ...(await filled({ Pasta: [Ben], Pizza: [Anna], Wine: [Anna] })), picks: used((await link())!) };
     const [a, b, late] = await Promise.all([anna.send("PUT", path, body), anna.send("PUT", path, body), pick(Cleo, ["Wine"])]);
     if (late.status === 200) expect([a.status, b.status]).toEqual([409, 409]);
     else {
@@ -461,6 +568,33 @@ describe("using the picks", () => {
     await anna.must("PUT", path, await filled({ Pasta: [Anna], Pizza: [Ben], Wine: [Ben] }));
     expect(await link()).toMatchObject({ token: before!.token, picks: before!.picks });
   });
+});
+
+test("a member's request that only mentions JSON isn't read as such", async () => {
+  const { anna, group } = await dinner();
+  const reply = await anna.send("POST", group.path("/members"), { name: "Eva" }, { "content-type": "text/plain; x=application/json" });
+  expect([reply.status, reply.data]).toEqual([400, { error: "Name is required." }]);
+  expect((await anna.send("POST", group.path("/members"), { name: "Eva" }, { "content-type": "Application/JSON; charset=utf-8" })).status).toBe(200);
+});
+
+test("an error nobody expected is only described in the log", async () => {
+  const { token, items, Ben, pick, view } = await dinner();
+  await pick(Ben, ["Pasta"]);
+  // Something the database refuses to do.
+  const letGo = await addMeanwhile(
+    (schema) => `create table ${schema}.holds (item_id uuid, member_id uuid, foreign key (item_id, member_id) references picks (item_id, member_id));
+                 insert into ${schema}.holds values ('${items.Pasta}', '${Ben}')`,
+  );
+  try {
+    const reply = await pick(Ben, ["Wine"]);
+    expect([reply.status, reply.data]).toEqual([500, { error: "Something went wrong. Try again in a moment." }]);
+  } finally {
+    await letGo();
+  }
+  const log = readFileSync(join(ROOT, "e2e/.output/server.log"), "utf8");
+  expect(log).toContain("holds_item_id_member_id_fkey");
+  expect(log).not.toContain(token);
+  expect((await view()).picks).toEqual({ [Ben]: [items.Pasta] });
 });
 
 test("whoever made the link is told once, when the first picks are in", async () => {

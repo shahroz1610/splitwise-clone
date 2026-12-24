@@ -1,4 +1,4 @@
-const CACHE = "splitwisely-v3";
+const CACHE = "splitwisely-v4";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {

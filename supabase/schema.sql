@@ -1431,6 +1431,40 @@ $$;
 -- Links for picking what someone had. Everything here takes its locks in this order, and what changes an expense or a person already does: the expense, the
 -- person, the link, the picks. So an expense can't change while picks are being saved, and these don't end up waiting for each other.
 
+-- Before an expense changes, lock whoever has a pick on it or made its link: changing it can take those along, and only then needs the people who are on it.
+create or replace function lock_pickers()
+returns trigger
+language plpgsql
+as $$
+begin
+  perform 1 from members
+    where group_id = new.group_id
+      and (id in (select member_id from picks where group_id = new.group_id and expense_id = new.id)
+           or id in (select made_by from pick_links where group_id = new.group_id and expense_id = new.id))
+    order by id for key share;
+  return new;
+end;
+$$;
+
+drop trigger if exists lock_pickers on expenses;
+create trigger lock_pickers before update on expenses
+  for each row execute function lock_pickers();
+
+-- With another name and another amount it's most likely another item, so nobody picked that one. With only one of them changed it was corrected.
+create or replace function drop_item_picks()
+returns trigger
+language plpgsql
+as $$
+begin
+  delete from picks where group_id = new.group_id and item_id = new.id;
+  return null;
+end;
+$$;
+
+drop trigger if exists drop_item_picks on expense_items;
+create trigger drop_item_picks after update on expense_items
+  for each row when (new.name <> old.name and new.amount_cents <> old.amount_cents) execute function drop_item_picks();
+
 -- A link ends with what it's about, whatever changes that.
 create or replace function end_pick_link()
 returns trigger
@@ -1503,7 +1537,8 @@ declare
   v_there boolean;
   v_view jsonb;
   v_result text := 'saved';
-  v_first boolean := false;
+  v_recent boolean;
+  v_first boolean;
 begin
   select * into v_link from pick_links where token = p_token and expires_at > now();
   if not found then
@@ -1519,13 +1554,10 @@ begin
     return null;
   end if;
 
-  if v_link.counted_since > now() - interval '1 minute' and v_link.saves >= 30 then
+  v_recent := v_link.counted_since > now() - interval '1 minute';
+  if v_recent and v_link.saves >= 30 then
     return jsonb_build_object('result', 'busy', 'view', v_view);
   end if;
-  update pick_links
-     set saves = case when counted_since > now() - interval '1 minute' then saves + 1 else 1 end,
-         counted_since = case when counted_since > now() - interval '1 minute' then counted_since else now() end
-   where token = p_token;
 
   if not v_there or v_view ->> 'version' is distinct from p_version
      or exists (select 1 from unnest(p_item_ids) as x (id)
@@ -1534,15 +1566,18 @@ begin
   elsif array(select item_id from picks where group_id = v_link.group_id and expense_id = v_link.expense_id and member_id = p_member_id order by 1)
         <> array(select distinct id from unnest(p_seen) as x (id) order by 1) then
     v_result := 'taken';
-  else
+  end if;
+  v_first := v_result = 'saved' and not v_link.told and cardinality(p_item_ids) > 0;
+  -- Only once: a second update would also lock whoever made the link, after the link, and could end in a deadlock with deleting them.
+  update pick_links
+     set saves = case when v_recent then saves + 1 else 1 end, counted_since = case when v_recent then counted_since else now() end, told = told or v_first
+   where token = p_token;
+
+  if v_result = 'saved' then
     delete from picks where group_id = v_link.group_id and expense_id = v_link.expense_id and member_id = p_member_id and item_id <> all (p_item_ids);
     insert into picks (group_id, expense_id, item_id, member_id)
     select v_link.group_id, v_link.expense_id, id, p_member_id from unnest(p_item_ids) as x (id)
     on conflict do nothing;
-    if not v_link.told and cardinality(p_item_ids) > 0 then
-      update pick_links set told = true where token = p_token;
-      v_first := true;
-    end if;
   end if;
   return jsonb_build_object('result', v_result, 'view', open_pick_link(p_token), 'first', v_first,
                             'group_id', v_link.group_id, 'expense_id', v_link.expense_id, 'made_by', v_link.made_by);
@@ -1612,9 +1647,11 @@ end;
 $$;
 
 -- Save an expense that was filled in from the picks, which ends their link, all or nothing. The parameters are the ones of save_expense, which does the saving.
--- If p_picks_version isn't what expense_picks says any more, nothing is saved, and it returns what it says now: null if the link is gone.
+-- If p_picks_version isn't what expense_picks says any more, or p_updated_at isn't the version of the expense, nothing is saved, and it returns what they are
+-- now. There's no picks_version if the link is gone.
 create or replace function save_picked_expense(
   p_picks_version text,
+  p_updated_at text,
   p_group_id uuid,
   p_id uuid,
   p_kind text,
@@ -1636,17 +1673,22 @@ language plpgsql
 as $$
 declare
   v_version text;
+  v_updated_at text;
   v_people text;
 begin
   -- In the order of save_expense, which locks the category before the expense.
   perform 1 from categories where group_id = p_group_id and id = p_category for key share;
-  perform 1 from expenses where group_id = p_group_id and id = p_id for no key update;
+  -- As JSON has it, which is how the form got it.
+  select to_jsonb(updated_at) #>> '{}' into v_updated_at from expenses where group_id = p_group_id and id = p_id and deleted_at is null for no key update;
+  if v_updated_at is null then
+    raise exception 'Expense % not found', p_id;
+  end if;
   -- Anyone in the group can be on it.
   perform 1 from members where group_id = p_group_id order by id for key share;
   perform 1 from pick_links where group_id = p_group_id and expense_id = p_id for update;
   v_version := expense_picks(p_group_id, p_id) ->> 'picks_version';
-  if v_version is distinct from p_picks_version then
-    return jsonb_build_object('picks_version', v_version);
+  if v_version is distinct from p_picks_version or v_updated_at is distinct from p_updated_at then
+    return jsonb_build_object('picks_version', v_version, 'updated_at', v_updated_at);
   end if;
   select string_agg(m.name, ', ' order by m.name) into v_people
     from members m where m.group_id = p_group_id and m.id::text in (select jsonb_object_keys(picks_by_person(p_group_id, p_id)));
@@ -1742,6 +1784,8 @@ grant execute on function push_targets(uuid, uuid[]) to service_role;
 grant execute on function claim_reminder(uuid, uuid, uuid) to service_role;
 revoke execute on function expense_bill(uuid, uuid) from public, anon, authenticated;
 grant execute on function expense_bill(uuid, uuid) to service_role;
+revoke execute on function lock_pickers() from public, anon, authenticated;
+revoke execute on function drop_item_picks() from public, anon, authenticated;
 revoke execute on function end_pick_link() from public, anon, authenticated;
 revoke execute on function shared_bill(uuid, uuid) from public, anon, authenticated;
 revoke execute on function picks_by_person(uuid, uuid) from public, anon, authenticated;
@@ -1750,7 +1794,9 @@ revoke execute on function save_picks(text, uuid, uuid[], text, uuid[]) from pub
 revoke execute on function expense_picks(uuid, uuid) from public, anon, authenticated;
 revoke execute on function make_pick_link(uuid, uuid, uuid, text, boolean) from public, anon, authenticated;
 revoke execute on function remove_pick_link(uuid, uuid, text) from public, anon, authenticated;
-revoke execute on function save_picked_expense(text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
+revoke execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
+grant execute on function lock_pickers() to service_role;
+grant execute on function drop_item_picks() to service_role;
 grant execute on function end_pick_link() to service_role;
 grant execute on function shared_bill(uuid, uuid) to service_role;
 grant execute on function picks_by_person(uuid, uuid) to service_role;
@@ -1759,4 +1805,4 @@ grant execute on function save_picks(text, uuid, uuid[], text, uuid[]) to servic
 grant execute on function expense_picks(uuid, uuid) to service_role;
 grant execute on function make_pick_link(uuid, uuid, uuid, text, boolean) to service_role;
 grant execute on function remove_pick_link(uuid, uuid, text) to service_role;
-grant execute on function save_picked_expense(text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) to service_role;
+grant execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) to service_role;

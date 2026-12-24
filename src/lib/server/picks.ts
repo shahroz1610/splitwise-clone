@@ -2,13 +2,16 @@ import "server-only";
 import type { PickLink, PickView } from "../types";
 import type { Viewer } from "./auth";
 import { requireExpense } from "./expense";
-import { check, HttpError, readBytes } from "./http";
+import { check, errorResponse, HttpError, isJson, json, readBytes } from "./http";
 import { picksStarted } from "./notify";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
 /** Enough for every item of the longest bill, twice. */
 const MAX_BODY = 16 * 1024;
+
+/** What the database gives out as the version of a bill. */
+const isVersion = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 
 /** The link of an expense, for someone in the group. */
 export async function loadPickLink(expenseId: string, viewer: Viewer): Promise<{ link: PickLink | null }> {
@@ -35,9 +38,27 @@ export async function removePickLink(expenseId: string, { group, member }: Viewe
  * The rest is for anyone who has a link. Nobody is signed in, so the token is all there is to go by. It's only ever sent in a body, and must never be logged.
  */
 
-/** Read a request that comes with a token. As elsewhere it has to say it's JSON, which other sites can't send from a browser. */
-export async function readPickRequest(req: Request): Promise<Record<string, unknown> & { token: string }> {
-  if (!req.headers.get("content-type")?.includes("application/json")) throw new HttpError(415, "Send JSON.");
+type PickRequest = Record<string, unknown> & { token: string };
+
+/** Make a route handler. An error nobody expected could say anything, so it's only described in the log. */
+export function pickRoute(answer: (body: PickRequest) => Promise<PickView>) {
+  return async (req: Request) => {
+    try {
+      return json(await answer(await readPickRequest(req)));
+    } catch (err) {
+      if (err instanceof HttpError && err.status < 500) return errorResponse(err);
+      const text = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      console.error(text.replace(TOKEN, "<token>"));
+      return json({ error: "Something went wrong. Try again in a moment." }, 500);
+    }
+  };
+}
+
+const TOKEN = /[0-9a-f]{32}/gi;
+
+/** Read a request that comes with a token. */
+async function readPickRequest(req: Request): Promise<PickRequest> {
+  if (!isJson(req)) throw new HttpError(415, "Send JSON.");
   const bytes = await readBytes(req, MAX_BODY, "That's too much at once.");
   let body: unknown;
   try {
@@ -51,17 +72,17 @@ export async function readPickRequest(req: Request): Promise<Record<string, unkn
 /** The same for a link that ended, however it did, and one that never existed. */
 const noLink = () => new HttpError(404, "This link doesn't work any more. Ask whoever sent it to you for a new one.");
 
-export async function openPickLink(token: string): Promise<PickView> {
+export async function openPickLink({ token }: PickRequest): Promise<PickView> {
   const view = check(await db().rpc("open_pick_link", { p_token: token })) as PickView | null;
   if (!view) throw noLink();
   return view;
 }
 
 /** Replace what someone picked. If that can't be done, the answer has what the link shows by now. */
-export async function savePicks({ token, member_id, item_ids, version, seen }: Awaited<ReturnType<typeof readPickRequest>>): Promise<PickView> {
+export async function savePicks({ token, member_id, item_ids, version, seen }: PickRequest): Promise<PickView> {
   if (!isUuid(member_id)) throw new HttpError(400, "Choose who you are.");
   const isList = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 100 && ids.every(isUuid) && new Set(ids).size === ids.length;
-  if (!isList(item_ids) || !isList(seen) || typeof version !== "string") throw new HttpError(400, "Choose what you had.");
+  if (!isList(item_ids) || !isList(seen) || !isVersion(version)) throw new HttpError(400, "Choose what you had.");
   const saved = check(await db().rpc("save_picks", { p_token: token, p_member_id: member_id, p_item_ids: item_ids, p_version: version, p_seen: seen })) as {
     result: "saved" | "changed" | "taken" | "busy";
     view: PickView;

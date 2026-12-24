@@ -21,7 +21,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Everyone picks what they had** — open an expense that's split by item, choose **Let people pick what they had** and send the link. It works without an account: people say who they
   are, tick their items, see what they'd owe, and can change it later. Nothing in the group changes by that. You see who has picked and what nobody picked, and **Use these picks** opens
   the expense with them filled in, to look over and save. That ends the link. So do turning it off, deleting the expense and splitting it another way, and otherwise it stops
-  after 14 days. Only people in the group can be chosen, so add anyone who's missing first.
+  after 14 days. If the bill changes meanwhile, an item with another name or another amount keeps its picks, but one with both counts as another item and loses them. Only people in the group can be chosen, so add anyone who's missing first.
 - **Asks before closing** — closing an expense form with something unsaved in it asks first, and so does reloading the page.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.

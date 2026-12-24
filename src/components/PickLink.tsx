@@ -10,7 +10,7 @@ import { Button, ErrorText, formatDate, Input, isoDate } from "./ui";
 
 /** For an expense that's split by item: a link where people can pick what they had without an account, what they picked, and a way to use that. */
 export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill: Bill; onOutdated: () => void }) {
-  const { groupId, state, api, setDialog } = useGroup();
+  const { groupId, state, reload, api, setDialog } = useGroup();
   const [link, setLink] = useState<Link | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,9 +26,10 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
     try {
       // Not `api`, for the same reason as with comments.
       const loaded = await request<{ link: Link | null }>("GET", `/api/groups/${groupId}${path}`);
-      if (!isLatest()) return;
-      setLink(loaded.link);
-      setError(null);
+      if (isLatest()) {
+        setLink(loaded.link);
+        setError(null);
+      }
       return loaded.link;
     } catch (err) {
       if (!isLatest()) return;
@@ -58,14 +59,28 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
     }
   }
 
+  /** The picks as they are now, once everyone in them is in the group as it's loaded here. Otherwise the form couldn't show who they are. */
+  async function loadWithPeople() {
+    let group = state;
+    // More than once because yet another person may have come, or another refresh of the group.
+    for (let n = 0; n < 3; n++) {
+      const now = await load();
+      if (!now) return;
+      const there = new Set(group?.members.filter((m) => !m.archived).map((m) => m.id));
+      if (Object.keys(now.picks).every((id) => there.has(id))) return now;
+      group = (await reload()) ?? group;
+    }
+    setError("Couldn't load everyone who picked. Try again.");
+  }
+
   async function use() {
     setBusy(true);
-    const now = await load();
+    const now = await loadWithPeople();
     setBusy(false);
     if (!now) return;
     if (now.updated_at !== expense.updated_at) return onOutdated();
     const items = bill.items.map((i) => ({ ...i, member_ids: Object.keys(now.picks).filter((id) => now.picks[id].includes(i.id!)) }));
-    setDialog({ kind: "expense", expense, bill: { ...bill, items }, picksVersion: now.picks_version });
+    setDialog({ kind: "expense", expense, bill: { ...bill, items }, picks: { version: now.picks_version, updated_at: now.updated_at } });
   }
 
   const url = link ? `${window.location.origin}/pick#${link.token}` : "";
@@ -98,8 +113,8 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
           <LinkIcon size={15} /> Let people pick what they had
         </Button>
         <p className="text-xs text-muted">
-          Makes a link that works without an account for 14 days. Whoever has it sees this bill and the names of the people in the group, and can say who had what. Nothing changes
-          until you use that.
+          Makes a link that works without an account for 14 days. Whoever has it sees this bill, the group&apos;s name, who&apos;s in the group and who picked what, and can pick
+          for anyone. Nothing changes until you use that.
         </p>
         <ErrorText>{error}</ErrorText>
       </div>
@@ -117,7 +132,7 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
         <p className="text-xs text-muted">
           {link.expired
             ? `It stopped working on ${until}. What was picked can still be used.`
-            : `Works without an account until ${until}. Whoever has it sees this bill and the names of the people in the group.`}
+            : `Works without an account until ${until}. Whoever has it sees this bill, the group's name, who's in the group and who picked what.`}
         </p>
       </div>
       {!link.expired && (

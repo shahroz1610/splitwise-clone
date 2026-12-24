@@ -88,6 +88,13 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
   return { kind, description, amount, payers, category, splitType, notes, shares: split.shares, bill };
 }
 
+/** Which picks a form was filled in from, and for which version of the expense. */
+function readPicksUsed(v: unknown) {
+  const { version, updated_at } = v as Record<string, unknown>;
+  if (!/^[0-9a-f]{32}$/.test(String(version)) || !/^[0-9T:.+-]{19,40}$/.test(String(updated_at))) throw new HttpError(400, "Open the picks again.");
+  return { version: String(version), updated_at: String(updated_at) };
+}
+
 /** Validate an expense payload, save it atomically and log the activity. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, viewer: Viewer) {
   const { group, member } = viewer;
@@ -116,12 +123,19 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     p_bill: bill,
   };
   // Filled in from what people picked through a link, which that ends.
-  const picks = id === null ? null : (body.picks as { version?: unknown } | null | undefined);
-  const result = await timed("save_expense rpc", picks ? db().rpc("save_picked_expense", { p_picks_version: String(picks.version), ...args }) : db().rpc("save_expense", args));
+  const picks = id === null || body.picks == null ? null : readPicksUsed(body.picks);
+  const result = await timed(
+    "save_expense rpc",
+    picks ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, ...args }) : db().rpc("save_expense", args),
+  );
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  const answer = check(result) as string | { id: string } | { picks_version: string | null };
+  const answer = check(result) as string | { id: string } | { picks_version: string | null; updated_at: string };
   if (typeof answer === "object" && "picks_version" in answer) {
-    const why = answer.picks_version ? "Someone changed what they picked since you opened this." : "The link was turned off or its picks were used since you opened this.";
+    const why = !answer.picks_version
+      ? "The link was turned off or its picks were used since you opened this."
+      : answer.updated_at !== picks?.updated_at
+        ? "Someone changed this expense since you opened it."
+        : "Someone changed what they picked since you opened this.";
     throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
   }
   const saved = typeof answer === "object" ? answer.id : answer;

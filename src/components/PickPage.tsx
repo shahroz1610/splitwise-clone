@@ -1,7 +1,8 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { splitBill } from "@/lib/bill";
 import { formatMoney } from "@/lib/money";
 import { joinNames } from "@/lib/names";
@@ -29,74 +30,105 @@ const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.si
 const pickedBy = (view: PickView, person: string | null) => new Set(person ? view.picks[person] : []);
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
 
-/** Items that are new, or have another name or amount than before. */
-function changedItems(before: PickView, now: PickView) {
-  const old = new Map(before.bill.items.map((i) => [i.id, i]));
-  return now.bill.items.filter((i) => old.get(i.id)?.name !== i.name || old.get(i.id)?.amount_cents !== i.amount_cents).map((i) => i.id);
+/** Everything that's on the page and can change. */
+interface Shown {
+  /** What the link showed last. */
+  view: PickView | null;
+  problem: { ended: boolean; message: string } | null;
+  me: string | null;
+  ticked: ReadonlySet<string>;
+  /** Whether someone ticked or unticked anything that isn't saved yet. */
+  touched: boolean;
+  /** Who was saved from this page. For anyone else who has picks, it asks before replacing them. */
+  mine: string | null;
+  /** Items to point out. */
+  changed: ReadonlySet<string>;
+  notice: string | null;
+  asking: boolean;
+  saved: boolean;
+  error: string | null;
+}
+
+const START: Shown = {
+  view: null,
+  problem: null,
+  me: null,
+  ticked: new Set(),
+  touched: false,
+  mine: null,
+  changed: new Set(),
+  notice: null,
+  asking: false,
+  saved: false,
+  error: null,
+};
+
+/** What's on the screen once the link shows this. What someone did on the page stays, as far as it's still about the same things. */
+function withView(s: Shown, next: PickView, reason?: string): Shown {
+  const { view, me, ticked, touched } = s;
+  if (!view) return { ...s, view: next, problem: null };
+  const old = new Map(view.bill.items.map((i) => [i.id, i]));
+  const there = new Set<string>();
+  const changed = new Set<string>();
+  for (const { id, name, amount_cents } of next.bill.items) {
+    const was = old.get(id);
+    const differs = [was?.name !== name, was?.amount_cents !== amount_cents];
+    if (differs.includes(true)) changed.add(id);
+    // With another name and another amount it's another item, as for the picks that are saved.
+    if (was && differs.includes(false)) there.add(id);
+  }
+  const kept = (ids: ReadonlySet<string>) => new Set([...ids].filter((id) => there.has(id)));
+  const isOtherBill = view.version !== next.version;
+  const theirs = pickedBy(next, me);
+  const now: Shown = { ...s, view: next, problem: null, ticked: touched ? kept(ticked) : theirs };
+
+  if (isOtherBill) Object.assign(now, { changed, asking: false, saved: false, notice: "The bill was changed in the meantime. This is how it is now." });
+  const name = view.people.find((p) => p.id === me)?.name;
+  if (me && !next.people.some((p) => p.id === me)) {
+    return { ...now, me: null, asking: false, saved: false, notice: `${name} is no longer in the group. Choose who you are again.` };
+  }
+  if (me && !same(theirs, kept(pickedBy(view, me)))) {
+    Object.assign(now, { mine: null, asking: false, saved: false, notice: `What was picked for ${name} was changed in the meantime.` });
+  }
+  return reason ? { ...now, notice: reason } : now;
 }
 
 function Picker({ token }: { token: string }) {
-  const [view, setView] = useState<PickView | null>(null);
-  const [problem, setProblem] = useState<{ ended: boolean; message: string } | null>(null);
-  const [me, setMe] = useState<string | null>(null);
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  /** Who was saved from this page. For anyone else who has picks, it asks before replacing them. */
-  const [mine, setMine] = useState<string | null>(null);
-  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
-  const [notice, setNotice] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
+  // All in one, so that whatever happens is worked out from how things are by then, and not from how they were when a request was sent.
+  const [screen, setScreen] = useState(START);
+  const { view, problem, me, ticked, mine, changed, notice, asking, saved, error } = screen;
+  const update = (changes: Partial<Shown>) => setScreen((s) => ({ ...s, ...changes }));
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  /** Show what the link has now. What was ticked and not saved stays, as far as it's still on the bill. */
-  const show = useCallback(
-    (next: PickView, reason?: string) => {
-      setProblem(null);
-      setView(next);
-      if (!view) return;
-      if (view.version !== next.version) {
-        setNotice(reason ?? "The bill was changed in the meantime. This is how it is now.");
-        setChanged(new Set(changedItems(view, next)));
-        setSaved(false);
-      } else if (reason) setNotice(reason);
-      if (me && !next.people.some((p) => p.id === me)) {
-        setNotice(`${view.people.find((p) => p.id === me)?.name} is no longer in the group. Choose who you are again.`);
-        setMe(null);
-        setTicked(new Set());
-        return;
-      }
-      const isEdited = !same(ticked, pickedBy(view, me));
-      const there = new Set(next.bill.items.map((i) => i.id));
-      setTicked(isEdited ? new Set([...ticked].filter((id) => there.has(id))) : pickedBy(next, me));
-    },
-    [view, me, ticked],
-  );
+  const question = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLDivElement>(null);
 
   const start = useLatest();
   const load = useCallback(async () => {
     const isLatest = start();
     try {
       const next = await request<PickView>("POST", "/api/picks/open", { token });
-      if (isLatest()) show(next);
+      if (isLatest()) setScreen((s) => withView(s, next));
     } catch (err) {
       if (!isLatest()) return;
-      if (err instanceof ApiError && err.status === 404) setProblem({ ended: true, message: err.message });
+      const ended = err instanceof ApiError && err.status === 404;
       // What's there already is better than nothing. Saving says if it's out of date.
-      else if (!view) setProblem({ ended: false, message: messageOf(err) });
+      setScreen((s) => (ended || !s.view ? { ...s, problem: { ended, message: messageOf(err) } } : s));
     }
-  }, [token, start, show, view]);
+  }, [token, start]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only once, `load` changes with what's shown
   useEffect(() => {
     load();
-  }, [token]);
+  }, [load]);
   useEffect(() => {
-    // Others may have picked in the meantime.
+    // Others may have picked in the meantime. The answer to saving says so as well.
     const onFocus = () => !saving && load();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [load, saving]);
+  // The question takes the place of the button that was just used.
+  useEffect(() => {
+    if (asking) question.current?.focus();
+  }, [asking]);
 
   if (problem?.ended) {
     return (
@@ -120,48 +152,44 @@ function Picker({ token }: { token: string }) {
   const others = (item: string) => people.filter((p) => p.id !== me && picks[p.id]?.includes(item));
 
   function choose(id: string) {
-    const theirs = pickedBy(view!, id);
-    // Someone who only tapped the wrong name first doesn't have to start over.
-    if (!(isEdited && theirs.size === 0)) setTicked(theirs);
-    setMe(id);
-    setNotice(null);
-    setAsking(false);
-    setSaved(false);
-    setError(null);
+    setScreen((s) => {
+      const theirs = pickedBy(s.view!, id);
+      // Someone who only tapped the wrong name first doesn't have to start over.
+      const isKept = theirs.size === 0 && s.touched && !same(s.ticked, pickedBy(s.view!, s.me));
+      return { ...s, me: id, ticked: isKept ? s.ticked : theirs, touched: isKept, notice: null, asking: false, saved: false, error: null };
+    });
   }
 
   function toggle(item: string) {
-    const next = new Set(ticked);
-    if (!next.delete(item)) next.add(item);
-    setTicked(next);
-    setAsking(false);
-    setSaved(false);
-    setError(null);
+    setScreen((s) => {
+      const next = new Set(s.ticked);
+      if (!next.delete(item)) next.add(item);
+      return { ...s, ticked: next, touched: true, asking: false, saved: false, error: null };
+    });
+  }
+
+  function stopAsking() {
+    // The buttons go, so the focus needs somewhere to be.
+    flushSync(() => update({ asking: false }));
+    status.current?.focus();
   }
 
   async function save() {
     if (!me) return;
-    if (before.size > 0 && me !== mine && !asking) return setAsking(true);
+    if (before.size > 0 && me !== mine && !asking) return update({ asking: true });
     // Drop any load still under way: it may have read the old picks.
     start();
-    setAsking(false);
+    if (asking) stopAsking();
+    update({ error: null });
     setSaving(true);
-    setError(null);
     try {
       const next = await request<PickView>("PUT", "/api/picks", { token, member_id: me, item_ids: [...ticked], version: view!.version, seen: [...before] });
-      setView(next);
-      setTicked(pickedBy(next, me));
-      setMine(me);
-      setChanged(new Set());
-      setNotice(null);
-      setSaved(true);
+      update({ view: next, ticked: pickedBy(next, me), touched: false, mine: me, changed: new Set(), notice: null, saved: true });
     } catch (err) {
-      const now = err instanceof ApiError && err.status === 409 ? (err.details as { code: string; view: PickView }) : null;
-      if (now) {
-        if (now.code === "taken") setMine(null);
-        show(now.view, `${messageOf(err)} Nothing was saved. Look at it again, then save.`);
-      } else if (err instanceof ApiError && err.status === 404) setProblem({ ended: true, message: err.message });
-      else setError(messageOf(err));
+      const now = err instanceof ApiError && err.status === 409 ? (err.details as { view: PickView }) : null;
+      if (now) setScreen((s) => withView(s, now.view, `${messageOf(err)} Nothing was saved. Look at it again, then save.`));
+      else if (err instanceof ApiError && err.status === 404) update({ problem: { ended: true, message: err.message } });
+      else update({ error: messageOf(err) });
     } finally {
       setSaving(false);
     }
@@ -266,9 +294,12 @@ function Picker({ token }: { token: string }) {
       <div className="sticky bottom-0 -mx-4 space-y-2 border-t border-border bg-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:mx-0 sm:rounded-t-xl sm:border-x">
         <ErrorText>{error}</ErrorText>
         {asking ? (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <span className="w-full text-sm sm:mr-auto sm:w-auto">Replace what was picked for {person?.name}?</span>
-            <Button variant="ghost" onClick={() => setAsking(false)}>
+          // biome-ignore lint/a11y/useSemanticElements: a fieldset can't get the focus
+          <div ref={question} role="group" aria-labelledby="replace-question" tabIndex={-1} className="flex flex-wrap items-center justify-end gap-2 outline-none">
+            <span id="replace-question" className="w-full text-sm sm:mr-auto sm:w-auto">
+              Replace what was picked for {person?.name}?
+            </span>
+            <Button variant="ghost" onClick={stopAsking}>
               Go back
             </Button>
             <Button variant="danger" onClick={save}>
@@ -277,7 +308,7 @@ function Picker({ token }: { token: string }) {
           </div>
         ) : (
           <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1" role="status">
+            <div ref={status} tabIndex={-1} className="min-w-0 flex-1 outline-none" role="status">
               <p className="font-semibold tabular">{person ? `You'd owe ${fmt(shareOf(view, person.id, ticked))}` : "Who are you?"}</p>
               <p className="text-xs text-muted">{saved ? "Saved." : person ? "Going by what's picked so far" : "Then tick what you had."}</p>
             </div>
