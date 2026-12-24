@@ -36,6 +36,21 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
+/** Read a body that isn't JSON. Stops as soon as it's more than `max` bytes. */
+export async function readBytes(req: Request, max: number, tooBig: string): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // It was JSON after all.
+  if (req.bodyUsed) return new Uint8Array();
+  if (Number(req.headers.get("content-length")) > max) throw new HttpError(413, tooBig);
+  for await (const chunk of (req.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, tooBig);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 type GroupCtx = { params: Promise<{ groupId: string }> };
 
 /** Wrap a route handler that reads group data: require an active member of the group in the URL. Sends JSON, unless it returns a Response. */
@@ -55,15 +70,15 @@ export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) 
 
 /**
  * Wrap a mutating route handler: require an active member of the group in the URL, parse JSON, and map
- * errors to responses. Handlers must take the group and the actor from `viewer`, never from the body.
+ * errors to responses. A body that isn't JSON is left for the handler to read from the request. Handlers must take the group and the actor from `viewer`, never from the body.
  */
-export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: Viewer) => Promise<unknown>) {
+export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: Viewer, req: Request) => Promise<unknown>) {
   return async (req: Request, ctx: Ctx) => {
     try {
       const started = performance.now();
       const viewer = await timed("auth+member", requireMember((await ctx.params).groupId));
       const body = await readBody(req);
-      const result = await timed("handler", handler(body, ctx, viewer));
+      const result = await timed("handler", handler(body, ctx, viewer, req));
       console.log(`[timing] ${req.method} ${new URL(req.url).pathname} total ${(performance.now() - started).toFixed(0)}ms`);
       return json(result ?? { ok: true });
     } catch (err) {

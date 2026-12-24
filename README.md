@@ -3,7 +3,7 @@
 Track shared expenses in as many groups as you like: add people, log expenses with four split methods,
 see who owes whom (with **simplify debts**), record settle-up payments, and browse activity and spending charts.
 
-Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
+Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres and Storage).
 
 ## Features
 
@@ -17,6 +17,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
 - **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
+- **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
+  taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
 - **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
@@ -59,6 +61,9 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   Sessions live in httpOnly cookies (refreshed by `src/proxy.ts`), and all data goes through
   the route handlers in `src/app/api/`, which use the **service role key**. RLS is on with no policies,
   so the anon key can't read or write any table.
+- **Photos are only for the group.** They're in a private Storage bucket that has no policies, so only the server gets at them. It checks that
+  you're an active member each time it sends one, and tells the browser not to keep it. It only takes real JPEG, PNG and WebP files
+  of up to 4 MB, and strips their metadata itself, whatever the browser did.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
@@ -69,6 +74,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 
 1. **Create a Supabase project**, open the SQL editor, and run [`supabase/schema.sql`](supabase/schema.sql).
    (Already have an older version running? See [Upgrading](#upgrading) instead.)
+   This also creates the private bucket `receipts` for photos; don't make it public or add policies to it. A free Supabase project
+   has 1 GB of file storage. Photos are at most about 1.5 MB, so that's enough for around 700 of them, and usually many more.
 2. **Create Google OAuth credentials** — Google Cloud Console → APIs & Services → Credentials →
    _Create OAuth client ID_ (type: Web application). Add this **Authorized redirect URI**:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
@@ -119,7 +126,7 @@ bun run dev:local    # the app on http://localhost:3000, using the local databas
 | `carla@example.com` | `splitwisely-local` | Goa trip                         |
 
 These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
-at http://127.0.0.1:54324. `bun run db:reset` deletes everything local and seeds it again; `bun run db:stop` stops Docker and keeps the data.
+at http://127.0.0.1:54324. `bun run db:reset` deletes everything local, stored photos included, and seeds it again; `bun run db:stop` stops Docker and keeps the data.
 
 **Tests**
 
@@ -137,7 +144,7 @@ there is, and compares it with a new install; it works in databases of its own a
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, Safari, and the deployed site.
+phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site.
 
 ## Deploy to Vercel
 
@@ -172,6 +179,10 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 5. [`009_restore_deleted.sql`](supabase/migrations/009_restore_deleted.sql) — restoring deleted expenses and payments. What was
    deleted before this can't be restored.
 6. [`010_comments.sql`](supabase/migrations/010_comments.sql) — comments on expenses.
+7. [`011_receipt_photos.sql`](supabase/migrations/011_receipt_photos.sql) — photos of receipts, and the private bucket `receipts` for them.
+   If you already have a bucket with that name, this fails without changing anything.
+
+A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
 ### From the single-group version
 
@@ -240,6 +251,8 @@ src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
+src/lib/scale-photo.ts       makes photos smaller in the browser
+src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
 scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
 e2e/                         API, database and browser tests, and the script that runs them
@@ -250,7 +263,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their comments), payments, members, categories, activity, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses (with their comments and photos), payments, members, categories, activity, settings, invite, export (active members only)
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

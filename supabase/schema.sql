@@ -119,6 +119,22 @@ create table if not exists comments (
   constraint comments_member_fkey foreign key (group_id, member_id) references members (group_id, id)
 );
 
+-- Photos of receipts. The files are in Storage; a file without a row here isn't used, and gets cleaned up. Kept while the expense is
+-- deleted, and back when it's restored.
+create table if not exists receipt_photos (
+  -- Chosen by the server, because the file is stored first, as <group>/<expense>/<this id> in the bucket "receipts".
+  id uuid primary key,
+  -- The expense's group, here so that the foreign key can include it.
+  group_id uuid not null,
+  expense_id uuid not null,
+  -- Only there to limit an expense to five photos, whatever happens at the same time.
+  slot smallint not null check (slot between 1 and 5),
+  content_type text not null check (content_type in ('image/jpeg', 'image/png', 'image/webp')),
+  created_at timestamptz not null default now(),
+  unique (expense_id, slot),
+  constraint receipt_photos_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id) on delete cascade
+);
+
 create table if not exists payments (
   id uuid primary key default gen_random_uuid(),
   from_member uuid not null,
@@ -159,6 +175,7 @@ create index if not exists expense_payers_member_idx on expense_payers (group_id
 create index if not exists expense_splits_member_idx on expense_splits (member_id);
 create index if not exists comments_expense_idx on comments (group_id, expense_id);
 create index if not exists comments_member_idx on comments (group_id, member_id);
+create index if not exists receipt_photos_expense_idx on receipt_photos (group_id, expense_id);
 create index if not exists payments_from_idx on payments (group_id, from_member);
 create index if not exists payments_to_idx on payments (group_id, to_member);
 create index if not exists activity_group_idx on activity (group_id, created_at desc, id desc);
@@ -171,14 +188,21 @@ alter table expenses enable row level security;
 alter table expense_payers enable row level security;
 alter table expense_splits enable row level security;
 alter table comments enable row level security;
+alter table receipt_photos enable row level security;
 alter table payments enable row level security;
 alter table activity enable row level security;
 
 -- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
-revoke all on table settings, groups, members, categories, expenses, expense_payers, expense_splits, comments, payments, activity from anon, authenticated;
+revoke all on table settings, groups, members, categories, expenses, expense_payers, expense_splits, comments, receipt_photos, payments, activity from anon, authenticated;
 revoke all on sequence activity_id_seq from anon, authenticated;
-grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_payers, expense_splits, comments, payments, activity to service_role;
+grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_payers, expense_splits, comments, receipt_photos, payments, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
+
+-- Where the files are. Private and without policies, so only the server (service role) can get at them.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('receipts', 'receipts', false, 4194304, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+  set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 -- Which way the amounts of an expense count in balances. The only place in the database that decides it.
 create or replace function expense_sign(p_kind text)
@@ -499,6 +523,79 @@ as $$
     from (select expense_id, count(*) as n from comments where group_id = p_group_id group by expense_id) as counted;
 $$;
 
+-- Add a photo, whose file is already stored, to an expense, together with its activity entry. Returns 'added', 'full' if the expense has
+-- five, or null if the group doesn't have the expense or it's deleted.
+create or replace function add_receipt_photo(p_group_id uuid, p_expense_id uuid, p_id uuid, p_content_type text, p_actor_name text)
+returns text
+language plpgsql
+as $$
+declare
+  v_description text;
+  v_slot int;
+begin
+  -- Locked, so that photos added at the same time get a slot one after the other.
+  select description into v_description from expenses
+   where group_id = p_group_id and id = p_expense_id and deleted_at is null for no key update;
+  if v_description is null then
+    return null;
+  end if;
+  select min(n) into v_slot from generate_series(1, 5) n
+   where not exists (select 1 from receipt_photos where expense_id = p_expense_id and slot = n);
+  if v_slot is null then
+    return 'full';
+  end if;
+  insert into receipt_photos (id, group_id, expense_id, slot, content_type) values (p_id, p_group_id, p_expense_id, v_slot, p_content_type);
+  insert into activity (group_id, kind, message, actor_name, expense_id)
+  values (p_group_id, 'photo_added', 'Added a photo to “' || v_description || '”', p_actor_name, p_expense_id);
+  return 'added';
+end;
+$$;
+
+-- Remove a photo from an expense, together with its activity entry. Its file has to be deleted after this. Returns false if there's no
+-- such photo, or the expense is deleted.
+create or replace function remove_receipt_photo(p_group_id uuid, p_expense_id uuid, p_id uuid, p_actor_name text)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_description text;
+begin
+  select description into v_description from expenses
+   where group_id = p_group_id and id = p_expense_id and deleted_at is null for no key update;
+  delete from receipt_photos where group_id = p_group_id and expense_id = p_expense_id and id = p_id and v_description is not null;
+  if not found then
+    return false;
+  end if;
+  insert into activity (group_id, kind, message, actor_name, expense_id)
+  values (p_group_id, 'photo_removed', 'Removed a photo from “' || v_description || '”', p_actor_name, p_expense_id);
+  return true;
+end;
+$$;
+
+-- The photos of each expense in a group, by expense id, oldest first. One value, as for comment_counts.
+create or replace function receipt_photo_ids(p_group_id uuid)
+returns jsonb
+language sql
+stable
+as $$
+  select coalesce(jsonb_object_agg(expense_id, ids), '{}')
+    from (select expense_id, jsonb_agg(id order by created_at, id) as ids from receipt_photos where group_id = p_group_id group by expense_id) as listed;
+$$;
+
+-- Files that no photo refers to, because something failed halfway. Not the ones from the last hour, which may still be getting their row.
+create or replace function unused_receipt_files()
+returns text[]
+language sql
+stable
+as $$
+  select coalesce(array_agg(name), '{}')
+    from (select o.name from storage.objects o
+           where o.bucket_id = 'receipts'
+             and o.created_at < now() - interval '1 hour'
+             and not exists (select 1 from receipt_photos p where p.group_id || '/' || p.expense_id || '/' || p.id = o.name)
+           limit 100) as unused;
+$$;
+
 -- Everyone in a group who is on an expense or payment, or has commented on one. Deleted ones count: restoring them needs the people on them.
 create or replace function members_with_history(p_group_id uuid)
 returns uuid[]
@@ -538,3 +635,11 @@ revoke execute on function add_comment(uuid, uuid, uuid, text, text) from public
 revoke execute on function comment_counts(uuid) from public, anon, authenticated;
 grant execute on function add_comment(uuid, uuid, uuid, text, text) to service_role;
 grant execute on function comment_counts(uuid) to service_role;
+revoke execute on function add_receipt_photo(uuid, uuid, uuid, text, text) from public, anon, authenticated;
+revoke execute on function remove_receipt_photo(uuid, uuid, uuid, text) from public, anon, authenticated;
+revoke execute on function receipt_photo_ids(uuid) from public, anon, authenticated;
+revoke execute on function unused_receipt_files() from public, anon, authenticated;
+grant execute on function add_receipt_photo(uuid, uuid, uuid, text, text) to service_role;
+grant execute on function remove_receipt_photo(uuid, uuid, uuid, text) to service_role;
+grant execute on function receipt_photo_ids(uuid) to service_role;
+grant execute on function unused_receipt_files() to service_role;

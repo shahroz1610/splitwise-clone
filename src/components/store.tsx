@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
-import { ApiError, request, useLatest } from "@/lib/request";
+import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
 import type { Category, Expense, GroupState, Member, Payment } from "@/lib/types";
 
 export interface SettlePrefill {
@@ -28,7 +28,7 @@ interface Store {
   loadError: string | null;
   reload: () => Promise<void>;
   /** Call an endpoint of this group; `path` is relative to it, like "/expenses". */
-  api: <T = unknown>(method: string, path: string, body?: Record<string, unknown>) => Promise<T>;
+  api: <T = unknown>(method: string, path: string, body?: RequestBody) => Promise<T>;
   /** The signed-in user's member id. */
   meId: string | null;
   me: Member | null;
@@ -82,7 +82,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   }, [reload]);
 
   const api = useCallback(
-    async <T,>(method: string, path: string, body?: Record<string, unknown>): Promise<T> => {
+    async <T,>(method: string, path: string, body?: RequestBody): Promise<T> => {
       const started = performance.now();
       try {
         const data = await request<T>(method, `/api/groups/${groupId}${path}`, body);

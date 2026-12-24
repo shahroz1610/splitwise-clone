@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { SQL } from "bun";
 import { formatMoney } from "../src/lib/money";
 import { joinNames } from "../src/lib/names";
@@ -5,6 +6,7 @@ import { computeSplits } from "../src/lib/splits";
 import type { ExpenseKind, SplitType } from "../src/lib/types";
 import { authAdmin } from "./auth-admin";
 import type { LocalStack } from "./local-stack";
+import { receiptImage } from "./receipt-image";
 
 /** Only ever used on the local stack, so it's fine for these to be public. */
 export const PASSWORD = "splitwisely-local";
@@ -36,6 +38,8 @@ interface SeedGroup {
     entries: Record<string, number>;
     notes?: string;
     comments?: { by: string; text: string }[];
+    /** Fixed, for its photo of the receipt, if it has one. */
+    photoId?: string;
   }[];
   payments: { daysAgo: number; from: string; to: string; cents: number; note?: string }[];
 }
@@ -79,6 +83,7 @@ const GROUPS: SeedGroup[] = [
         paidBy: { Anna: 30000, Ben: 12900 },
         split: "equal",
         entries: { Anna: 0, Ben: 0, Dora: 0 },
+        photoId: "5eed0000-0000-4000-8000-0000000000f1",
       },
     ],
     payments: [
@@ -139,7 +144,7 @@ export async function seed(stack: LocalStack): Promise<string[]> {
           on conflict (id) do nothing returning id`;
         if (inserted.length === 0) return;
         await tx`select add_default_categories(${group.id})`;
-        await addLedger(tx, group, accountId);
+        await addLedger(tx, group, accountId, stack);
         added.push(`"${group.name}"`);
       });
     }
@@ -149,7 +154,7 @@ export async function seed(stack: LocalStack): Promise<string[]> {
   return added;
 }
 
-async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, string>) {
+async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, string>, stack: LocalStack) {
   const ids = new Map<string, string>();
   for (const [i, person] of group.people.entries()) {
     const [row] = await tx`
@@ -175,6 +180,13 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
       select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
         'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}) as id`;
+    if (e.photoId) {
+      // The file first, as the app does it: see src/lib/server/photo.ts.
+      const files = createClient(stack.apiUrl, stack.serviceRoleKey).storage.from("receipts");
+      const { error } = await files.upload(`${group.id}/${id}/${e.photoId}`, receiptImage(), { contentType: "image/png" });
+      if (error) throw error;
+      await tx`insert into receipt_photos (id, group_id, expense_id, slot, content_type) values (${e.photoId}, ${group.id}, ${id}, 1, 'image/png')`;
+    }
     for (const [i, c] of (e.comments ?? []).entries()) {
       await tx`
         insert into comments (group_id, expense_id, member_id, body, created_at)

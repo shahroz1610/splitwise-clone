@@ -4,7 +4,7 @@ import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
 
-const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "comments", "payments", "activity"];
+const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "comments", "receipt_photos", "payments", "activity"];
 const ROLES = ["anon", "authenticated"];
 
 async function twoGroups() {
@@ -104,6 +104,21 @@ describe("rows that mix two groups are refused", () => {
     expect(await refusal(insert(b.id, theirs, a.people.Anna))).toContain("comments_member_fkey");
     expect(await refusal(sql`select add_comment(${a.id}, ${mine}, ${b.people.Ben}, 'x', 'x')`)).toContain("comments_member_fkey");
     expect([...(await sql`select add_comment(${a.id}, ${theirs}, ${a.people.Anna}, 'x', 'x') as id`)]).toEqual([{ id: null }]);
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+  });
+
+  test("a photo on an expense in another group", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
+    const id = crypto.randomUUID();
+    await sql`select add_receipt_photo(${b.id}, ${theirs}, ${id}, 'image/png', 'x')`;
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const insert = sql`insert into receipt_photos (id, group_id, expense_id, slot, content_type) values (gen_random_uuid(), ${a.id}, ${theirs}, 2, 'image/png')`;
+    expect(await refusal(insert)).toContain("receipt_photos_expense_fkey");
+    expect([...(await sql`select add_receipt_photo(${a.id}, ${theirs}, gen_random_uuid(), 'image/png', 'x') as done`)]).toEqual([{ done: null }]);
+    for (const expense of [mine, theirs]) {
+      expect([...(await sql`select remove_receipt_photo(${a.id}, ${expense}, ${id}, 'x') as done`)]).toEqual([{ done: false }]);
+    }
     expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
   });
 
@@ -246,16 +261,20 @@ describe("only the server's role gets in", () => {
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
       "add_comment",
       "add_default_categories",
+      "add_receipt_photo",
       "comment_counts",
       "create_group",
       "expense_sign",
       "group_by_invite",
       "members_with_history",
       "my_groups",
+      "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",
+      "remove_receipt_photo",
       "save_expense",
       "set_deleted",
+      "unused_receipt_files",
     ]);
     expect(rows.filter((r: { allowed: boolean }) => r.allowed)).toEqual([]);
   });

@@ -106,6 +106,8 @@ export interface GroupState {
   payments: Payment[];
   /** How many comments there are, by expense id. Expenses without any aren't in it. */
   comment_counts: Record<string, number>;
+  /** Ids of the photos of receipts, by expense id, oldest first. Expenses without any aren't in it. */
+  photos: Record<string, string[]>;
   activity: Activity[];
   /** The signed-in user, always linked to a member by the time state is returned. */
   viewer: Account & { member_id: string };

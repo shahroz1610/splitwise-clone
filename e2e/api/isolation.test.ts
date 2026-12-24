@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "../support/client";
 import { groupRows, userId } from "../support/database";
 import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, type User } from "../support/fixtures";
+import { PNG } from "../support/images";
+
+const photo = () => new Blob([PNG], { type: "image/png" });
 
 /** Mallory has a group of her own and tries to get at Olivia's. */
 async function twoGroups() {
@@ -13,7 +16,8 @@ async function twoGroups() {
   await olivia.must("DELETE", target.path(`/expenses/${await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Oscar] })}`));
   const deletionId = (await target.state()).activity[0].id;
   const commentId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/comments`), { body: "Their comment" })).id;
-  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId };
+  const photoId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/photos`), photo())).id;
+  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId };
 }
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
@@ -30,6 +34,9 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["read comments", ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
   ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
   ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
+  ["see a photo", ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
+  ["add a photo", ({ expenseId }) => ["POST", `/expenses/${expenseId}/photos`, photo()]],
+  ["remove a photo", ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
@@ -100,6 +107,11 @@ describe("someone else's ids, sent through my own group", () => {
     ["comment on their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Hello" }]],
     ["delete their comment", 404, ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
     ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
+    ["see their photo", 404, ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
+    ["see their photo through my expense", 404, ({ photoId }, id) => ["GET", `/expenses/${id}/photos/${photoId}`]],
+    ["add a photo to their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/photos`, photo()]],
+    ["remove their photo", 404, ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
+    ["remove their photo through my expense", 404, ({ photoId }, id) => ["DELETE", `/expenses/${id}/photos/${photoId}`]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
@@ -158,9 +170,9 @@ describe("someone else's ids, sent through my own group", () => {
 
 describe("what the browser is sent", () => {
   test("one group's data has nothing from another", async () => {
-    const { mallory, own, target, expenseId, paymentId, categoryId, commentId } = await twoGroups();
+    const { mallory, own, target, expenseId, paymentId, categoryId, commentId, photoId } = await twoGroups();
     const { text } = await mallory.send("GET", own.path("/state"));
-    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, ...Object.values(target.people)]) expect(text).not.toContain(id);
+    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, photoId, ...Object.values(target.people)]) expect(text).not.toContain(id);
   });
 
   test("never an account id", async () => {

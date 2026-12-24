@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { centsToInput } from "@/lib/money";
+import { MAX_PHOTOS } from "@/lib/photos";
 import { computeSplits, payersError } from "@/lib/splits";
 import type { Expense, ExpenseInput, ExpenseKind } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { draftPayers, PayersEditor } from "./PayersEditor";
+import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, Input, inputClass, Modal, Segmented, Select, today } from "./ui";
@@ -44,6 +46,18 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Photos to upload once the expense is saved. */
+  const [photos, setPhotos] = useState<Blob[]>([]);
+  /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const { cents: amountCents, error: unclearAmount } = readAmount(amount);
 
@@ -75,13 +89,57 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     };
     setSaving(true);
     try {
-      await api(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload });
-      onClose();
+      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload });
+      await addPhotos(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function addPhotos(id: string) {
+    const { failed, reason } = await uploadPhotos(api, id, photos);
+    // Someone who closed this in the meantime may have another dialog open by now.
+    if (!mounted.current) return;
+    if (!failed.length) return onClose();
+    setPhotos(failed);
+    setSavedId(id);
+    setError(uploadError(failed, reason));
+  }
+
+  async function retry(id: string) {
+    setError(null);
+    setSaving(true);
+    await addPhotos(id);
+    setSaving(false);
+  }
+
+  if (savedId) {
+    return (
+      <Modal
+        open
+        wide
+        onClose={onClose}
+        title="Photos not added"
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Leave out
+            </Button>
+            <Button variant="primary" onClick={() => retry(savedId)} disabled={saving}>
+              {saving ? "Adding…" : "Try again"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm">“{description.trim()}” is saved, but not all of its photos are.</p>
+          <PendingPhotos blobs={photos} />
+          <ErrorText>{error}</ErrorText>
+        </div>
+      </Modal>
+    );
   }
 
   return (
@@ -95,7 +153,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="expense-form" variant="primary" disabled={saving}>
+          <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </>
@@ -177,6 +235,17 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
             placeholder="Anything worth remembering"
           />
         </Field>
+
+        <div className="space-y-3">
+          <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+          <PendingPhotos blobs={photos} onRemove={saving ? undefined : (blob) => setPhotos((list) => list.filter((b) => b !== blob))} />
+          <AddPhotos
+            room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+            onAdd={(more) => setPhotos((list) => [...list, ...more])}
+            onPreparing={setPreparing}
+            disabled={saving}
+          />
+        </div>
 
         <ErrorText>{error}</ErrorText>
       </form>

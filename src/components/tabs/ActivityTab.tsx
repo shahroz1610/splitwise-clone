@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, MessageCircle, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import { Activity as ActivityIcon, Banknote, Image as ImageIcon, MessageCircle, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
 import { useState } from "react";
 import { useGroup } from "../store";
 import { Button, Card, Empty, ErrorText, TimeAgo } from "../ui";
@@ -12,6 +12,8 @@ const ICONS: Record<string, typeof Plus> = {
   expense_deleted: Trash2,
   expense_restored: RotateCcw,
   comment_added: MessageCircle,
+  photo_added: ImageIcon,
+  photo_removed: Trash2,
   payment_added: Banknote,
   payment_updated: Pencil,
   payment_deleted: Trash2,
