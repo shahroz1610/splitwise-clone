@@ -89,7 +89,7 @@ export async function newGroup(owner: User, { name = "Trip", currency = "USD", p
   return group;
 }
 
-/** Request body for an expense. `among` is who shares it, with what was typed next to them (unused for "equal"). */
+/** Request body for an expense. `paidBy` is one person, or what each of several paid in cents. `among` is who shares it, with what was typed next to them (unused for "equal"). */
 export function expense({
   paidBy,
   among,
@@ -97,7 +97,7 @@ export function expense({
   split = "equal",
   description = "Dinner",
 }: {
-  paidBy: string;
+  paidBy: string | Record<string, number>;
   among: string[] | Record<string, number>;
   cents?: number;
   split?: SplitType;
@@ -107,7 +107,7 @@ export function expense({
   return {
     description,
     amount_cents: cents,
-    paid_by: paidBy,
+    payers: Object.entries(typeof paidBy === "string" ? { [paidBy]: cents } : paidBy).map(([member_id, paid_cents]) => ({ member_id, paid_cents })),
     category: "food",
     split_type: split,
     expense_date: "2026-06-01",

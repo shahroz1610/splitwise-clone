@@ -7,7 +7,7 @@ const expense = (e: Partial<Expense>): Expense => ({
   id: "e",
   description: "Dinner",
   amount_cents: 1000,
-  paid_by: "a",
+  payers: [{ member_id: "a", paid_cents: 1000 }],
   category: "food",
   split_type: "exact",
   expense_date: "2026-01-01",
@@ -60,6 +60,19 @@ test("one row per expense and payment, oldest first, with everyone's share", () 
   );
 });
 
+test("several payers are named with what each paid, and can't run as a formula either", () => {
+  const payers = [
+    { member_id: "a", paid_cents: 700 },
+    { member_id: "b", paid_cents: 300 },
+  ];
+  const paidBy = (one: string, other: string) => lines(csv([member("a", one), member("b", other)], [expense({ payers })]))[1].split("EUR,10.00,")[1];
+  expect(paidBy("Anna", "Ben")).toBe("Anna 7.00 + Ben 3.00,,10.00,,");
+  expect(paidBy("=A1", "@B1")).toBe("'=A1 7.00 + '@B1 3.00,,10.00,,");
+  expect(paidBy("Lee, Anna", "B;=1")).toBe(`"Lee, Anna 7.00 + B;'=1 3.00",,10.00,,`);
+  // Someone who only paid has a column too.
+  expect(lines(csv([anna, member("b", "Gone", true)], [expense({ payers })]))[0]).toContain(",Anna,Gone,");
+});
+
 test("commas, quotes and line breaks are quoted", () => {
   const [, row] = lines(csv([anna], [expense({ description: 'The "big", red one', notes: "one\ntwo" })]));
   expect(row).toBe('2026-01-01,Expense,"The ""big"", red one",Food & drink,EUR,10.00,Anna,,10.00,"one\ntwo"');
@@ -98,13 +111,13 @@ test("nor can text after a semicolon, tab or line break inside it", () => {
 test("former members are there if they're in the data", () => {
   const people = [anna, member("b", "Payer", true), member("c", "Sharer", true), member("d", "Sender", true), member("e", "Bystander", true)];
   const shares = [{ member_id: "c", share_cents: 1000, input_value: null }];
-  const [header] = lines(csv(people, [expense({ paid_by: "b", splits: shares })], [payment({ from_member: "d", to_member: "a" })]));
+  const [header] = lines(csv(people, [expense({ payers: [{ member_id: "b", paid_cents: 1000 }], splits: shares })], [payment({ from_member: "d", to_member: "a" })]));
   expect(header).toBe("Date,Type,Description,Category,Currency,Amount,Paid by,Paid to,Anna,Payer,Sharer,Sender,Notes");
 });
 
 test("people who share a name, or have a column's name, can be told apart", () => {
   const people = [ben, member("c", "ben"), member("d", "Ben (2)"), member("e", "Notes")];
-  const [header, row] = lines(csv(people, [expense({ paid_by: "c", splits: [{ member_id: "c", share_cents: 1000, input_value: null }] })]));
+  const [header, row] = lines(csv(people, [expense({ payers: [{ member_id: "c", paid_cents: 1000 }], splits: [{ member_id: "c", share_cents: 1000, input_value: null }] })]));
   expect(header).toEndWith("Paid to,Ben,ben (2),Ben (2) (2),Notes (2),Notes");
   expect(row).toEndWith("10.00,ben (2),,,10.00,,,");
 });

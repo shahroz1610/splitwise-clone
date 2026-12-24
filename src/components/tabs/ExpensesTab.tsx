@@ -2,7 +2,9 @@
 
 import { Banknote, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { balanceChange } from "@/lib/balances";
 import { categoryIcon } from "@/lib/categories";
+import { shortNames } from "@/lib/names";
 import type { Expense, Payment } from "@/lib/types";
 import { useGroup } from "../store";
 import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
@@ -28,7 +30,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
         if (r.kind === "expense") {
           const e = r.item;
           if (category !== "all" && e.category !== category) return false;
-          if (personId !== "all" && e.paid_by !== personId && !e.splits.some((s) => s.member_id === personId)) return false;
+          if (personId !== "all" && ![...e.payers, ...e.splits].some((x) => x.member_id === personId)) return false;
           if (q && !e.description.toLowerCase().includes(q) && !(e.notes ?? "").toLowerCase().includes(q)) return false;
         } else {
           const p = r.item;
@@ -120,20 +122,19 @@ function ExpenseRow({ e }: { e: Expense }) {
   const { member, category, meId, fmt, setDialog } = useGroup();
   const cat = category(e.category);
   const Icon = categoryIcon(cat.icon);
-  const payer = member(e.paid_by);
+  // Me first, because only the first name is sure to be shown.
+  const payers = e.payers
+    .toSorted((a, b) => Number(b.member_id === meId) - Number(a.member_id === meId))
+    .map((p) => (p.member_id === meId ? "You" : (member(p.member_id)?.name ?? "?")));
 
   // How this expense affects the person we're viewing as.
   let right: { label: string; amount?: number; tone?: "owe" | "owed" } = { label: "" };
   if (meId) {
-    const myShare = e.splits.find((s) => s.member_id === meId)?.share_cents ?? 0;
-    if (e.paid_by === meId) {
-      const lent = e.amount_cents - myShare;
-      right = lent > 0 ? { label: "you lent", amount: lent, tone: "owed" } : { label: "just you" };
-    } else if (myShare > 0) {
-      right = { label: `you borrowed`, amount: myShare, tone: "owe" };
-    } else {
-      right = { label: "not involved" };
-    }
+    const change = balanceChange(e, meId);
+    if (change > 0) right = { label: "you lent", amount: change, tone: "owed" };
+    else if (change < 0) right = { label: "you borrowed", amount: -change, tone: "owe" };
+    else if (!e.payers.some((p) => p.member_id === meId)) right = { label: "not involved" };
+    else right = { label: e.payers.length > 1 ? "you're even" : "just you" };
   }
 
   return (
@@ -145,7 +146,7 @@ function ExpenseRow({ e }: { e: Expense }) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{e.description}</p>
         <p className="truncate text-xs text-muted">
-          {e.paid_by === meId ? "You" : payer?.name} paid <span className="tabular">{fmt(e.amount_cents)}</span>
+          {shortNames(payers)} paid <span className="tabular">{fmt(e.amount_cents)}</span>
         </p>
       </div>
       {meId ? (

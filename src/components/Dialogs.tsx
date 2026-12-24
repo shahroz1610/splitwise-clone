@@ -195,12 +195,14 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
       </div>
 
       <div className="mt-5 space-y-2">
-        <div className="flex items-center gap-2.5 text-sm">
-          <Avatar member={member(expense.paid_by)} size={28} />
-          <span>
-            <b className="font-medium">{expense.paid_by === meId ? "You" : member(expense.paid_by)?.name}</b> paid {fmt(expense.amount_cents)}
-          </span>
-        </div>
+        {expense.payers.map((p) => (
+          <div key={p.member_id} className="flex items-center gap-2.5 text-sm">
+            <Avatar member={member(p.member_id)} size={28} />
+            <span>
+              <b className="font-medium">{p.member_id === meId ? "You" : member(p.member_id)?.name}</b> paid {fmt(p.paid_cents)}
+            </span>
+          </div>
+        ))}
         <ul className="ml-3.5 space-y-2 border-l border-border pl-5">
           {expense.splits.map((s) => (
             <li key={s.member_id} className="flex items-center gap-2.5 text-sm">

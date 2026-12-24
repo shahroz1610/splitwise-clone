@@ -66,7 +66,7 @@ export function InsightsTab() {
   const byPerson = state!.members
     .map((m) => ({
       name: m.name,
-      paid: expenses.filter((e) => e.paid_by === m.id).reduce((a, e) => a + e.amount_cents, 0) / 100,
+      paid: expenses.reduce((a, e) => a + (e.payers.find((p) => p.member_id === m.id)?.paid_cents ?? 0), 0) / 100,
       share: expenses.reduce((a, e) => a + (e.splits.find((s) => s.member_id === m.id)?.share_cents ?? 0), 0) / 100,
     }))
     .filter((p) => p.paid || p.share);

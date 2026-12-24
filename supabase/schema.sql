@@ -67,7 +67,6 @@ create table if not exists expenses (
   id uuid primary key default gen_random_uuid(),
   description text not null check (char_length(description) between 1 and 120),
   amount_cents bigint not null check (amount_cents > 0),
-  paid_by uuid not null,
   category text not null default 'general',
   split_type text not null check (split_type in ('equal', 'exact', 'percent', 'shares')),
   expense_date date not null default current_date,
@@ -75,8 +74,21 @@ create table if not exists expenses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   group_id uuid not null references groups (id),
-  constraint expenses_payer_fkey foreign key (group_id, paid_by) references members (group_id, id),
-  constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id)
+  constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id),
+  -- Target for the composite foreign keys that keep what belongs to an expense inside its group.
+  unique (group_id, id)
+);
+
+-- Who paid for an expense, and how much each. save_expense checks that it adds up to the total.
+create table if not exists expense_payers (
+  -- The expense's group, here so that both foreign keys can include it: a payer has to be in the same one.
+  group_id uuid not null,
+  expense_id uuid not null,
+  member_id uuid not null,
+  paid_cents bigint not null check (paid_cents > 0),
+  primary key (expense_id, member_id),
+  constraint expense_payers_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id) on delete cascade,
+  constraint expense_payers_member_fkey foreign key (group_id, member_id) references members (group_id, id)
 );
 
 create table if not exists expense_splits (
@@ -114,9 +126,8 @@ create table if not exists activity (
 
 create index if not exists members_auth_user_idx on members (auth_user_id);
 create unique index if not exists categories_label_idx on categories (group_id, lower(label));
-create index if not exists expenses_group_idx on expenses (group_id, id);
-create index if not exists expenses_payer_idx on expenses (group_id, paid_by);
 create index if not exists expenses_category_idx on expenses (group_id, category);
+create index if not exists expense_payers_member_idx on expense_payers (group_id, member_id);
 create index if not exists expense_splits_member_idx on expense_splits (member_id);
 create index if not exists payments_group_idx on payments (group_id, id);
 create index if not exists payments_from_idx on payments (group_id, from_member);
@@ -128,25 +139,26 @@ alter table groups enable row level security;
 alter table members enable row level security;
 alter table categories enable row level security;
 alter table expenses enable row level security;
+alter table expense_payers enable row level security;
 alter table expense_splits enable row level security;
 alter table payments enable row level security;
 alter table activity enable row level security;
 
 -- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
-revoke all on table settings, groups, members, categories, expenses, expense_splits, payments, activity from anon, authenticated;
+revoke all on table settings, groups, members, categories, expenses, expense_payers, expense_splits, payments, activity from anon, authenticated;
 revoke all on sequence activity_id_seq from anon, authenticated;
-grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_splits, payments, activity to service_role;
+grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_payers, expense_splits, payments, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
 
--- Create or update an expense together with its splits (and its activity entry) in one transaction.
+-- Create or update an expense together with its payers and splits (and its activity entry) in one transaction.
 -- Everything is scoped to p_group_id: an expense in another group is "not found", and splits may only
--- name members of the same group (the payer is covered by the composite foreign key).
+-- name members of the same group (payers are covered by the composite foreign key).
 create or replace function save_expense(
   p_group_id uuid,
   p_id uuid,
   p_description text,
   p_amount_cents bigint,
-  p_paid_by uuid,
+  p_payers jsonb,
   p_category text,
   p_split_type text,
   p_expense_date date,
@@ -171,14 +183,13 @@ begin
   end if;
 
   if p_id is null then
-    insert into expenses (group_id, description, amount_cents, paid_by, category, split_type, expense_date, notes)
-    values (p_group_id, p_description, p_amount_cents, p_paid_by, p_category, p_split_type, p_expense_date, p_notes)
+    insert into expenses (group_id, description, amount_cents, category, split_type, expense_date, notes)
+    values (p_group_id, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes)
     returning id into v_id;
   else
     update expenses
        set description = p_description,
            amount_cents = p_amount_cents,
-           paid_by = p_paid_by,
            category = p_category,
            split_type = p_split_type,
            expense_date = p_expense_date,
@@ -190,7 +201,17 @@ begin
     if v_id is null then
       raise exception 'Expense % not found', p_id;
     end if;
+    delete from expense_payers where expense_id = v_id;
     delete from expense_splits where expense_id = v_id;
+  end if;
+
+  insert into expense_payers (group_id, expense_id, member_id, paid_cents)
+  select p_group_id, v_id, (p ->> 'member_id')::uuid, (p ->> 'paid_cents')::bigint
+    from jsonb_array_elements(p_payers) as p;
+
+  select coalesce(sum(paid_cents), 0) into v_total from expense_payers where expense_id = v_id;
+  if v_total <> p_amount_cents then
+    raise exception 'Payers (%) do not add up to the total (%)', v_total, p_amount_cents;
   end if;
 
   insert into expense_splits (expense_id, member_id, share_cents, input_value)
@@ -279,7 +300,7 @@ as $$
          g.name,
          g.currency,
          (select count(*) from members o where o.group_id = g.id and not o.archived),
-         ( (select coalesce(sum(e.amount_cents), 0) from expenses e where e.group_id = g.id and e.paid_by = m.id)
+         ( (select coalesce(sum(p.paid_cents), 0) from expense_payers p where p.group_id = g.id and p.member_id = m.id)
          - (select coalesce(sum(s.share_cents), 0) from expense_splits s where s.member_id = m.id)
          + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id)
          - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id)
@@ -353,12 +374,12 @@ end;
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function save_expense(uuid, uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+revoke execute on function save_expense(uuid, uuid, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function my_groups(uuid) from public, anon, authenticated;
 revoke execute on function group_by_invite(text) from public, anon, authenticated;
 revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
-grant execute on function save_expense(uuid, uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
+grant execute on function save_expense(uuid, uuid, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
 grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
 grant execute on function my_groups(uuid) to service_role;
 grant execute on function group_by_invite(text) to service_role;

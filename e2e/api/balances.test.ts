@@ -13,6 +13,7 @@ test("the group list and the group page agree on a balance worked out by hand", 
   const { Anna, Ben, Cleo } = group.people;
   await group.addExpense({ paidBy: Anna, among: [Anna, Ben, Cleo], cents: 9000 }); // Anna is owed 30 by each
   await group.addExpense({ paidBy: Ben, among: { [Anna]: 10, [Cleo]: 10 }, cents: 2000, split: "exact" });
+  await group.addExpense({ paidBy: { [Anna]: 1000, [Ben]: 200 }, among: { [Anna]: 5, [Ben]: 7 }, cents: 1200, split: "exact" });
   await group.addPayment(Ben, Anna, 500);
 
   const { members, expenses, payments } = await group.state();
@@ -23,9 +24,9 @@ test("the group list and the group page agree on a balance worked out by hand", 
       payments,
     ),
   ].map(([id, s]) => [id, s.net]);
-  expect(Object.fromEntries(nets)).toEqual({ [Anna]: 9000 - 3000 - 1000 - 500, [Ben]: 2000 - 3000 + 500, [Cleo]: -3000 - 1000 });
-  expect(await listed(anna, group)).toBe(4500);
-  expect(await listed(ben, group)).toBe(-500);
+  expect(Object.fromEntries(nets)).toEqual({ [Anna]: 9000 - 3000 - 1000 + 1000 - 500 - 500, [Ben]: 2000 - 3000 + 200 - 700 + 500, [Cleo]: -3000 - 1000 });
+  expect(await listed(anna, group)).toBe(5000);
+  expect(await listed(ben, group)).toBe(-1000);
 });
 
 // PostgREST answers with at most 1,000 rows, so anything longer has to be read in pages.
@@ -36,7 +37,12 @@ test("nothing is lost past 1,000 expenses and payments", async () => {
   const { Anna, Ben, Cleo } = group.people;
   const people = sql.array([Anna, Ben, Cleo], "uuid");
   await sql`
-    select save_expense(${group.id}, null, 'Bulk ' || i, amount, (${people})[1 + i % 3], 'food', 'exact', date '2020-01-01' + i % 50, null,
+    select save_expense(${group.id}, null, 'Bulk ' || i, amount,
+      case when i % 4 = 0
+        then jsonb_build_array(
+          jsonb_build_object('member_id', (${people})[1 + i % 3], 'paid_cents', amount - 40),
+          jsonb_build_object('member_id', (${people})[1 + (i + 1) % 3], 'paid_cents', 40))
+        else jsonb_build_array(jsonb_build_object('member_id', (${people})[1 + i % 3], 'paid_cents', amount)) end, 'food', 'exact', date '2020-01-01' + i % 50, null,
       jsonb_build_array(
         jsonb_build_object('member_id', ${Anna}::uuid, 'share_cents', amount / 3),
         jsonb_build_object('member_id', ${Ben}::uuid, 'share_cents', amount / 4),
@@ -64,7 +70,7 @@ test("nothing is lost past 1,000 expenses and payments", async () => {
   ] as const) {
     // Worked out separately, straight from the tables.
     const [{ net }] = await sql`
-      select ((select sum(amount_cents) from expenses where paid_by = ${id}) - (select sum(share_cents) from expense_splits where member_id = ${id})
+      select ((select sum(paid_cents) from expense_payers where member_id = ${id}) - (select sum(share_cents) from expense_splits where member_id = ${id})
             + (select sum(amount_cents) from payments where from_member = ${id}) - (select sum(amount_cents) from payments where to_member = ${id}))::int as net`;
     expect(net).not.toBe(0);
     expect(stats.get(id)!.net).toBe(net);

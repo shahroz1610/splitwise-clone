@@ -32,17 +32,20 @@ function columnNames(members: Member[]): Map<string, string> {
 
 /** Every expense and payment of a group, oldest first, with a column for each person's share. */
 export function ledgerCsv({ settings, members, categories, expenses, payments }: Pick<GroupState, "settings" | "members" | "categories" | "expenses" | "payments">): string {
-  const involved = new Set([...expenses.flatMap((e) => [e.paid_by, ...e.splits.map((s) => s.member_id)]), ...payments.flatMap((p) => [p.from_member, p.to_member])]);
+  const involved = new Set([...expenses.flatMap((e) => [...e.payers, ...e.splits].map((x) => x.member_id)), ...payments.flatMap((p) => [p.from_member, p.to_member])]);
   const people = members.filter((m) => !m.archived || involved.has(m.id));
   const names = columnNames(people);
   const name = (id: string) => names.get(id) ?? "";
+
+  // With several payers, also what each one paid: "Anna 30.00 + Ben 20.00".
+  const paidBy = ({ payers }: Expense) => (payers.length === 1 ? name(payers[0].member_id) : payers.map((p) => `${name(p.member_id)} ${centsToInput(p.paid_cents)}`).join(" + "));
 
   const labels = new Map(categories.map((c) => [c.id, text(c.label)]));
 
   const expenseCells = (e: Expense) => {
     const shares = new Map(e.splits.map((s) => [s.member_id, centsToInput(s.share_cents)]));
     return [
-      ...[e.expense_date, "Expense", text(e.description), labels.get(e.category) ?? "", settings.currency, centsToInput(e.amount_cents), name(e.paid_by), ""],
+      ...[e.expense_date, "Expense", text(e.description), labels.get(e.category) ?? "", settings.currency, centsToInput(e.amount_cents), paidBy(e), ""],
       ...people.map((m) => shares.get(m.id) ?? ""),
       text(e.notes ?? ""),
     ];

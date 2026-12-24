@@ -1,0 +1,78 @@
+"use client";
+
+import { readAmount } from "@/lib/calculator";
+import type { ExpensePayer, Member } from "@/lib/types";
+import { AmountInput } from "./AmountInput";
+import { ShareRest } from "./SplitEditor";
+import { personName, useGroup } from "./store";
+import { Avatar, cx } from "./ui";
+
+/** Who paid, from what's typed next to each person. Blank or zero leaves someone out; anything unreadable stays in as NaN. */
+export function draftPayers(paid: Record<string, string>, people: Member[]): ExpensePayer[] {
+  return people.map((p) => ({ member_id: p.id, paid_cents: paid[p.id]?.trim() ? readAmount(paid[p.id]).cents : 0 })).filter((p) => p.paid_cents !== 0);
+}
+
+/** How much each person paid, when it's more than one. */
+export function PayersEditor({
+  people,
+  paid,
+  first,
+  onChange,
+  amountCents,
+}: {
+  people: Member[];
+  /** What's typed next to people. */
+  paid: Record<string, string>;
+  /** Who was chosen before it became several people. They're offered the rest without having to type 0 first. */
+  first: string;
+  onChange: (change: Record<string, string>) => void;
+  /** NaN while the amount can't be read. */
+  amountCents: number;
+}) {
+  const { state, fmt } = useGroup();
+  const left = amountCents - draftPayers(paid, people).reduce((a, p) => a + p.paid_cents, 0);
+
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[13px] font-medium text-muted">How much each person paid</span>
+        {amountCents > 0 && left !== 0 && !Number.isNaN(left) && (
+          <span className="text-xs font-medium text-owe">
+            {fmt(Math.abs(left))} {left > 0 ? "left" : "over"}
+          </span>
+        )}
+      </div>
+      <ul className="divide-y divide-border rounded-lg border border-border">
+        {people.map((p) => {
+          const text = paid[p.id] ?? "";
+          const cents = text.trim() ? readAmount(text).cents : 0;
+          return (
+            <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+              <Avatar member={p} size={26} />
+              <span className={cx("min-w-0 flex-1 text-sm break-words", !(cents > 0) && "text-muted")}>{personName(p)}</span>
+              <AmountInput
+                label={`${p.name} paid`}
+                value={text}
+                onChange={(value) => onChange({ [p.id]: value })}
+                fmt={fmt}
+                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{state!.settings.currency}</span>}
+                placeholder="0"
+                className={cx("h-8 pr-10 text-right tabular", Number.isNaN(cents) && "border-owe text-owe")}
+                wrapperClassName="w-32 shrink-0"
+                aria-invalid={Number.isNaN(cents)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      <ShareRest
+        type="exact"
+        total={amountCents}
+        entries={people
+          .filter((p) => p.id === first || paid[p.id]?.trim())
+          .map((p) => ({ member_id: p.id, value: paid[p.id]?.trim() ? readAmount(paid[p.id]).cents / 100 : null }))}
+        onShare={onChange}
+      />
+    </div>
+  );
+}

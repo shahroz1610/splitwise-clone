@@ -10,7 +10,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Groups** — the home screen lists your groups with your balance in each and an overall total per currency
   (different currencies are never added together). Each group has its own people, currency and settings.
 - **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
-- **Expenses** — description, amount, payer, date, category, notes. Split **equally**, by **exact amounts**,
+- **Expenses** — description, amount, who paid (one person, or several who each paid part), date, category, notes. Split **equally**, by **exact amounts**,
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
@@ -24,8 +24,9 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
-- **Export** — every expense and payment as a CSV file, with a column for each person's share. If Excel shows it all in
-  one column, it's set to a region that separates with semicolons: import the file with **Data → From Text/CSV** instead.
+- **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
+  says how much each: `Anna 30.00 + Ben 20.00`. If Excel shows it all in one column, it's set to a region that separates with
+  semicolons: import the file with **Data → From Text/CSV** instead.
 - **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites
@@ -153,11 +154,12 @@ When you update `packageManager` in `package.json`, update both commands too.
 ### From a version with multiple groups
 
 Take a backup (step 3 below), run the migrations you haven't run yet in the SQL editor, one file at a time and in this order, and
-then deploy the new version. It needs them; the version you have running keeps working after them, so there's no rush in between.
+then deploy the new version straight away: it needs them, and from 007 on the version you have running can't show or save anything.
 
 1. [`005_custom_categories.sql`](supabase/migrations/005_custom_categories.sql) — categories per group. Every group gets the 11 there
    were. An expense with any other category, which the app has always shown as General, is moved to General.
 2. [`006_default_split.sql`](supabase/migrations/006_default_split.sql) — a default split per group.
+3. [`007_multiple_payers.sql`](supabase/migrations/007_multiple_payers.sql) — several people can pay one expense. Balances stay the same.
 
 ### From the single-group version
 
@@ -221,6 +223,7 @@ supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
+src/lib/names.ts             lists of names
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet

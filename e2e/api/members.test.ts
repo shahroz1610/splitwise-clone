@@ -26,6 +26,12 @@ test("people with history can't be deleted, people without can", async () => {
   expect((await group.state()).members.map((m) => m.name)).toEqual(["Anna", "Ben"]);
 });
 
+test("having paid part of an expense is history too", async () => {
+  const { group, p, remove } = await flat();
+  await group.addExpense({ paidBy: { [p.Anna]: 900, [p.Ben]: 100 }, among: [p.Anna] });
+  expect((await remove("Ben")).status).toBe(409);
+});
+
 test("you can't remove yourself", async () => {
   const { group, patch, remove } = await flat();
   expect((await remove("Anna")).status).toBe(409);

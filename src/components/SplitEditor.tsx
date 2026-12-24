@@ -72,8 +72,7 @@ export function SplitEditor({
   /** NaN while the amount can't be read. */
   amountCents?: number;
 }) {
-  const { state, member, fmt } = useGroup();
-  const restArea = useRef<HTMLDivElement>(null);
+  const { state, fmt } = useGroup();
   const currency = state!.settings.currency;
   const tabs = SPLIT_TABS.filter((t) => t.id !== "exact" || amountCents !== undefined);
   const { type: splitType, selected, values } = draft;
@@ -104,33 +103,6 @@ export function SplitEditor({
     }
     return null;
   })();
-
-  // Sharing out what's left, for the splits where every number is typed. Chosen people are the ones ticked under "Equally",
-  // plus anyone who has something next to them.
-  const rest =
-    splitType === "exact" || splitType === "percent"
-      ? splitRemaining(
-          splitType,
-          total,
-          people
-            .filter((p) => selected.has(p.id) || values[p.id]?.trim())
-            .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType) : null })),
-        )
-      : null;
-
-  const allSplit = rest?.ok && rest.left === 0;
-
-  function giveRest(to: Map<string, number>) {
-    const shared = Object.fromEntries([...to].map(([id, value]) => [id, splitType === "exact" ? value.toFixed(2) : String(value)]));
-    onChange((d) => ({ ...d, values: { ...d.values, ...shared } }));
-    // The button disappears now that nothing is left. This keeps keyboards and screen readers in the same place.
-    restArea.current?.focus();
-  }
-
-  function restLabel(left: number, to: string[]) {
-    const amount = splitType === "exact" ? fmt(Math.round(left * 100)) : `${left}%`;
-    return to.length === 1 ? `Give the remaining ${amount} to ${member(to[0])?.name}` : `Split the remaining ${amount} between ${to.length} people`;
-  }
 
   return (
     <div>
@@ -215,19 +187,62 @@ export function SplitEditor({
           );
         })}
       </ul>
-      {rest && (
-        <div ref={restArea} tabIndex={-1} className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 outline-none", !allSplit && "mt-2")}>
-          {allSplit ? (
-            <span className="sr-only">Nothing is left to split.</span>
-          ) : (
-            <>
-              <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && giveRest(rest.values)}>
-                {rest.ok ? restLabel(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
-              </Button>
-              {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
-            </>
-          )}
-        </div>
+      {(splitType === "exact" || splitType === "percent") && (
+        <ShareRest
+          type={splitType}
+          total={total}
+          // Chosen people are the ones ticked under "Equally", plus anyone who has something next to them.
+          entries={people
+            .filter((p) => selected.has(p.id) || values[p.id]?.trim())
+            .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType) : null }))}
+          onShare={(shared) => onChange((d) => ({ ...d, values: { ...d.values, ...shared } }))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Shares out what's left, where a number is typed for each person. */
+export function ShareRest({
+  type,
+  total,
+  entries,
+  onShare,
+}: {
+  type: "exact" | "percent";
+  /** The whole amount in cents, NaN while it can't be read. */
+  total: number;
+  entries: Parameters<typeof splitRemaining>[2];
+  /** Gets the new text of the fields that change. */
+  onShare: (shared: Record<string, string>) => void;
+}) {
+  const { member, fmt } = useGroup();
+  const area = useRef<HTMLDivElement>(null);
+  const rest = splitRemaining(type, total, entries);
+  const allShared = rest.ok && rest.left === 0;
+
+  function share(to: Map<string, number>) {
+    onShare(Object.fromEntries([...to].map(([id, value]) => [id, type === "exact" ? value.toFixed(2) : String(value)])));
+    // The button disappears now that nothing is left. This keeps keyboards and screen readers in the same place.
+    area.current?.focus();
+  }
+
+  function label(left: number, to: string[]) {
+    const amount = type === "exact" ? fmt(Math.round(left * 100)) : `${left}%`;
+    return to.length === 1 ? `Give the remaining ${amount} to ${member(to[0])?.name}` : `Split the remaining ${amount} between ${to.length} people`;
+  }
+
+  return (
+    <div ref={area} tabIndex={-1} className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 outline-none", !allShared && "mt-2")}>
+      {allShared ? (
+        <span className="sr-only">Nothing is left to split.</span>
+      ) : (
+        <>
+          <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && share(rest.values)}>
+            {rest.ok ? label(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
+          </Button>
+          {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
+        </>
       )}
     </div>
   );

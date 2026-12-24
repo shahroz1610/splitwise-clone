@@ -137,7 +137,7 @@ test("the payer of an expense, even one who joined after the form was opened", a
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
   const [saved] = (await group.state()).expenses;
-  expect(saved.paid_by).toBe(Eve);
+  expect(saved.payers).toEqual([{ member_id: Eve, paid_cents: 1000 }]);
   expect(saved.splits.map((s) => s.member_id)).toEqual([Anna]);
 });
 
@@ -163,7 +163,7 @@ test("someone deleted before the form is opened, even though the expense on scre
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
   const [saved] = (await group.state()).expenses;
-  expect([saved.paid_by, saved.splits.map((s) => s.member_id)]).toEqual([Ben, [Anna]]);
+  expect([saved.payers, saved.splits].map((list) => list.map((x) => x.member_id))).toEqual([[Ben], [Anna]]);
 });
 
 test("someone renamed and then archived has their new name", async ({ page }) => {

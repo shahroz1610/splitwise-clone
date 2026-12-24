@@ -5,22 +5,29 @@ import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { centsToInput } from "@/lib/money";
-import { computeSplits } from "@/lib/splits";
+import { computeSplits, payersError } from "@/lib/splits";
 import type { Expense, ExpenseInput } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
+import { draftPayers, PayersEditor } from "./PayersEditor";
 import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, Input, inputClass, Modal, Select, today } from "./ui";
+
+/** Stands for no one in particular in the list of people. */
+const SEVERAL = "several";
 
 export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onClose: () => void }) {
   const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
   const currency = state?.settings.currency ?? "USD";
 
-  const people = usePeople(expense ? [...expense.splits.map((s) => s.member_id), expense.paid_by] : []);
+  const people = usePeople(expense ? [...expense.splits, ...expense.payers].map((x) => x.member_id) : []);
 
   const [description, setDescription] = useState(expense?.description ?? "");
   const [amount, setAmount] = useState(expense ? centsToInput(expense.amount_cents) : "");
-  const [paidBy, setPaidBy] = useState(expense?.paid_by ?? meId ?? activeMembers[0]?.id ?? "");
+  const [paidBy, setPaidBy] = useState(expense?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
+  const [several, setSeveral] = useState(expense !== null && expense.payers.length > 1);
+  /** With several payers, what's typed next to each. */
+  const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(expense!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
   const [category, setCategory] = useState(expense?.category ?? GENERAL);
   const [date, setDate] = useState(expense?.expense_date ?? today());
   const [notes, setNotes] = useState(expense?.notes ?? "");
@@ -43,7 +50,10 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     setError(null);
     if (!description.trim()) return setError("Add a description.");
     if (!(amountCents > 0)) return setError(unclearAmount ?? "Enter an amount greater than zero.");
-    if (!paidBy) return setError("Choose who paid.");
+    const payers = several ? draftPayers(paid, people) : [{ member_id: paidBy, paid_cents: amountCents }];
+    const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "").error).find(Boolean);
+    const wrongPayers = unclearPaid || payersError(amountCents, payers);
+    if (wrongPayers) return setError(wrongPayers);
     const unclear = unclearEntry(split, people);
     if (unclear) return setError(unclear);
     const entries = draftEntries(split, people);
@@ -53,7 +63,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     const payload: ExpenseInput = {
       description: description.trim(),
       amount_cents: amountCents,
-      paid_by: paidBy,
+      payers,
       category,
       split_type: split.type,
       expense_date: date,
@@ -100,12 +110,19 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field label="Paid by">
-            <Select value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
+            <Select
+              value={several ? SEVERAL : paidBy}
+              onChange={(e) => {
+                setSeveral(e.target.value === SEVERAL);
+                if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
+              }}
+            >
               {people.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.id === meId ? `${p.name} (you)` : personName(p)}
                 </option>
               ))}
+              {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
             </Select>
           </Field>
           <Field label="Date">
@@ -123,6 +140,8 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
             </Field>
           </div>
         </div>
+
+        {several && <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} />}
 
         <SplitEditor people={people} draft={split} onChange={setSplit} amountCents={amountCents} />
 

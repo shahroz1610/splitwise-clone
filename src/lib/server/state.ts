@@ -5,10 +5,10 @@ import { check } from "./check";
 import { allGroupRows, compare } from "./rows";
 import { db } from "./supabase";
 
-type ExpenseRow = Omit<Expense, "splits"> & { expense_splits: Expense["splits"] };
+type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
 
 const EXPENSE_COLUMNS =
-  "id, description, amount_cents, paid_by, category, split_type, expense_date, notes, created_at, updated_at, expense_splits(member_id, share_cents, input_value)";
+  "id, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
 const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
 
 /** All expenses and payments of a group, newest first. */
@@ -16,9 +16,10 @@ export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]
   const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId)]);
   return {
     expenses: expenses
-      .map(({ expense_splits, ...e }) => ({
+      .map(({ expense_payers, expense_splits, ...e }) => ({
         ...e,
         amount_cents: Number(e.amount_cents),
+        payers: expense_payers.map((p) => ({ ...p, paid_cents: Number(p.paid_cents) })).sort((a, b) => b.paid_cents - a.paid_cents || compare(a.member_id, b.member_id)),
         splits: expense_splits.map((s) => ({
           ...s,
           share_cents: Number(s.share_cents),

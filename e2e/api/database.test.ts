@@ -4,7 +4,7 @@ import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
 
-const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_splits", "payments", "activity"];
+const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "payments", "activity"];
 const ROLES = ["anon", "authenticated"];
 
 async function twoGroups() {
@@ -25,17 +25,25 @@ async function refusal(statement: PromiseLike<unknown>): Promise<string> {
 
 describe("rows that mix two groups are refused", () => {
   const save = (groupId: string | null, id: string | null, paidBy: string, sharedBy: string[]) => {
+    const payers = JSON.stringify([{ member_id: paidBy, paid_cents: 1000 }]);
     const splits = JSON.stringify(sharedBy.map((member_id) => ({ member_id, share_cents: 1000 / sharedBy.length })));
-    return sql`select save_expense(${groupId}, ${id}, 'x', 1000, ${paidBy}, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+    return sql`select save_expense(${groupId}, ${id}, 'x', 1000, ${payers}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
   };
 
   test("an expense paid by someone in another group", async () => {
     const { a, b } = await twoGroups();
+    const own = await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] });
     const before = await groupRows(a.id);
-    expect(await refusal(save(a.id, null, b.people.Ben, [a.people.Anna]))).toContain("expenses_payer_fkey");
-    expect(await refusal(sql`insert into expenses (group_id, description, amount_cents, paid_by, split_type) values (${a.id}, 'x', 1, ${b.people.Ben}, 'equal')`)).toContain(
-      "expenses_payer_fkey",
-    );
+    expect(await refusal(save(a.id, null, b.people.Ben, [a.people.Anna]))).toContain("expense_payers_member_fkey");
+    expect(await refusal(save(a.id, own, b.people.Ben, [a.people.Anna]))).toContain("expense_payers_member_fkey");
+    // Whichever group the row says it's in.
+    for (const [group, key] of [
+      [a.id, "expense_payers_member_fkey"],
+      [b.id, "expense_payers_expense_fkey"],
+    ]) {
+      const paying = sql`insert into expense_payers (group_id, expense_id, member_id, paid_cents) values (${group}, ${own}, ${b.people.Ben}, 1)`;
+      expect(await refusal(paying)).toContain(key);
+    }
     expect(await groupRows(a.id)).toEqual(before);
   });
 
@@ -57,7 +65,7 @@ describe("rows that mix two groups are refused", () => {
   test("moving an expense to another group", async () => {
     const { a, b } = await twoGroups();
     const id = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
-    expect(await refusal(sql`update expenses set group_id = ${a.id} where id = ${id}`)).toContain("expenses_payer_fkey");
+    expect(await refusal(sql`update expenses set group_id = ${a.id} where id = ${id}`)).toContain("expense_payers_expense_fkey");
   });
 
   test("a payment from or to someone in another group", async () => {
@@ -81,16 +89,28 @@ describe("rows that mix two groups are refused", () => {
   });
 });
 
-test("shares that don't add up to the total are refused", async () => {
+test("shares or payers that don't add up to the total are refused", async () => {
   const { a } = await twoGroups();
-  const splits = JSON.stringify([{ member_id: a.people.Anna, share_cents: 999 }]);
-  const saving = sql`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
-  expect(await refusal(saving)).toContain("do not add up");
+  const save = (payers: number[], shares: number[]) => {
+    const people = [a.people.Anna, a.people.Ann];
+    const paid = JSON.stringify(payers.map((paid_cents, i) => ({ member_id: people[i], paid_cents })));
+    const splits = JSON.stringify(shares.map((share_cents, i) => ({ member_id: people[i], share_cents })));
+    return sql`select save_expense(${a.id}, null, 'x', 1000, ${paid}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+  };
+  await save([999, 1], [1, 999]);
+  const before = await groupRows(a.id);
+  expect(await refusal(save([1000], [999]))).toContain("Splits (999) do not add up");
+  expect(await refusal(save([600, 399], [1000]))).toContain("Payers (999) do not add up");
+  expect(await refusal(save([600, 401], [1000]))).toContain("Payers (1001) do not add up");
+  expect(await refusal(save([], [1000]))).toContain("Payers (0) do not add up");
+  expect(await refusal(save([1000, 0], [1000]))).toContain("expense_payers_paid_cents_check");
+  expect(await groupRows(a.id)).toEqual(before);
 });
 
 describe("categories", () => {
   const filedUnder = async (id: string) => (await sql`select category from expenses where id = ${id}`)[0].category;
-  const splits = (memberId: string) => JSON.stringify([{ member_id: memberId, share_cents: 1000 }]);
+  /** One person who both paid all of it and has the whole share. */
+  const alone = (memberId: string) => JSON.stringify([{ member_id: memberId, share_cents: 1000, paid_cents: 1000 }]);
 
   test("names are unique in a group, whatever the case, and have 1 to 40 characters", async () => {
     const { a } = await twoGroups();
@@ -121,7 +141,8 @@ describe("categories", () => {
     const saving = await sql.begin(async (tx) => {
       await tx`select remove_category(${a.id}, 'food', 'Anna')`;
       // Has to wait for the removal. Wrapped, so that returning it doesn't wait for it in here.
-      const save = sql`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`.execute();
+      const save =
+        sql`select save_expense(${a.id}, null, 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`.execute();
       await untilWaitingFor(tx);
       return { save };
     });
@@ -132,7 +153,8 @@ describe("categories", () => {
   test("removing a category waits for an expense that's being saved with it, and moves that too", async () => {
     const { a } = await twoGroups();
     const { id, removal } = await sql.begin(async (tx) => {
-      const [saved] = await tx`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`;
+      const [saved] =
+        await tx`select save_expense(${a.id}, null, 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`;
       const removal = sql`select remove_category(${a.id}, 'food', 'Anna') as moved`.execute();
       await untilWaitingFor(tx);
       return { id: saved.id, removal: { done: removal } };

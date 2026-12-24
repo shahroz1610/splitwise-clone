@@ -194,6 +194,71 @@ test("share what's left of an exact or percent split", async ({ page }) => {
   expect(Object.fromEntries(splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [group.people.Anna]: 4333, [group.people.Ben]: 8667 });
 });
 
+test("an expense paid by several people", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo"]);
+  const { Anna, Ben, Cleo } = group.people;
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  const main = page.getByRole("main");
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  const field = (name: string) => form.getByLabel(name, { exact: true });
+  await field("Description").fill("Hotel");
+  await field("Amount (EUR)").fill("90");
+  await expect(field("Anna paid")).toHaveCount(0);
+  await form.getByLabel("Paid by").selectOption("Several people…");
+
+  // Not until it adds up.
+  await field("Ben paid").fill("10 * 2");
+  await expect(form.getByText("€70.00 left")).toBeVisible();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("Who paid: amounts add up to 20.00, 70.00 short of the total.")).toBeVisible();
+  // Anna was the payer before, so she's offered the rest.
+  await form.getByRole("button", { name: "Give the remaining €70.00 to Anna" }).click();
+  await expect(page.locator(":focus")).toHaveText("Nothing is left to split.");
+  await expect(field("Anna paid")).toHaveValue("70.00");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  expect((await group.state()).expenses[0].payers).toEqual([
+    { member_id: Anna, paid_cents: 7000 },
+    { member_id: Ben, paid_cents: 2000 },
+  ]);
+
+  const row = main.getByRole("button", { name: /Hotel/ });
+  await expect(row).toContainText("You and Ben paid €90.00");
+  await expect(row).toContainText("you lent€40.00");
+  await expect(stat(page, "Your balance")).toHaveText("+€40.00");
+  await page.getByLabel("Filter by person").selectOption(Ben);
+  await expect(row).toBeVisible();
+  await page.getByLabel("Filter by person").selectOption("all");
+  await openTab(page, "Insights");
+  await expect(page.getByRole("heading", { name: "Paid vs. share, per person" })).toBeVisible();
+
+  // All of it can be changed, and it can go back to one person.
+  await openTab(page, "Expenses");
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Expense details" });
+  await expect(details).toContainText("You paid €70.00");
+  await expect(details).toContainText("Ben paid €20.00");
+  await details.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit expense" });
+  await expect(edit.getByLabel("Paid by")).toHaveValue("several");
+  await expect(edit.getByLabel("Ben paid")).toHaveValue("20.00");
+  await edit.getByLabel("Anna paid").fill("");
+  await edit.getByLabel("Cleo paid").fill("70");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  await expect(row).toContainText("Cleo and Ben paid €90.00");
+  await expect(row).toContainText("you borrowed€30.00");
+  await row.click();
+  await details.getByRole("button", { name: "Edit" }).click();
+  await edit.getByLabel("Paid by").selectOption(Cleo);
+  await expect(edit.getByLabel("Ben paid")).toHaveCount(0);
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  expect((await group.state()).expenses[0].payers).toEqual([{ member_id: Cleo, paid_cents: 9000 }]);
+});
+
 test("settle up", async ({ page }) => {
   const { anna, group } = await flat();
   await group.addExpense({ paidBy: group.people.Ben, among: [group.people.Anna, group.people.Ben], cents: 5000 });
@@ -246,7 +311,7 @@ test("an expense and a payment of someone who was archived can still be edited",
   await expect(payment).toBeHidden();
 
   const { expenses, payments } = await group.state();
-  expect(expenses).toMatchObject([{ description: "Brunch", paid_by: Ben }]);
+  expect(expenses).toMatchObject([{ description: "Brunch", payers: [{ member_id: Ben, paid_cents: 1000 }] }]);
   expect(Object.fromEntries(expenses[0].splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [Anna]: 500, [Ben]: 500 });
   expect(payments).toMatchObject([{ from_member: Ben, to_member: Anna, amount_cents: 500, note: "Cash" }]);
 });

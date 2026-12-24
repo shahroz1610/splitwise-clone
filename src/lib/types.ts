@@ -40,11 +40,18 @@ export interface ExpenseSplit {
   input_value: number | null;
 }
 
+/** Someone who paid for an expense, or for part of it. The parts add up to the total. */
+export interface ExpensePayer {
+  member_id: string;
+  paid_cents: number;
+}
+
 export interface Expense {
   id: string;
   description: string;
   amount_cents: number;
-  paid_by: string;
+  /** At least one, whoever paid most first. */
+  payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
   expense_date: string;
@@ -119,7 +126,7 @@ export type InviteDetails =
 export interface ExpenseInput {
   description: string;
   amount_cents: number;
-  paid_by: string;
+  payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
   expense_date: string;

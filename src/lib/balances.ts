@@ -32,9 +32,11 @@ export function memberStats(memberIds: string[], expenses: Expense[], payments: 
   memberIds.forEach(get);
 
   for (const e of expenses) {
-    const payer = get(e.paid_by);
-    payer.paid += e.amount_cents;
-    payer.net += e.amount_cents;
+    for (const p of e.payers) {
+      const m = get(p.member_id);
+      m.paid += p.paid_cents;
+      m.net += p.paid_cents;
+    }
     for (const s of e.splits) {
       const m = get(s.member_id);
       m.share += s.share_cents;
@@ -52,9 +54,36 @@ export function memberStats(memberIds: string[], expenses: Expense[], payments: 
   return stats;
 }
 
+/** What an expense changes in someone's balance: what they paid for others, or, below zero, what others paid for them. */
+export function balanceChange(e: Expense, memberId: string): number {
+  return memberStats([memberId], [e], []).get(memberId)!.net;
+}
+
 /**
- * Who owes whom without simplification: every expense creates a debt from each
- * participant to the payer, then debts between each pair of people are netted.
+ * Divide everyone's share of an expense between those who paid, in proportion to what they paid. In whole cents, and so that
+ * both sides add up exactly: each person owes their share, and each payer gets what they paid.
+ */
+function debtsToPayers({ payers, splits }: Expense): Debt[] {
+  // What each payer has yet to be assigned. A share never needs more than is left in all, nor more from a payer than they have left.
+  const left = payers.map((p) => p.paid_cents);
+  let total = left.reduce((a, b) => a + b, 0);
+  return splits.flatMap((s) => {
+    let share = s.share_cents;
+    let room = total;
+    total -= share;
+    return payers.map((p, i) => {
+      const amount = i === payers.length - 1 ? share : room && Math.round((share * left[i]) / room);
+      room -= left[i];
+      share -= amount;
+      left[i] -= amount;
+      return { from: s.member_id, to: p.member_id, amount };
+    });
+  });
+}
+
+/**
+ * Who owes whom without simplification: every expense creates debts from its
+ * participants to its payers, then debts between each pair of people are netted.
  */
 export function pairwiseDebts(expenses: Expense[], payments: Payment[]): Debt[] {
   // owed[a][b] = how much a owes b (can go negative before netting).
@@ -69,7 +98,7 @@ export function pairwiseDebts(expenses: Expense[], payments: Payment[]): Debt[] 
   };
 
   for (const e of expenses) {
-    for (const s of e.splits) add(s.member_id, e.paid_by, s.share_cents);
+    for (const d of debtsToPayers(e)) add(d.from, d.to, d.amount);
   }
   // A payment from A to B is the reverse of a debt: it reduces what A owes B.
   for (const p of payments) add(p.to_member, p.from_member, p.amount_cents);

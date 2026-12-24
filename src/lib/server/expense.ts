@@ -1,8 +1,9 @@
 import "server-only";
 import { GENERAL } from "../categories";
 import { formatMoney } from "../money";
-import { computeSplits } from "../splits";
-import type { SplitType } from "../types";
+import { joinNames } from "../names";
+import { computeSplits, payersError } from "../splits";
+import type { ExpensePayer, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, logActivity, str } from "./http";
@@ -21,12 +22,18 @@ export function readEntries(entries: unknown) {
   }));
 }
 
+/** Who paid, and how much each. payersError checks the amounts. */
+function readPayers(payers: unknown): ExpensePayer[] {
+  if (!Array.isArray(payers)) throw new HttpError(400, "Choose who paid.");
+  return payers.map((p: { member_id?: unknown; paid_cents?: unknown } | null) => ({ member_id: String(p?.member_id ?? ""), paid_cents: Number(p?.paid_cents) }));
+}
+
 /** Validate an expense payload, compute shares, save it atomically and log the activity. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, { group, member }: Viewer) {
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
   const description = str(body.description, "Description", { max: 120 });
   const amount = cents(body.amount_cents, "Amount");
-  const paidBy = str(body.paid_by, "Paid by");
+  const payers = readPayers(body.payers);
   // save_expense falls back to General too, for categories this group doesn't have (any more).
   const category = isCategoryId(body.category) ? body.category : GENERAL;
   const splitType = body.split_type as SplitType;
@@ -37,10 +44,12 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const entries = readEntries(body.entries);
 
   const { members, settings } = group;
-  for (const mid of [paidBy, ...entries.map((e) => e.member_id)]) {
+  for (const mid of [...payers, ...entries].map((x) => x.member_id)) {
     if (!members.has(mid)) throw new HttpError(400, "One of the selected people no longer exists.");
   }
 
+  const wrong = payersError(amount, payers);
+  if (wrong) throw new HttpError(400, wrong);
   const split = computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
 
@@ -51,14 +60,14 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
       p_id: id,
       p_description: description,
       p_amount_cents: amount,
-      p_paid_by: paidBy,
+      p_payers: payers,
       p_category: category,
       p_split_type: splitType,
       p_expense_date: expenseDate,
       p_notes: notes,
       p_splits: split.shares,
       p_activity_kind: id ? "expense_updated" : "expense_added",
-      p_activity_message: `${id ? "Updated" : "Added"} “${description}” — ${formatMoney(amount, settings.currency)} paid by ${members.get(paidBy)!.name}`,
+      p_activity_message: `${id ? "Updated" : "Added"} “${description}” — ${formatMoney(amount, settings.currency)} paid by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
       p_actor_name: member.name,
       p_activity_amount_cents: amount,
     }),

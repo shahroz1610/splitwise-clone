@@ -99,8 +99,18 @@ describe("someone else's ids, sent through my own group", () => {
     ["rename their category", 404, ({ categoryId }) => ["PATCH", `/categories/${categoryId}`, { label: "Changed" }]],
     ["remove their category", 404, ({ categoryId }) => ["DELETE", `/categories/${categoryId}`]],
     ["add an expense they paid", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    [
+      "add an expense they paid part of",
+      400,
+      ({ own, target }) => ["POST", "/expenses", expense({ paidBy: { [own.people.Mallory]: 999, [target.people.Olivia]: 1 }, among: [own.people.Mallory] })],
+    ],
     ["add an expense they share", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Olivia] })]],
     ["make them the payer of my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    [
+      "make them pay part of my expense",
+      400,
+      ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: { [own.people.Mallory]: 1, [target.people.Oscar]: 999 }, among: [own.people.Mallory] })],
+    ],
     ["add them to my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Oscar] })]],
     ["record a payment to them", 400, ({ own, target }) => ["POST", "/payments", payment(own.people.Mallory, target.people.Olivia)]],
     ["record a payment from them", 400, ({ own, target }) => ["POST", "/payments", payment(target.people.Olivia, own.people.Mallory)]],

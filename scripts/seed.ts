@@ -1,5 +1,6 @@
 import { SQL } from "bun";
 import { formatMoney } from "../src/lib/money";
+import { joinNames } from "../src/lib/names";
 import { computeSplits } from "../src/lib/splits";
 import type { SplitType } from "../src/lib/types";
 import { authAdmin } from "./auth-admin";
@@ -26,7 +27,8 @@ interface SeedGroup {
     description: string;
     category: string;
     cents: number;
-    paidBy: string;
+    /** One person, or what each of several paid. */
+    paidBy: string | Record<string, number>;
     split: SplitType;
     /** What was typed next to each person; ignored for "equal". */
     entries: Record<string, number>;
@@ -61,6 +63,15 @@ const GROUPS: SeedGroup[] = [
         split: "exact",
         entries: { Anna: 15.8, Ben: 14, Dora: 12 },
         notes: "Dora had the small one",
+      },
+      {
+        daysAgo: 2,
+        description: "Washing machine",
+        category: "shopping",
+        cents: 42900,
+        paidBy: { Anna: 30000, Ben: 12900 },
+        split: "equal",
+        entries: { Anna: 0, Ben: 0, Dora: 0 },
       },
     ],
     payments: [
@@ -140,10 +151,13 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
       Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value })),
     );
     if (!split.ok) throw new Error(`Seed expense "${e.description}": ${split.error}`);
+    const paid = Object.entries(typeof e.paidBy === "string" ? { [e.paidBy]: e.cents } : e.paidBy);
+    const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents }));
+    const payerNames = paid.map(([name]) => name);
     await tx`
-      select save_expense(${group.id}, null, ${e.description}, ${e.cents}, ${ids.get(e.paidBy)!}, ${e.category}, ${e.split},
+      select save_expense(${group.id}, null, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
-        'expense_added', ${`Added “${e.description}” — ${formatMoney(e.cents, group.currency)} paid by ${e.paidBy}`}, ${e.paidBy}, ${e.cents})`;
+        'expense_added', ${`Added “${e.description}” — ${formatMoney(e.cents, group.currency)} paid by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents})`;
   }
   for (const p of group.payments) {
     await tx`
