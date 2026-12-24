@@ -63,7 +63,8 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
     ...ledger,
     activity: ((check(activity) ?? []) as unknown as ActivityRow[]).map(({ expenses, payments, ...a }) => ({
       ...a,
-      can_restore: a.kind.endsWith("_deleted") && Boolean((expenses ?? payments)?.deleted_at),
+      // Only the entry about the latest deletion. An older one may describe something that has been edited since.
+      can_restore: a.kind.endsWith("_deleted") && (expenses ?? payments)?.deleted_at === a.created_at,
       amount_cents: a.amount_cents == null ? null : Number(a.amount_cents),
     })),
     viewer: { member_id: member.id, ...publicAccount(user) },

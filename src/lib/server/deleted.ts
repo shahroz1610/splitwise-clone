@@ -8,59 +8,71 @@ import { isUuid } from "./rows";
 import { db } from "./supabase";
 
 type Item = { expense_id: string; payment_id: null } | { expense_id: null; payment_id: string };
+type Deleted = { deleted_at: string | null } | null;
+type DeletionEntry = Item & { created_at: string; expenses: Deleted; payments: Deleted };
 
-/** What the item is called in the activity log, deleted or not. Null if the group doesn't have it. */
-async function describe(item: Item, { group }: Viewer): Promise<string | null> {
+/** What the item is called in the activity log, deleted or not, and the values that's based on. Null if the group doesn't have it. */
+async function describe(item: Item, { group }: Viewer): Promise<{ what: string; seen: object } | null> {
   const { currency } = group.settings;
   if (item.expense_id !== null) {
     const query = db().from("expenses").select("kind, description, amount_cents").eq("group_id", group.id).eq("id", item.expense_id);
-    const row = check(await query.maybeSingle()) as Pick<Expense, "kind" | "description" | "amount_cents"> | null;
-    return row && describeExpense(row, currency);
+    const seen = check(await query.maybeSingle()) as Pick<Expense, "kind" | "description" | "amount_cents"> | null;
+    return seen && { what: describeExpense(seen, currency), seen };
   }
   const query = db().from("payments").select("from_member, to_member, amount_cents").eq("group_id", group.id).eq("id", item.payment_id);
-  const row = check(await query.maybeSingle()) as Pick<Payment, "from_member" | "to_member" | "amount_cents"> | null;
+  const seen = check(await query.maybeSingle()) as Pick<Payment, "from_member" | "to_member" | "amount_cents"> | null;
   const name = (id: string) => group.members.get(id)?.name ?? "?";
-  return row && `payment: ${name(row.from_member)} → ${name(row.to_member)} ${formatMoney(row.amount_cents, currency)}`;
+  return seen && { what: `payment: ${name(seen.from_member)} → ${name(seen.to_member)} ${formatMoney(seen.amount_cents, currency)}`, seen };
 }
 
-/** Returns false if there was nothing to do, see set_deleted in the database. */
-async function setDeleted(item: Item, deleted: boolean, viewer: Viewer): Promise<boolean> {
-  const what = await describe(item, viewer);
-  if (!what) return false;
-  return check(
-    await db().rpc("set_deleted", {
-      p_group_id: viewer.group.id,
-      p_expense_id: item.expense_id,
-      p_payment_id: item.payment_id,
-      p_deleted: deleted,
-      p_actor_name: viewer.member.name,
-      p_activity_message: `${deleted ? "Deleted" : "Restored"} ${what}`,
-    }),
-  ) as boolean;
+/** Delete the item, or undo the deletion made at `deletedAt`. Returns false if there was nothing to do, see set_deleted in the database. */
+async function setDeleted(item: Item, deletedAt: string | null, viewer: Viewer): Promise<boolean> {
+  for (let tries = 0; tries < 3; tries++) {
+    const described = await describe(item, viewer);
+    if (!described) return false;
+    const done = check(
+      await db().rpc("set_deleted", {
+        p_group_id: viewer.group.id,
+        p_expense_id: item.expense_id,
+        p_payment_id: item.payment_id,
+        p_deleted: deletedAt === null,
+        p_actor_name: viewer.member.name,
+        p_activity_message: `${deletedAt === null ? "Deleted" : "Restored"} ${described.what}`,
+        p_seen: described.seen,
+        p_deleted_at: deletedAt,
+      }),
+    ) as boolean | null;
+    // Null: someone edited it since it was described.
+    if (done !== null) return done;
+  }
+  throw new HttpError(409, "Someone else is changing this. Try again.");
 }
 
 export async function deleteExpense(id: string, viewer: Viewer) {
-  if (!isUuid(id) || !(await setDeleted({ expense_id: id, payment_id: null }, true, viewer))) throw new HttpError(404, "Expense not found.");
+  if (!isUuid(id) || !(await setDeleted({ expense_id: id, payment_id: null }, null, viewer))) throw new HttpError(404, "Expense not found.");
 }
 
 export async function deletePayment(id: string, viewer: Viewer) {
-  if (!isUuid(id) || !(await setDeleted({ expense_id: null, payment_id: id }, true, viewer))) throw new HttpError(404, "Payment not found.");
+  if (!isUuid(id) || !(await setDeleted({ expense_id: null, payment_id: id }, null, viewer))) throw new HttpError(404, "Payment not found.");
 }
 
-/** Restore what an activity entry says was deleted. Nothing happens if it's already back, for example after pressing twice. */
+/** Undo the deletion an activity entry is about. Nothing happens if that's already done, for example after pressing twice. */
 export async function restoreFrom(activityId: string, viewer: Viewer) {
   const entry = /^\d{1,18}$/.test(activityId)
     ? (check(
         await db()
           .from("activity")
-          .select("expense_id, payment_id")
+          .select("expense_id, payment_id, created_at, expenses(deleted_at), payments(deleted_at)")
           .eq("group_id", viewer.group.id)
           .eq("id", activityId)
           .in("kind", ["expense_deleted", "payment_deleted"])
           .maybeSingle(),
-      ) as Item | { expense_id: null; payment_id: null } | null)
+      ) as unknown as DeletionEntry | null)
     : null;
   if (!entry) throw new HttpError(404, "There's nothing to restore here.");
-  if (entry.expense_id === null && entry.payment_id === null) throw new HttpError(409, "This was deleted before deleted items were kept, so it can't be restored.");
-  return { restored: await setDeleted(entry as Item, false, viewer) };
+  const item = entry.expenses ?? entry.payments;
+  if (!item) throw new HttpError(409, "This was deleted before deleted items were kept, so it can't be restored.");
+  if (item.deleted_at && item.deleted_at !== entry.created_at)
+    throw new HttpError(409, "This was restored and deleted again since then. Use the newest entry about it to restore it.");
+  return { restored: await setDeleted(entry, entry.created_at, viewer) };
 }

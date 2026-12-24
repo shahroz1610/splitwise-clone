@@ -6,7 +6,7 @@ import { computeSplits, payersError } from "../splits";
 import type { Expense, ExpenseKind, ExpensePayer, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
-import { cents, date, HttpError, str } from "./http";
+import { cents, check, date, HttpError, str } from "./http";
 import { timed } from "./http-timing";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
@@ -60,7 +60,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const split = computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
 
-  const { data, error } = await timed(
+  const result = await timed(
     "save_expense rpc",
     db().rpc("save_expense", {
       p_group_id: group.id,
@@ -80,8 +80,6 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
       p_activity_amount_cents: amount,
     }),
   );
-  if (error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  if (error) throw new HttpError(500, error.message);
-
-  return { id: data as string };
+  if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
+  return { id: check(result) as string };
 }

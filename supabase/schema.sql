@@ -404,29 +404,48 @@ $$;
 
 -- Delete or restore one expense or payment, together with its activity entry, which is what it can be restored from. Returns false,
 -- and logs nothing, if there's nothing to do: it isn't in the group, or it's already deleted or restored, maybe by someone else just now.
-create or replace function set_deleted(p_group_id uuid, p_expense_id uuid, p_payment_id uuid, p_deleted boolean, p_actor_name text, p_activity_message text)
-returns boolean
+-- p_seen is what the message says about it. If that's no longer true, nothing happens either, and the answer is null.
+-- With p_deleted_at, only that deletion is undone, not a later one. It's also when the activity entry about the deletion was
+-- created, because both are the time the transaction started.
+create or replace function set_deleted(
+  p_group_id uuid,
+  p_expense_id uuid,
+  p_payment_id uuid,
+  p_deleted boolean,
+  p_actor_name text,
+  p_activity_message text,
+  p_seen jsonb default '{}',
+  p_deleted_at timestamptz default null
+) returns boolean
 language plpgsql
 as $$
 declare
-  v_amount bigint;
+  v_item jsonb;
+  v_deleted_at timestamptz;
 begin
+  -- Locked first, so that it can't change between here and the activity entry.
   if p_expense_id is not null then
-    update expenses set deleted_at = case when p_deleted then now() end
-     where group_id = p_group_id and id = p_expense_id and (deleted_at is null) = p_deleted
-    returning amount_cents into v_amount;
+    select to_jsonb(e), e.deleted_at into v_item, v_deleted_at from expenses e
+     where e.group_id = p_group_id and e.id = p_expense_id for no key update;
   else
-    update payments set deleted_at = case when p_deleted then now() end
-     where group_id = p_group_id and id = p_payment_id and (deleted_at is null) = p_deleted
-    returning amount_cents into v_amount;
+    select to_jsonb(p), p.deleted_at into v_item, v_deleted_at from payments p
+     where p.group_id = p_group_id and p.id = p_payment_id for no key update;
   end if;
-  if v_amount is null then
+  if v_item is null or (v_deleted_at is null) <> p_deleted or v_deleted_at <> p_deleted_at then
     return false;
+  end if;
+  if not v_item @> p_seen then
+    return null;
+  end if;
+  if p_expense_id is not null then
+    update expenses set deleted_at = case when p_deleted then now() end where id = p_expense_id;
+  else
+    update payments set deleted_at = case when p_deleted then now() end where id = p_payment_id;
   end if;
   insert into activity (group_id, kind, message, actor_name, amount_cents, expense_id, payment_id)
   values (p_group_id,
           case when p_expense_id is not null then 'expense' else 'payment' end || case when p_deleted then '_deleted' else '_restored' end,
-          p_activity_message, p_actor_name, v_amount, p_expense_id, p_payment_id);
+          p_activity_message, p_actor_name, (v_item ->> 'amount_cents')::bigint, p_expense_id, p_payment_id);
   return true;
 end;
 $$;
@@ -461,7 +480,7 @@ revoke execute on function add_default_categories(uuid) from public, anon, authe
 revoke execute on function remove_category(uuid, text, text) from public, anon, authenticated;
 grant execute on function add_default_categories(uuid) to service_role;
 grant execute on function remove_category(uuid, text, text) to service_role;
-revoke execute on function set_deleted(uuid, uuid, uuid, boolean, text, text) from public, anon, authenticated;
+revoke execute on function set_deleted(uuid, uuid, uuid, boolean, text, text, jsonb, timestamptz) from public, anon, authenticated;
 revoke execute on function members_with_history(uuid) from public, anon, authenticated;
-grant execute on function set_deleted(uuid, uuid, uuid, boolean, text, text) to service_role;
+grant execute on function set_deleted(uuid, uuid, uuid, boolean, text, text, jsonb, timestamptz) to service_role;
 grant execute on function members_with_history(uuid) to service_role;

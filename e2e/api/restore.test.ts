@@ -128,6 +128,51 @@ describe("restoring", () => {
     expect(await groupRows(group.id)).toEqual(before);
   });
 
+  test("only the newest deletion of something can be undone", async () => {
+    const { anna, group, p, restore, remove } = await flat();
+    for (const [path, method, edited, what] of [
+      [`/expenses/${await group.addExpense({ paidBy: p.Anna, among: [p.Ben] })}`, "PUT", expense({ paidBy: p.Ben, among: [p.Anna], cents: 5 }), "“Dinner” — $0.05"],
+      [`/payments/${await group.addPayment(p.Ben, p.Anna, 100)}`, "PATCH", payment(p.Anna, p.Cleo, 5), "payment: Anna → Cleo $0.05"],
+    ] as const) {
+      const offers = async () => (await group.state()).activity.filter((a) => a.can_restore);
+      await remove(path);
+      const [old] = await offers();
+      expect((await restore(old.id)).data).toEqual({ restored: true });
+      await anna.must(method, group.path(path), edited);
+      await remove(path);
+      const offered = await offers();
+      expect(offered.map((a) => a.message)).toEqual([`Deleted ${what}`]);
+
+      const before = await groupRows(group.id);
+      const reply = await restore(old.id);
+      expect([reply.status, reply.data.error]).toEqual([409, "This was restored and deleted again since then. Use the newest entry about it to restore it."]);
+      expect(await groupRows(group.id)).toEqual(before);
+      // The database refuses it too, in case it's deleted again just after the server looked.
+      const [{ done }] = await sql`
+        select set_deleted(${group.id}, expense_id, payment_id, false, 'x', 'x', '{}', created_at) as done from activity where id = ${old.id}`;
+      expect(done).toBe(false);
+      expect(await groupRows(group.id)).toEqual(before);
+
+      expect((await restore(offered[0].id)).data).toEqual({ restored: true });
+      for (const id of [offered[0].id, old.id]) expect((await restore(id)).data).toEqual({ restored: false });
+    }
+  });
+
+  test("something deleted longer ago than the entries that are loaded isn't offered through an older one", async () => {
+    const { group, p, deletion, restore, remove } = await flat();
+    const path = `/expenses/${await group.addExpense({ paidBy: p.Anna, among: [p.Ben] })}`;
+    await remove(path);
+    const old = await deletion();
+    await restore(old.id);
+    await remove(path);
+    // As if the newer deletion were out of sight, and the older one weren't.
+    await sql`update activity set created_at = created_at - interval '1 year' where group_id = ${group.id} and id > ${old.id}`;
+    await sql`insert into activity (group_id, kind, message) select ${group.id}, 'member_updated', 'Filler' from generate_series(1, 195)`;
+    const { activity } = await group.state();
+    expect(activity).toHaveLength(200);
+    expect(activity.find((a) => a.id === old.id)).toMatchObject({ can_restore: false });
+  });
+
   test.each(["expense", "payment"])("the same %s by two people at once is logged once", async (kind) => {
     const { group, p, deletion, restore, remove } = await flat();
     const [e, m] = kind === "expense" ? [await group.addExpense({ paidBy: p.Anna, among: [p.Ben] }), null] : [null, await group.addPayment(p.Ben, p.Anna, 100)];
@@ -202,5 +247,24 @@ describe("while someone else is just deleting it", () => {
     const { expenses, payments } = await group.state();
     expect(expenses).toMatchObject([{ amount_cents: 1000, payers: [{ member_id: p.Anna }] }]);
     expect(payments).toMatchObject([{ from_member: p.Ben, amount_cents: 100 }]);
+  });
+
+  test.each(["expense", "payment"])("deleting and restoring something that's just being edited (%s) logs what it is by then", async (kind) => {
+    const { group, p, deletion, restore, remove } = await flat();
+    const id = kind === "expense" ? await group.addExpense({ paidBy: p.Anna, among: [p.Ben] }) : await group.addPayment(p.Ben, p.Anna, 100);
+    /** Do something while a change of the amount is about to land. */
+    const during = async (cents: number, action: () => Promise<unknown>) => {
+      const { done } = await sql.begin(async (tx) => {
+        await tx`update ${tx(`${kind}s`)} set amount_cents = ${cents} where id = ${id}`;
+        const done = action();
+        await untilWaitingFor(tx);
+        return { done };
+      });
+      await done;
+      return (await group.state()).activity[0];
+    };
+    expect(await during(200, () => remove(`/${kind}s/${id}`))).toMatchObject({ kind: `${kind}_deleted`, message: expect.stringContaining("$2.00"), amount_cents: 200 });
+    const entry = await deletion();
+    expect(await during(300, () => restore(entry.id))).toMatchObject({ kind: `${kind}_restored`, message: expect.stringContaining("$3.00"), amount_cents: 300 });
   });
 });
