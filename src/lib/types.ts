@@ -221,10 +221,6 @@ export interface ImportPreview {
   /** One for each column. */
   people: {
     name: string;
-    /** On at least one new row, so they have to be matched to someone. */
-    used: boolean;
-    /** What the new rows change about their balance. */
-    change_cents: number;
     /** Who it probably is. */
     member_id: string | null;
   }[];
@@ -240,10 +236,14 @@ export interface ImportPreview {
     assumed: boolean;
     /** The group has something like it, which wasn't imported from the same row. */
     similar: boolean;
+    /** What it changes for each person, by their number in `people`. */
+    net: { column: number; cents: number }[];
   }[];
   /** How many rows were imported before, and how many of those have been deleted since. */
   already: number;
   already_deleted: number;
+  /** What was imported before, is still there, and has no row in this file: how many, and the newest few. */
+  missing: { count: number; examples: { date: string; description: string; cents: number }[] };
   skipped: LeftOutRow[];
   problems: LeftOutRow[];
   /** People whose total at the end of the file isn't what its rows add up to. */

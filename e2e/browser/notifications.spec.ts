@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { expect, fillSignIn, openTab, signInAs, test } from "../support/browser";
-import { newGroup, newUser, PASSWORD, type User } from "../support/fixtures";
+import { newGroup, newUser, PASSWORD, stack, type User } from "../support/fixtures";
 import { Device } from "../support/push";
+import { readSession } from "../support/session";
 
 /** Real subscriptions need Google's push service. This one behaves the same for the page, and leads to the fake service of the tests. */
 async function fakeSubscriptions(page: Page, device: Device) {
@@ -106,6 +107,53 @@ test("whoever signs in after someone's session ended doesn't get their notificat
   expect(await isOn(anna, device)).toBe(false);
 });
 
+test("the same account signing in again keeps them, and a server without keys doesn't take them away", async ({ page }) => {
+  const { ben, group, p } = await flat();
+  const device = new Device();
+  await fakeSubscriptions(page, device);
+  await signInAs(page, ben);
+  await page.goto(`/groups/${group.id}#settings`);
+  const toggle = page.getByRole("switch", { name: "Notifications on this device" });
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+
+  // As when a deployment is missing its keys.
+  await page.evaluate(() => sessionStorage.setItem("no-keys", "1"));
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = (async (input, init) => {
+      if (input !== "/api/push" || !sessionStorage.getItem("no-keys")) return real(input, init);
+      sessionStorage.setItem("asked", String(init?.method));
+      return Response.json({ key: null, on: false, hide_details: false });
+    }) as typeof window.fetch;
+  });
+  await page.goto("/");
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("asked"))).toBe("POST");
+  await page.waitForTimeout(300);
+  expect([await inBrowser(page), await page.evaluate(() => sessionStorage.getItem("asked"))]).toEqual(["1", "POST"]);
+  await page.evaluate(() => sessionStorage.removeItem("no-keys"));
+
+  // The sign-in ended without this app doing it, as by a new password.
+  const { access_token } = readSession(ben).data;
+  const headers = { apikey: stack.anonKey, authorization: `Bearer ${access_token}` };
+  expect((await fetch(`${stack.apiUrl}/auth/v1/logout?scope=global`, { method: "POST", headers })).status).toBe(204);
+  await page.context().clearCookies();
+  await page.goto("/");
+  await fillSignIn(page, ben.email, PASSWORD);
+  await page.getByRole("link", { name: /Flat/ }).click();
+  await openTab(page, "Settings");
+  await expect(toggle).toBeChecked();
+  expect(await inBrowser(page)).toBe("1");
+  await group.addExpense({ paidBy: p.Anna, among: [p.Ben], cents: 2000 });
+  expect(await device.messages()).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Sign out on all devices" }).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  expect(await inBrowser(page)).toBeNull();
+  await ben.signIn();
+  expect(await isOn(ben, device)).toBe(false);
+});
+
 test("remind someone from the balances", async ({ page }) => {
   const { anna, ben, group, p } = await flat();
   await group.addExpense({ paidBy: p.Anna, among: [p.Ben], cents: 2000 });
@@ -174,6 +222,29 @@ test("the service worker shows a message, and a tap opens the expense, but never
     await expect(page).toHaveURL("/");
     await page.goto("/offline");
   }
+
+  // With something unsaved in the way it asks first.
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Half typed");
+  const questions: string[] = [];
+  let answer = false;
+  page.on("dialog", (d) => {
+    questions.push(d.message());
+    return answer ? d.accept() : d.dismiss();
+  });
+  await deliver(JSON.stringify({ title: "Flat", body: "x", url }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect.poll(() => questions).toEqual(["Open what the notification is about? What you haven't saved here will be lost."]);
+  await expect(form.getByLabel("Description")).toHaveValue("Half typed");
+  expect(context.pages()).toHaveLength(1);
+  answer = true;
+  await deliver(JSON.stringify({ title: "Flat", body: "x", url }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Lamp");
 
   // Something has to be shown for every message, also for one that can't be read.
   await deliver("not json");

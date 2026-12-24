@@ -10,7 +10,7 @@ async function flat() {
   const group = await newGroup(anna, { people: ["Ben", "Cleo"] });
   const { Anna, Ben, Cleo } = group.people;
   /** Create what's due at some moment, the way loading the group does now. */
-  const createAt = async (now: string): Promise<string[]> => (await sql`select create_due_expenses(${group.id}, ${now}::timestamptz) as ids`)[0].ids;
+  const createAt = async (now: string): Promise<string[]> => (await sql`select create_due_expenses(${group.id}, ${now}::timestamptz) as due`)[0].due.created;
   const dates = async () =>
     (await sql`select occurrence_date::text as d from expenses where group_id = ${group.id} and schedule_id is not null order by 1`).map((r: { d: string }) => r.d);
   /** As if it had been added that many days earlier. */
@@ -72,6 +72,9 @@ describe("on which dates", () => {
     ["Europe/Berlin", "2027-10-31", "2027-10-30T21:59:59Z", "2027-10-30T22:00:00Z"],
     // Here they change at midnight, so this day starts at one.
     ["America/Santiago", "2027-09-05", "2027-09-05T03:59:59Z", "2027-09-05T04:00:00Z"],
+    // By that name Postgres has the first one without summer time.
+    ["CET", "2027-07-15", "2027-07-14T21:59:59Z", "2027-07-14T22:00:00Z"],
+    ["wet", "2027-07-15", "2027-07-14T22:59:59Z", "2027-07-14T23:00:00Z"],
     ["America/Los_Angeles", "2027-01-15", "2027-01-15T07:59:59Z", "2027-01-15T08:00:00Z"],
     ["Asia/Kolkata", "2027-01-15", "2027-01-14T18:29:59Z", "2027-01-14T18:30:00Z"],
     // The first and the last place on earth where a day starts.
@@ -155,13 +158,13 @@ describe("creating what's due", () => {
     const { group, rent } = await flat();
     await group.addSchedule({ ...rent, date: "2030-01-31" });
     const second = await sql.begin(async (tx) => {
-      const [{ ids }] = await tx`select create_due_expenses(${group.id}, '2030-04-30T12:00Z') as ids`;
-      expect(ids).toHaveLength(4);
-      const waiting = sql`select create_due_expenses(${group.id}, '2030-04-30T12:00Z') as ids`.then((r) => r[0].ids);
+      const [{ due }] = await tx`select create_due_expenses(${group.id}, '2030-04-30T12:00Z') as due`;
+      expect(due.created).toHaveLength(4);
+      const waiting = sql`select create_due_expenses(${group.id}, '2030-04-30T12:00Z') as due`.then((r) => r[0].due);
       await untilWaitingFor(tx);
       return { waiting };
     });
-    expect(await second.waiting).toEqual([]);
+    expect(await second.waiting).toEqual({ created: [], failed: {}, more: false });
   });
 
   test("the database refuses a second expense for the same occurrence", async () => {
@@ -200,6 +203,126 @@ describe("creating what's due", () => {
     await anna.must("PUT", group.path(`/expenses/${e.id}`), { ...expense({ ...rent, description: "Moved" }), expense_date: "2026-01-05" });
     expect((await group.state()).expenses).toMatchObject([{ id: e.id, expense_date: "2026-01-05", schedule_id: e.schedule_id }]);
     expect(await dates()).toEqual([utcDate()]);
+  });
+});
+
+describe("one that can't be created", () => {
+  const daily = () => new Client().send("GET", "/api/cron/daily", undefined, { authorization: `Bearer ${LOCAL_CRON_SECRET}` });
+
+  test("because its time zone is gone, is paused and says so, and nothing else is affected", async () => {
+    const { anna, group, rent, age, dates } = await flat();
+    // One after the other, so that they're listed in this order.
+    const [healthy, broken, stopped] = await Array.fromAsync(["Rent", "Internet", "Cleaner"], (description) =>
+      group.addSchedule({ ...rent, description, frequency: "weekly", date: utcDate(3) }),
+    );
+    await Promise.all([healthy, broken, stopped].map((id) => age(id, 4)));
+    // As if Postgres had been updated, and no longer had this name.
+    await sql`update schedules set time_zone = 'Mars/Olympus' where id in (${broken}, ${stopped})`;
+    expect((await daily()).status).toBe(200);
+    expect(await dates()).toEqual([utcDate(-1)]);
+    expect((await anna.must("GET", "/api/groups")).groups).toMatchObject([{ net_cents: 45000 }]);
+    const { schedules } = await group.state();
+    const problems = Object.fromEntries(schedules.map((s) => [s.id, s.problem]));
+    const problem = "its time zone “Mars/Olympus” isn't known any more";
+    expect(problems).toEqual({ [healthy]: null, [broken]: problem, [stopped]: problem });
+
+    await anna.must("DELETE", group.path(`/schedules/${stopped}`));
+    await anna.must("PUT", group.path(`/schedules/${broken}`), { ...schedule({ ...rent, description: "Internet", frequency: "weekly", date: null }), time_zone: "Europe/Berlin" });
+    const after = await group.state();
+    // As with any that was paused: what was missed isn't added.
+    expect(after.schedules).toMatchObject([
+      { id: healthy, next_date: utcDate(6) },
+      { id: broken, problem: null, next_date: utcDate(6) },
+    ]);
+    expect((await sql`select time_zone from schedules where id = ${broken}`)[0].time_zone).toBe("Europe/Berlin");
+    expect(await dates()).toEqual([utcDate(-1)]);
+  });
+
+  // By itself, because the other tests expect a daily run without failures.
+  test.serial("for any other reason, keeps its occurrences, and can't be changed until they're there", async () => {
+    const { anna, group, p, rent, withCleo, age, dates } = await flat();
+    const description = `Broken ${crypto.randomUUID()}`;
+    const healthy = await group.addSchedule({ ...rent, date: utcDate(3) });
+    const broken = await group.addSchedule({ ...withCleo, description, date: utcDate(3) });
+    const name = sql(`broken_${group.id.replaceAll("-", "")}`);
+    await sql`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''broken for a test''; end'`;
+    await sql.unsafe(
+      `create trigger broken before insert on expenses for each row when (new.description = '${description}') execute function broken_${group.id.replaceAll("-", "")}()`,
+    );
+    try {
+      await Promise.all([healthy, broken].map((id) => age(id, 4)));
+      const run = await daily();
+      expect([run.status, run.data.failed]).toEqual([500, 1]);
+      expect(await dates()).toEqual([utcDate(-1)]);
+      expect((await anna.send("GET", "/api/groups")).status).toBe(200);
+      expect((await group.state()).schedules.map((s) => s.id).toSorted()).toEqual([healthy, broken].toSorted());
+
+      const before = await groupRows(group.id);
+      const replies = await Promise.all([
+        anna.send("PUT", group.path(`/schedules/${broken}`), schedule({ ...rent, description: "Other", date: null })),
+        anna.send("DELETE", group.path(`/schedules/${broken}`)),
+        anna.send("PATCH", group.path(`/members/${p.Cleo}`), { archived: true }),
+      ]);
+      for (const { status, data } of replies) expect([status, data.error]).toEqual([503, expect.stringContaining("couldn't be added, so nothing was changed")]);
+      expect(await groupRows(group.id)).toEqual(before);
+      // The other one isn't held up by it.
+      await anna.must("PUT", group.path(`/schedules/${healthy}`), schedule({ ...rent, cents: 100, date: null }));
+    } finally {
+      await sql`drop function ${name}() cascade`;
+    }
+    await anna.must("DELETE", group.path(`/schedules/${broken}`));
+    expect((await group.state()).expenses.filter((e) => e.schedule_id === broken)).toMatchObject([{ description, expense_date: utcDate(-1) }]);
+  });
+});
+
+describe("what's due before a change", () => {
+  /** More than are made in one go: 57 of each. */
+  async function longAgo() {
+    const f = await flat();
+    const ids = (await Promise.all(["A", "B", "C"].map((description) => f.group.addSchedule({ ...f.rent, description, frequency: "weekly", date: utcDate(6) })))).toSorted();
+    const age = () => Promise.all(ids.map((id) => f.age(id, 57 * 7)));
+    /** How many expenses there are from each. */
+    const made = async () => {
+      const { expenses } = await f.group.state();
+      return ids.map((id) => expenses.filter((e) => e.schedule_id === id && e.amount_cents === 90000).length);
+    };
+    return { ...f, age, made, last: ids[2] };
+  }
+
+  test("is made first when it's edited or stopped, however much it is", async () => {
+    for (const change of ["edit", "stop"]) {
+      const { anna, group, rent, last, age, made } = await longAgo();
+      await age();
+      if (change === "edit") await anna.must("PUT", group.path(`/schedules/${last}`), schedule({ ...rent, cents: 1, frequency: "weekly", date: null }));
+      else await anna.must("DELETE", group.path(`/schedules/${last}`));
+      expect((await made())[2], change).toBe(57);
+    }
+  });
+
+  test("is made before someone is removed, and counts for whether they're settled up", async () => {
+    const { anna, group, p, withCleo, last, age } = await longAgo();
+    await anna.must("PUT", group.path(`/schedules/${last}`), schedule({ ...withCleo, frequency: "weekly", date: null }));
+    await age();
+    const reply = await anna.send("PATCH", group.path(`/members/${p.Cleo}`), { archived: true });
+    expect([reply.status, reply.data.error]).toEqual([409, "Cleo needs to be settled up before being removed."]);
+    expect((await group.state()).expenses.filter((e) => e.schedule_id === last)).toHaveLength(57);
+  });
+
+  test("can't be lost in the database either, unless it's paused", async () => {
+    const { group, p, withCleo, age, dates } = await flat();
+    const id = await group.addSchedule({ ...withCleo, date: utcDate(3) });
+    await age(id, 4);
+    const calls = [
+      () => sql`select stop_schedule(${group.id}, ${id}, 'Anna')`.execute(),
+      () => sql`select set_archived(${group.id}, ${p.Cleo}, true)`.execute(),
+      () =>
+        sql`select save_schedule(${group.id}, ${id}, 'expense', 'x', 1, ${[{ member_id: p.Anna, paid_cents: 1 }]}::jsonb, 'food', 'equal', null,
+              ${[{ member_id: p.Ben, share_cents: 1 }]}::jsonb, 'monthly', null, null, 'UTC', 'Anna', 'x')`.execute(),
+    ];
+    for (const call of calls) expect(call()).rejects.toThrow("still have to be created");
+    await sql`update members set archived = true where id = ${p.Cleo}`;
+    await calls[0]();
+    expect(await dates()).toEqual([]);
   });
 });
 
@@ -243,6 +366,22 @@ describe("changing one", () => {
     // A date long ago means the next one from today on that fits.
     await change({ date: utcDate(-20), frequency: "weekly" });
     expect([(await only()).next_date, (await dates()).length]).toEqual([utcDate(1), 5]);
+  });
+
+  test("a date long ago is no more work than any other", async () => {
+    const { anna, group, rent, only } = await flat();
+    const id = await group.addSchedule({ ...rent, date: "2030-01-31" });
+    const started = performance.now();
+    await anna.must("PUT", group.path(`/schedules/${id}`), schedule({ ...rent, date: "0001-01-01", frequency: "weekly" }));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect((await only()).next_date >= utcDate() && (await only()).next_date < utcDate(8)).toBe(true);
+    // Compared with counting them all.
+    const [{ wrong, checked }] = await sql`
+      select count(*)::int as checked, count(*) filter (where next_occurrence(s::date, f, d::date) is distinct from
+               (select min(n) from generate_series(0, 200) as n where occurrence_date(s::date, f, n) >= d::date))::int as wrong
+        from unnest(array['weekly', 'fortnightly', 'monthly', 'yearly']) as f, unnest(array['2027-01-29', '2027-01-31', '2028-02-29', '2027-12-31']) as s,
+             generate_series('2026-11-20'::timestamp, '2029-04-03', '1 day') as d`;
+    expect([wrong, checked > 10_000]).toEqual([0, true]);
   });
 
   test("stopping one keeps its expenses, and there are no more", async () => {
@@ -363,7 +502,7 @@ test("what doesn't make sense is refused, and nothing is saved", async () => {
     expect((await anna.send("PUT", group.path(`/schedules/${id}`), { ...good, ...change })).status, JSON.stringify(change)).toBe(400);
   }
   // Only a new one says from when on, and where.
-  for (const change of [{ date: null }, { date: utcDate(-370) }, { time_zone: "Mars/Olympus" }, { time_zone: "FOO+3" }, { time_zone: "" }, { time_zone: undefined }]) {
+  for (const change of [{ date: null }, { date: utcDate(-370) }, ...["Mars/Olympus", "FOO+3", "+05:30", "-08:00", "", undefined].map((time_zone) => ({ time_zone }))]) {
     expect((await anna.send("POST", group.path("/schedules"), { ...good, ...change })).status, JSON.stringify(change)).toBe(400);
   }
   expect(await groupRows(group.id)).toEqual(before);

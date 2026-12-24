@@ -102,14 +102,20 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { rows, skipped, problems } = preview;
+  /** Lines of rows that are there already. */
+  const [leftOut, setLeftOut] = useState<ReadonlySet<number>>(new Set());
+
+  const { skipped, problems, missing } = preview;
+  const rows = preview.rows.filter((r) => !leftOut.has(r.line));
   const expenses = rows.filter((r) => r.type === "expense");
   const income = rows.filter((r) => r.type === "income");
   const payments = rows.filter((r) => r.type === "payment");
   const sum = (list: typeof rows) => fmt(list.reduce((total, r) => total + r.cents, 0));
   const assumed = rows.filter((r) => r.assumed);
-  const similar = rows.filter((r) => r.similar);
-  const used = preview.people.flatMap((p, i) => (p.used ? [i] : []));
+  const similar = preview.rows.filter((r) => r.similar);
+  const used = preview.people.flatMap((_, i) => (rows.some((r) => r.net.some((n) => n.column === i)) ? [i] : []));
+  /** What importing changes about the balance of someone in the file. */
+  const changeOf = (i: number) => rows.reduce((sum, r) => sum + (r.net.find((n) => n.column === i)?.cents ?? 0), 0);
   const twice = activeMembers.find((m) => used.filter((i) => people[i].choice === m.id).length > 1);
   const ready = used.every((i) => people[i].choice && (people[i].choice !== NEW || people[i].name.trim()));
   // Splitwise calls them by a name that someone who left may have had here.
@@ -117,13 +123,24 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
 
   const change = (i: number, values: Partial<(typeof people)[number]>) => setPeople((list) => list.map((p, at) => (at === i ? { ...p, ...values } : p)));
 
+  const leaveOut = (list: typeof rows, out: boolean) =>
+    setLeftOut((old) => {
+      const lines = new Set(old);
+      for (const r of list) {
+        if (out) lines.add(r.line);
+        else lines.delete(r.line);
+      }
+      return lines;
+    });
+
   async function save() {
     setSaving(true);
     setError(null);
     try {
       const result = await api<ImportResult>("POST", "/import", {
         csv,
-        people: people.map((p, i) => (!preview.people[i].used ? null : p.choice === NEW ? { name: p.name } : { member_id: p.choice })),
+        leave_out: [...leftOut],
+        people: people.map((p, i) => (!used.includes(i) ? null : p.choice === NEW ? { name: p.name } : { member_id: p.choice })),
       });
       onDone(`Imported ${count(result.expenses, "expense")} and ${count(result.payments, "payment")}.`);
     } catch (err) {
@@ -174,7 +191,7 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
             </ul>
           </div>
         ) : (
-          <p className="text-sm font-medium">There&apos;s nothing new to import in this file.</p>
+          <p className="text-sm font-medium">{leftOut.size ? "Everything that's new is left out." : "There's nothing new to import in this file."}</p>
         )}
         {preview.already > 0 && (
           <p className="text-sm text-muted">
@@ -192,11 +209,58 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
         {preview.totals_differ.length > 0 && (
           <ErrorText>The totals at the end of the file aren&apos;t what its rows add up to, for {preview.totals_differ.join(", ")}. Something may be missing from it.</ErrorText>
         )}
+        {missing.count > 0 && (
+          <List
+            rows={missing.examples}
+            title={`${count(missing.count, "row")} imported before ${missing.count === 1 ? "isn't" : "aren't"} in this file`}
+            warning
+            row={(r, i) => (
+              <li key={i} className="py-2">
+                <p className="truncate">{r.description}</p>
+                <p className="text-xs text-muted">
+                  {formatDate(r.date)} · {fmt(r.cents)}
+                </p>
+              </li>
+            )}
+          >
+            That&apos;s fine if they came from another file. Otherwise they were changed, renamed or deleted on Splitwise since. If they were changed, the new version is a new row
+            here: import it, and delete the old one, or it counts twice.
+            {missing.count > missing.examples.length && ` These are the newest ${missing.examples.length}.`}
+          </List>
+        )}
         {similar.length > 0 && (
-          <RowList rows={similar} title={`${count(similar.length, "row")} may be in the group already`} warning detail={(r) => fmt(r.cents)}>
-            The group has something with the same date, amount and description. That can happen when someone added it by hand, or when a name or row was changed on Splitwise after
-            an earlier import. If you import it, it&apos;s there twice.
-          </RowList>
+          <List
+            rows={similar}
+            title={`${count(similar.length, "row")} may be in the group already`}
+            warning
+            row={(r) => (
+              <li key={r.line} className="py-2">
+                <label className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={!leftOut.has(r.line)}
+                    onChange={(e) => leaveOut([r], !e.target.checked)}
+                    disabled={saving}
+                    aria-label={`Import ${r.description}`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{r.description}</span>
+                    <span className="block text-xs text-muted">
+                      {formatDate(r.date)} · {fmt(r.cents)}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            )}
+            footer={
+              <Button size="sm" onClick={() => leaveOut(similar, !similar.every((r) => leftOut.has(r.line)))} disabled={saving}>
+                {similar.every((r) => leftOut.has(r.line)) ? "Import all of these" : "Leave out all of these"}
+              </Button>
+            }
+          >
+            The group has something with the same amount and people, or the same date, amount and description. That can happen when someone added it by hand, or when a name or row
+            was changed on Splitwise after an earlier import. What you import is there twice then, so untick what you recognise.
+          </List>
         )}
 
         {used.length > 0 && (
@@ -204,7 +268,8 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
             <legend className="text-sm font-medium">Who is who?</legend>
             <p className="text-xs text-muted">Check each of them. The amount is how much their balance changes.</p>
             {used.map((i) => {
-              const { name, change_cents: cents } = preview.people[i];
+              const { name } = preview.people[i];
+              const cents = changeOf(i);
               return (
                 <div key={i} className="space-y-2">
                   <div className="grid grid-cols-2 items-center gap-3">
@@ -258,7 +323,21 @@ function PreviewDialog({ csv, preview, onClose, onDone }: Opened & { onClose: ()
 
 const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
 
-function List<T>({ rows, title, children, warning, row }: { rows: T[]; title: string; children?: ReactNode; warning?: boolean; row: (r: T) => ReactNode }) {
+function List<T>({
+  rows,
+  title,
+  children,
+  warning,
+  row,
+  footer,
+}: {
+  rows: T[];
+  title: string;
+  children?: ReactNode;
+  warning?: boolean;
+  row: (r: T, i: number) => ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <details className="rounded-lg border border-border text-sm">
       <summary className={cx("cursor-pointer px-3 py-2.5 font-medium", warning && "text-owe")}>{title}</summary>
@@ -266,6 +345,7 @@ function List<T>({ rows, title, children, warning, row }: { rows: T[]; title: st
         {children && <p className="text-xs text-muted">{children}</p>}
         <ul className="max-h-72 divide-y divide-border overflow-y-auto">{rows.slice(0, SHOWN).map(row)}</ul>
         {rows.length > SHOWN && <p className="text-xs text-muted">And {(rows.length - SHOWN).toLocaleString()} more.</p>}
+        {footer}
       </div>
     </details>
   );

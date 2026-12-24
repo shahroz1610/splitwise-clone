@@ -9,6 +9,10 @@ const DINNER = "2026-07-04,Dinner,Dining out,30.00,EUR,20.00,-10.00,-10.00\n";
 const PAID = "2026-07-05,Ben paid Anna,Payment,5.00,EUR,-5.00,5.00,0.00\n";
 const HOTEL = "2026-07-06,Hotel,Hotel,90.00,EUR,20.00,10.00,-30.00\n";
 
+/** What the new rows change for each person in the file, or null for someone who isn't on any. */
+const changes = ({ people, rows }: ImportPreview) =>
+  people.map((_, i) => rows.flatMap((r) => r.net.filter((n) => n.column === i)).reduce<number | null>((sum, n) => (sum ?? 0) + n.cents, null));
+
 async function trip() {
   const anna = await newUser("Anna");
   const group = await newGroup(anna, { name: "Trip", currency: "EUR", people: ["Ben"] });
@@ -36,10 +40,11 @@ test("look at a file, import it, and everyone's balance is what Splitwise said",
   const seen = await preview(csv);
   expect(await groupRows(group.id)).toEqual(before);
   expect(seen.people).toEqual([
-    { name: "Anna B.", used: true, change_cents: 3500, member_id: p.Anna },
-    { name: "Ben", used: true, change_cents: 500, member_id: p.Ben },
-    { name: "Cleo", used: true, change_cents: -4000, member_id: null },
+    { name: "Anna B.", member_id: p.Anna },
+    { name: "Ben", member_id: p.Ben },
+    { name: "Cleo", member_id: null },
   ]);
+  expect(changes(seen)).toEqual([3500, 500, -4000]);
   expect(seen.rows.map((r) => [r.line, r.type, r.cents, r.category, r.assumed, r.similar])).toEqual([
     [3, "expense", 3000, "food", false, false],
     [4, "payment", 500, "general", false, false],
@@ -72,7 +77,7 @@ describe("importing again", () => {
     await load(csv);
     const before = await groupRows(group.id);
     const cleo = (await group.state()).members.find((m) => m.name === "Cleo")!.id;
-    expect(await preview(csv)).toMatchObject({ rows: [], already: 2, already_deleted: 0, people: [{ used: false }, { used: false }, { used: false }] });
+    expect(await preview(csv)).toMatchObject({ rows: [], already: 2, already_deleted: 0, missing: { count: 0 } });
     for (const people of [undefined, [], [{ member_id: p.Ben }, { member_id: cleo }, { member_id: p.Anna }], [{ name: "X" }, { name: "Y" }, { name: "Z" }]])
       expect((await anna.send("POST", group.path("/import"), { csv, people })).data).toEqual({ expenses: 0, payments: 0 });
     expect(await groupRows(group.id)).toEqual(before);
@@ -84,7 +89,7 @@ describe("importing again", () => {
     const cleo = (await group.state()).members.find((m) => m.name === "Cleo")!.id;
     const longer = `Date,Description,Category,Cost,Currency,Dan,Anna B.,Ben,Cleo\n\n${[DINNER, HOTEL, DINNER, DINNER].map((r) => r.replace("EUR,", "EUR,0.00,")).join("")}`;
     const seen = await preview(longer);
-    expect([seen.already, seen.rows.map((r) => r.description), seen.people.map((x) => x.used)]).toEqual([2, ["Hotel", "Dinner"], [false, true, true, true]]);
+    expect([seen.already, seen.rows.map((r) => r.description), changes(seen)]).toEqual([2, ["Hotel", "Dinner"], [null, 4000, 0, -4000]]);
     expect((await load(longer, [null, { member_id: p.Anna }, { member_id: p.Ben }, { member_id: cleo }])).data).toEqual({ expenses: 2, payments: 0 });
     const { expenses, members } = await group.state();
     expect([expenses.length, members.length]).toEqual([4, 3]);
@@ -149,6 +154,59 @@ describe("importing again", () => {
     expect((await preview(HEAD + DINNER + HOTEL)).rows.map((r) => r.similar)).toEqual([true, false]);
     await load(HEAD + HOTEL + PAID);
     expect((await preview(HEAD.replace("Ben", "Benjamin") + HOTEL + PAID)).rows.map((r) => r.similar)).toEqual([true, true]);
+  });
+});
+
+describe("rows that may be there already", () => {
+  const rent = (month: string) => `2026-${month}-01,Rent,Rent,900.00,EUR,450.00,-450.00,0.00\n`;
+
+  test("are pointed out by amount and people, whatever they're called and whenever they were", async () => {
+    const { group, p, preview, load } = await trip();
+    // The same amount for the same people, by hand, with another date and name.
+    await group.addExpense({ paidBy: p.Anna, among: [p.Anna, p.Ben], cents: 90000, description: "Flat" });
+    const lines = async (csv: string) => (await preview(csv)).rows.filter((r) => r.similar).map((r) => r.date);
+    // Only the closest one: it's from the 1st of June.
+    expect(await lines(HEAD + rent("04") + rent("05") + rent("06") + rent("07"))).toEqual(["2026-06-01"]);
+    // Someone else owes it.
+    expect(await lines(HEAD + rent("06").replace("-450.00,0.00", "0.00,-450.00"))).toEqual(["2026-06-01"]);
+    expect(await lines(HEAD + rent("06").replace("450.00,-450.00", "-450.00,450.00"))).toEqual([]);
+    expect(await lines(HEAD + rent("06").replace("900.00", "901.00"))).toEqual([]);
+    // What came from another row of this file isn't another one of it.
+    await load(HEAD + rent("08"));
+    expect(await lines(HEAD + rent("08") + rent("09") + rent("10"))).toEqual(["2026-09-01"]);
+  });
+
+  test("ones that were changed on Splitwise: the old one is gone from the file, and the new one is like it", async () => {
+    const { group, preview, load } = await trip();
+    await load(HEAD + DINNER + PAID + HOTEL);
+    expect((await preview(HEAD + DINNER + PAID + HOTEL)).missing).toEqual({ count: 0, examples: [] });
+    const seen = await preview(HEAD + DINNER.replace("Dinner", "Supper").replace("07-04", "07-03") + PAID);
+    expect(seen.missing).toEqual({
+      count: 2,
+      examples: [
+        { date: "2026-07-06", description: "Hotel", cents: 9000 },
+        { date: "2026-07-04", description: "Dinner", cents: 3000 },
+      ],
+    });
+    expect(seen.rows.map((r) => [r.description, r.similar])).toEqual([["Supper", true]]);
+    // One that was deleted here doesn't count twice, whatever happened to it there.
+    const hotel = (await group.state()).expenses.find((e) => e.description === "Hotel")!;
+    await group.owner.must("DELETE", group.path(`/expenses/${hotel.id}`));
+    expect((await preview(HEAD + DINNER + PAID)).missing.count).toBe(0);
+  });
+
+  test("can be left out, which the server checks", async () => {
+    const { anna, group, p, balances } = await trip();
+    const load = (leave_out: unknown, people: unknown[] = [{ member_id: p.Anna }, { member_id: p.Ben }, null]) =>
+      anna.send("POST", group.path("/import"), { csv: HEAD + DINNER + PAID, people, leave_out });
+    const before = await groupRows(group.id);
+    for (const bad of ["3", 3, [1], [5], ["3"], [null], [3, 99]]) expect((await load(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await load([3, 4])).data).toEqual({ expenses: 0, payments: 0 });
+    expect(await groupRows(group.id)).toEqual(before);
+    // Cleo is only on the one that's left out, so nobody has to say who she is.
+    expect((await load([3])).data).toEqual({ expenses: 0, payments: 1 });
+    expect(await balances()).toEqual({ Anna: -500, Ben: 500 });
+    expect((await load([], [{ member_id: p.Anna }, { member_id: p.Ben }, { name: "Cleo" }])).data).toEqual({ expenses: 1, payments: 0 });
   });
 });
 

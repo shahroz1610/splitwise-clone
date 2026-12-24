@@ -17,12 +17,13 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 
 /**
  * Whether notifications are on here. A subscription that isn't this account's is from someone who was signed in before and didn't sign
- * out, for example because their session ended. It's given up, so that this person doesn't see theirs.
+ * out, for example because their session ended. It's given up, so that this person doesn't see theirs. Not while the server has no keys:
+ * then it can't say whose it is, and doesn't send anything either.
  */
 export async function loadPushStatus(): Promise<PushStatus> {
   const subscription = await currentSubscription();
   const status = await request<PushStatus>("POST", "/api/push", { endpoint: subscription?.endpoint });
-  if (subscription && !status.on) await giveUp(subscription);
+  if (subscription && status.key && !status.on) await giveUp(subscription);
   return status;
 }
 

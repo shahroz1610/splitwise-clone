@@ -28,13 +28,13 @@ alter table splitwise_rows enable row level security;
 revoke all on table splitwise_rows from anon, authenticated;
 grant select, insert, update, delete on table splitwise_rows to service_role;
 
--- The rows a group has imported from Splitwise, and whether what they became is deleted: an object of booleans by key.
+-- The rows a group has imported from Splitwise, by key: the expense or payment each became, and whether that's deleted.
 create or replace function imported_rows(p_group_id uuid)
 returns jsonb
 language sql
 stable
 as $$
-  select coalesce(jsonb_object_agg(r.row_key, coalesce(e.deleted_at, p.deleted_at) is not null), '{}')
+  select coalesce(jsonb_object_agg(r.row_key, jsonb_build_object('id', coalesce(r.expense_id, r.payment_id), 'deleted', coalesce(e.deleted_at, p.deleted_at) is not null)), '{}')
     from splitwise_rows r
     left join expenses e on e.id = r.expense_id
     left join payments p on p.id = r.payment_id

@@ -4,6 +4,7 @@ import type { AuthUser } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
 import { arePushKeys, isPushEndpoint } from "./push-address";
+import { isUuid } from "./rows";
 import { db } from "./supabase";
 
 /** How long to wait for a push service. */
@@ -36,19 +37,28 @@ function requireKeys(): Vapid {
   return keys;
 }
 
-/** For this browser: the key it needs to turn notifications on, and whether they are on for this account. */
+/** Someone who signed out, here or everywhere, can have a copy of the token that's still valid for a while. It's no good for notifications. */
+async function requireLiveSession({ id, session_id }: AuthUser) {
+  const live = isUuid(session_id) && (check(await db().rpc("is_live_session", { p_user_id: id, p_session_id: session_id })) as boolean);
+  if (!live) throw new HttpError(401, "Sign in to continue.");
+}
+
+/**
+ * For this browser: the key it needs to turn notifications on, and whether they are on for this account. If they're from when it was
+ * signed in here before, they go on with the sign-in it has now.
+ */
 export async function pushStatus(endpoint: unknown, user: AuthUser): Promise<{ key: string | null; on: boolean; hide_details: boolean }> {
   const keys = pushKeys();
   if (!keys) return { key: null, on: false, hide_details: false };
-  const row =
-    typeof endpoint === "string"
-      ? (check(await db().from("push_subscriptions").select("hide_details").eq("user_id", user.id).eq("endpoint", endpoint).maybeSingle()) as { hide_details: boolean } | null)
-      : null;
+  await requireLiveSession(user);
+  const mine = () => db().from("push_subscriptions").update({ session_id: user.session_id }).match({ user_id: user.id, endpoint });
+  const row = typeof endpoint === "string" ? (check(await mine().select("hide_details").maybeSingle()) as { hide_details: boolean } | null) : null;
   return { key: keys.publicKey, on: row !== null, hide_details: row?.hide_details ?? false };
 }
 
 export async function subscribe(body: Record<string, unknown>, user: AuthUser) {
   requireKeys();
+  await requireLiveSession(user);
   const { endpoint, keys } = (body.subscription ?? {}) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (!isPushEndpoint(endpoint)) throw new HttpError(400, "Notifications from this browser aren't supported.");
   if (!arePushKeys(keys?.p256dh, keys?.auth)) throw new HttpError(400, "The browser's keys for notifications aren't valid.");
@@ -62,6 +72,7 @@ export async function subscribe(body: Record<string, unknown>, user: AuthUser) {
   check(
     await db().rpc("save_push_subscription", {
       p_user_id: user.id,
+      p_session_id: user.session_id,
       p_endpoint: endpoint,
       p_p256dh: keys!.p256dh,
       p_auth: keys!.auth,
@@ -74,6 +85,16 @@ export async function subscribe(body: Record<string, unknown>, user: AuthUser) {
 /** Turn notifications off for a browser. Only the browser itself knows its address, so it doesn't matter who's signed in there. */
 export async function unsubscribe(endpoint: unknown) {
   if (typeof endpoint === "string") check(await db().from("push_subscriptions").delete().eq("endpoint", endpoint));
+}
+
+/** For signing out: turn off what belongs to this sign-in, or to all of the account's. */
+export async function unsubscribeAccount({ id, session_id }: AuthUser, everywhere: boolean) {
+  check(
+    await db()
+      .from("push_subscriptions")
+      .delete()
+      .match(everywhere ? { user_id: id } : { user_id: id, session_id }),
+  );
 }
 
 export interface PushTarget {
@@ -94,11 +115,14 @@ export interface PushMessage {
   tag: string;
 }
 
-/** Send one message. Returns whether the push service took it. Never throws. */
-async function send(target: PushTarget, message: PushMessage, vapidDetails: Vapid): Promise<boolean> {
+/** What became of a message. Without a clear answer it may still have arrived. */
+type Outcome = "sent" | "refused" | "unknown";
+
+/** Send one message. Never throws. */
+async function send(target: PushTarget, message: PushMessage, vapidDetails: Vapid): Promise<Outcome> {
   try {
     // The rule may have changed since it was saved.
-    if (!isPushEndpoint(target.endpoint)) return false;
+    if (!isPushEndpoint(target.endpoint)) return "refused";
     const shown = target.hide_details ? { ...message, title: "Splitwisely", body: "Something changed in one of your groups." } : message;
     const { headers, body, method } = generateRequestDetails({ endpoint: target.endpoint, keys: target }, JSON.stringify(shown), { vapidDetails, TTL: KEEP, urgency: "normal" });
     // fetch works it out itself.
@@ -115,10 +139,10 @@ async function send(target: PushTarget, message: PushMessage, vapidDetails: Vapi
     // The browser gave it up. Not if it has new keys by now: then it's on again.
     if (res.status === 404 || res.status === 410) check(await db().from("push_subscriptions").delete().match({ endpoint: target.endpoint, p256dh: target.p256dh }));
     else if (!res.ok) console.error(`push service ${new URL(target.endpoint).hostname} answered ${res.status}`);
-    return res.ok;
+    return res.ok ? "sent" : res.status < 500 ? "refused" : "unknown";
   } catch (err) {
     console.error(`push service ${URL.canParse(target.endpoint) ? new URL(target.endpoint).hostname : "?"} failed`, err instanceof Error ? err.name : "");
-    return false;
+    return "unknown";
   }
 }
 
@@ -127,13 +151,12 @@ export async function pushTargets(groupId: string, memberIds: string[]): Promise
   return check(await db().rpc("push_targets", { p_group_id: groupId, p_members: memberIds })) as PushTarget[];
 }
 
-/** Send everyone their message. Returns how many devices it went to. */
-export async function sendAll(targets: PushTarget[], message: (memberId: string) => PushMessage): Promise<number> {
+/** Send everyone their message. Returns what became of each. */
+export async function sendAll(targets: PushTarget[], message: (memberId: string) => PushMessage): Promise<Outcome[]> {
   const keys = requireKeys();
-  let sent = 0;
+  const outcomes: Outcome[] = [];
   for (let i = 0; i < targets.length; i += AT_ONCE) {
-    const done = await Promise.all(targets.slice(i, i + AT_ONCE).map((t) => send(t, message(t.member_id), keys)));
-    sent += done.filter(Boolean).length;
+    outcomes.push(...(await Promise.all(targets.slice(i, i + AT_ONCE).map((t) => send(t, message(t.member_id), keys)))));
   }
-  return sent;
+  return outcomes;
 }

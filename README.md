@@ -20,7 +20,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   month or every year, on the right day where you are. Something from the 31st is on the last day of shorter months. The list above the expenses
   shows what's next, and is where to change or stop one. That's only ever about the ones still to come: expenses that are already there stay
   as they are, and can be changed or deleted one by one. If someone in it leaves the group, it's paused and says so until you choose who's in it
-  now; the ones missed meanwhile aren't added later.
+  now; the ones missed meanwhile aren't added later. What's due by now is always added before one is changed or stopped, or someone is removed.
 - **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
@@ -32,7 +32,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
 - **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
-  expense that repeats is added; never about what you did yourself. Turn single groups off, or hide the details for a phone whose lock screen others can see.
+  expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
 - **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
   have no notifications for the group, it says so instead.
@@ -49,7 +49,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   semicolons: import the file with **Data → From Text/CSV** instead.
 - **Import from Splitwise** — bring in a group's expenses and payments from the spreadsheet Splitwise exports. You see what's in it and say who
   is who before anything is saved, and importing a newer export later only adds what's new. [How it works](#importing-from-splitwise).
-- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
+- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, and signing out, here or on all devices.
 
 ## Access: sign-in, groups and invites
 
@@ -81,8 +81,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
 - **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
-  server only sends to those, because the address comes from the browser. Signing out turns them off on that device, and when someone else signs in
+  server only sends to those, because the address comes from the browser. Each belongs to one sign-in and stops when that ends. When someone else signs in
   where an account was left signed in, that account's are turned off there.
+- **Signing out** is about the device you're on. **Sign out on all devices** in Settings is for a lost phone: it ends every sign-in of the account and
+  all of its notifications, and a new password does the same for the other devices. What a device already has on its screen stays there, and it can
+  still load data for up to an hour, until its access token expires.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total.
 
@@ -108,8 +111,12 @@ Payment. Files saved again by Excel, with semicolons, decimal commas or other da
   in English. Comments, notes and photos aren't in the file.
 
 **Importing again.** Each row is remembered by its date, description, cost and what it changed for each name in the file. So the same row is never imported
-twice, even if you match people differently or deleted the expense here in the meantime, and two rows that are exactly alike both count. If something is
-changed on Splitwise after an import, or someone is renamed there, it's a new row: the preview points out rows that look like something the group already has.
+twice, even if you match people differently or deleted the expense here in the meantime, and two rows that are exactly alike both count. The description
+doesn't count where one person paid everything for one other, because payments are described in the language of the account.
+
+If something is changed on Splitwise after an import, or someone is renamed there, it's a new row. The preview says how many of the rows imported before
+are no longer in the file, and points out new ones that look like something the group already has: the same amount and people, or the same date, amount and
+description. You can leave those out. If you import a changed one, delete the old one here.
 
 ## Setup
 
@@ -191,7 +198,8 @@ phone, on Android and on an iPhone from the installed app:
 
 - Turn them on, have someone else add an expense with you, and tap the notification while the app is closed and while it's open: it opens that expense.
 - **Hide details**, and what the lock screen shows then.
-- Sign out: the next change doesn't arrive.
+- Tap one while you're halfway through adding an expense: it asks before leaving that.
+- Sign out: the next change doesn't arrive. **Sign out on all devices** on a computer: it doesn't arrive on the phone either.
 - An app that was installed before this version still opens, also without a connection, and can turn them on.
 
 ## Deploy to Vercel

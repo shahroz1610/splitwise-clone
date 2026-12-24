@@ -89,14 +89,43 @@ alter table schedule_splits enable row level security;
 revoke all on table schedules, schedule_payers, schedule_splits from anon, authenticated;
 grant select, insert, update, delete on table schedules, schedule_payers, schedule_splits to service_role;
 
--- Whether an occurrence should be there by now. A day starts at midnight in the schedule's own time zone.
+-- What day it is somewhere, or null if the time zone isn't known. An update of Postgres can drop a name that was fine before, and then one
+-- schedule mustn't break everything that looks at it.
+create or replace function local_date(p_time_zone text, p_now timestamptz)
+returns date
+language plpgsql
+stable
+as $$
+begin
+  return (p_now at time zone p_time_zone)::date;
+exception when invalid_parameter_value then
+  return null;
+end;
+$$;
+
+-- The number of the first occurrence on a date or after it.
+create or replace function next_occurrence(p_start date, p_frequency text, p_date date)
+returns int
+language sql
+immutable
+as $$
+  -- The last one that can be before it, or the first of all.
+  select n + (occurrence_date(p_start, p_frequency, n) < p_date)::int
+    from (select greatest(0, case p_frequency
+                               when 'weekly' then (p_date - p_start) / 7
+                               when 'fortnightly' then (p_date - p_start) / 14
+                               when 'monthly' then (extract(year from p_date) - extract(year from p_start)) * 12 + extract(month from p_date) - extract(month from p_start)
+                               when 'yearly' then extract(year from p_date) - extract(year from p_start) end)::int as n) as before;
+$$;
+
+-- Whether an occurrence should be there by now. A day starts at midnight in the schedule's own time zone. Never if that isn't known.
 create or replace function schedule_is_due(p_schedule schedules, p_now timestamptz)
 returns boolean
 language sql
 stable
 as $$
   select p_schedule.stopped_at is null
-     and p_schedule.next_date <= (p_now at time zone p_schedule.time_zone)::date
+     and coalesce(p_schedule.next_date <= local_date(p_schedule.time_zone, p_now), false)
      and (p_schedule.end_date is null or p_schedule.next_date <= p_schedule.end_date);
 $$;
 
@@ -121,9 +150,21 @@ as $$
 $$;
 
 drop function my_groups(uuid);
--- Groups an account is an active member of, with that member's net balance in each
--- (paid - shares, the other way round for income, + payments sent - payments received; positive means they get money back).
--- Deleted expenses and payments don't count. With has_due, there are expenses to create first, see create_due_expenses.
+-- Someone's net balance in a group: paid - shares, the other way round for income, + payments sent - payments received. Positive means they
+-- get money back. Deleted expenses and payments don't count.
+create or replace function member_net(p_group_id uuid, p_member_id uuid)
+returns bigint
+language sql
+stable
+as $$
+  select ( (select coalesce(sum(expense_sign(e.kind) * p.paid_cents), 0) from expense_payers p join expenses e on e.id = p.expense_id where p.group_id = p_group_id and p.member_id = p_member_id and e.deleted_at is null)
+         - (select coalesce(sum(expense_sign(e.kind) * s.share_cents), 0) from expense_splits s join expenses e on e.id = s.expense_id where s.member_id = p_member_id and e.deleted_at is null)
+         + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = p_group_id and p.from_member = p_member_id and p.deleted_at is null)
+         - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = p_group_id and p.to_member = p_member_id and p.deleted_at is null)
+         )::bigint;
+$$;
+
+-- Groups an account is an active member of, with that member's net balance in each. With has_due, there are expenses to create first, see create_due_expenses.
 create function my_groups(p_auth_user_id uuid)
 returns table (id uuid, name text, currency text, member_count bigint, net_cents bigint, has_due boolean)
 language sql
@@ -133,11 +174,7 @@ as $$
          g.name,
          g.currency,
          (select count(*) from members o where o.group_id = g.id and not o.archived),
-         ( (select coalesce(sum(expense_sign(e.kind) * p.paid_cents), 0) from expense_payers p join expenses e on e.id = p.expense_id where p.group_id = g.id and p.member_id = m.id and e.deleted_at is null)
-         - (select coalesce(sum(expense_sign(e.kind) * s.share_cents), 0) from expense_splits s join expenses e on e.id = s.expense_id where s.member_id = m.id and e.deleted_at is null)
-         + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id and p.deleted_at is null)
-         - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id and p.deleted_at is null)
-         )::bigint,
+         member_net(g.id, m.id),
          has_due_expenses(g)
     from members m
     join groups g on g.id = m.group_id
@@ -212,6 +249,7 @@ as $$
            when s.amount_cents is distinct from (select sum(paid_cents) from schedule_payers where schedule_id = s.id)
              or s.amount_cents is distinct from (select sum(share_cents) from schedule_splits where schedule_id = s.id)
              then 'its payers or its split no longer add up to the amount'
+           when local_date(s.time_zone, now()) is null then 'its time zone “' || s.time_zone || '” isn''t known any more'
          end
     from schedules s,
          lateral (select string_agg(m.name, ' and ' order by m.name) as names, count(*) as n
@@ -222,11 +260,26 @@ as $$
    where s.id = p_id;
 $$;
 
--- Create the expenses that are due in a group, each together with its activity entry. Returns their ids. Several calls at once wait for
--- each other here, so that each occurrence is only created once; that's also what the unique key on expenses is for. At most 60 at a time:
--- the next call goes on from there. While a schedule is paused its occurrences are skipped, so that they don't all come at once later.
+-- Stop a change to a schedule that would lose occurrences which should be there by now. Not while it's paused: those are left
+-- out anyway. With p_skipped that has to have happened too, for when it's about to go on.
+create or replace function require_created(p_schedule schedules, p_skipped boolean default false)
+returns void
+language plpgsql
+stable
+as $$
+begin
+  if schedule_is_due(p_schedule, now()) and (p_skipped or schedule_problem(p_schedule.id) is null) then
+    raise exception 'Some occurrences of “%” still have to be created', p_schedule.description using errcode = 'DUE01';
+  end if;
+end;
+$$;
+
+-- Create the expenses that are due in a group, each together with its activity entry. Several calls at once wait for each other here, so
+-- that each occurrence is only created once; that's also what the unique key on expenses is for. At most 60 at a time: with `more` there
+-- are others, and the next call goes on from there. `created` has the new ids, and `failed` the error for each schedule that had one: it
+-- keeps its occurrences for later, and the other schedules go on. While a schedule is paused its occurrences are skipped, so that they don't all come at once later.
 create or replace function create_due_expenses(p_group_id uuid, p_now timestamptz default now())
-returns uuid[]
+returns jsonb
 language plpgsql
 as $$
 declare
@@ -236,52 +289,66 @@ declare
   v_skipped int;
   v_id uuid;
   v_done int := 0;
+  v_done_before int;
   v_created uuid[] := '{}';
+  v_created_before uuid[];
+  v_failed jsonb := '{}';
 begin
   -- Categories, then schedules, then expenses: every function locks them in this order, so that none of them wait for each other for good.
   perform 1 from categories where group_id = p_group_id order by id for key share;
   for v_schedule in
     select * from schedules s where s.group_id = p_group_id and schedule_is_due(s, p_now) order by s.id for update
   loop
-    v_problem := schedule_problem(v_schedule.id);
-    v_first := v_schedule.next_date;
-    v_skipped := 0;
-    while schedule_is_due(v_schedule, p_now) and v_done < 60 loop
-      if v_problem is not null then
-        v_skipped := v_skipped + 1;
-      else
-        v_done := v_done + 1;
-        -- It can be there if someone changed the schedule to a date it already had.
-        if not exists (select 1 from expenses where schedule_id = v_schedule.id and occurrence_date = v_schedule.next_date) then
-          v_id := save_expense(
-            p_group_id, null, v_schedule.kind, v_schedule.description, v_schedule.amount_cents,
-            (select jsonb_agg(jsonb_build_object('member_id', member_id, 'paid_cents', paid_cents)) from schedule_payers where schedule_id = v_schedule.id),
-            v_schedule.category, v_schedule.split_type, v_schedule.next_date, v_schedule.notes,
-            (select jsonb_agg(jsonb_build_object('member_id', member_id, 'share_cents', share_cents, 'input_value', input_value)) from schedule_splits where schedule_id = v_schedule.id),
-            'expense_repeated',
-            'Added ' || case v_schedule.kind when 'income' then 'money back ' else '' end || '“' || v_schedule.description || '” — '
-              || to_char(v_schedule.amount_cents / 100.0, 'FM999,999,999,999,990.00') || ' ' || (select currency from groups where id = p_group_id)
-              || ', which repeats every ' || case v_schedule.frequency when 'weekly' then 'week' when 'fortnightly' then '2 weeks' when 'monthly' then 'month' else 'year' end,
-            null, v_schedule.amount_cents);
-          update expenses set schedule_id = v_schedule.id, occurrence_date = v_schedule.next_date where id = v_id;
-          v_created := v_created || v_id;
+    v_done_before := v_done;
+    v_created_before := v_created;
+    begin
+      v_problem := schedule_problem(v_schedule.id);
+      v_first := v_schedule.next_date;
+      v_skipped := 0;
+      while schedule_is_due(v_schedule, p_now) and v_done < 60 loop
+        if v_problem is not null then
+          v_skipped := v_skipped + 1;
+        else
+          v_done := v_done + 1;
+          -- It can be there if someone changed the schedule to a date it already had.
+          if not exists (select 1 from expenses where schedule_id = v_schedule.id and occurrence_date = v_schedule.next_date) then
+            v_id := save_expense(
+              p_group_id, null, v_schedule.kind, v_schedule.description, v_schedule.amount_cents,
+              (select jsonb_agg(jsonb_build_object('member_id', member_id, 'paid_cents', paid_cents)) from schedule_payers where schedule_id = v_schedule.id),
+              v_schedule.category, v_schedule.split_type, v_schedule.next_date, v_schedule.notes,
+              (select jsonb_agg(jsonb_build_object('member_id', member_id, 'share_cents', share_cents, 'input_value', input_value)) from schedule_splits where schedule_id = v_schedule.id),
+              'expense_repeated',
+              'Added ' || case v_schedule.kind when 'income' then 'money back ' else '' end || '“' || v_schedule.description || '” — '
+                || to_char(v_schedule.amount_cents / 100.0, 'FM999,999,999,999,990.00') || ' ' || (select currency from groups where id = p_group_id)
+                || ', which repeats every ' || case v_schedule.frequency when 'weekly' then 'week' when 'fortnightly' then '2 weeks' when 'monthly' then 'month' else 'year' end,
+              null, v_schedule.amount_cents);
+            update expenses set schedule_id = v_schedule.id, occurrence_date = v_schedule.next_date where id = v_id;
+            v_created := v_created || v_id;
+          end if;
         end if;
+        update schedules set next_number = next_number + 1 where id = v_schedule.id returning * into v_schedule;
+      end loop;
+      if v_skipped > 0 then
+        insert into activity (group_id, kind, message)
+        values (p_group_id, 'schedule_skipped',
+                'Skipped “' || v_schedule.description || '” ' || case v_skipped when 1 then 'on ' || to_char(v_first, 'FMDD Mon YYYY') else v_skipped || ' times' end
+                  || ', because ' || v_problem);
       end if;
-      update schedules set next_number = next_number + 1 where id = v_schedule.id returning * into v_schedule;
-    end loop;
-    if v_skipped > 0 then
-      insert into activity (group_id, kind, message)
-      values (p_group_id, 'schedule_skipped',
-              'Skipped “' || v_schedule.description || '” ' || case v_skipped when 1 then 'on ' || to_char(v_first, 'FMDD Mon YYYY') else v_skipped || ' times' end
-                || ', because ' || v_problem);
-    end if;
+    exception when others then
+      -- The database has undone what this call did for this one.
+      v_done := v_done_before;
+      v_created := v_created_before;
+      v_failed := v_failed || jsonb_build_object(v_schedule.id, sqlerrm);
+    end;
   end loop;
-  return v_created;
+  return jsonb_build_object('created', to_jsonb(v_created), 'failed', v_failed, 'more', exists (
+    select 1 from schedules s where s.group_id = p_group_id and schedule_is_due(s, p_now) and not v_failed ? s.id::text));
 end;
 $$;
 
 -- Create a schedule, or change it for the occurrences still to come, together with its activity entry. Returns null if the group doesn't
--- have it, or it's stopped. p_date is the first occurrence, or the next one when changing it; null leaves the dates as they are.
+-- have it, or it's stopped. p_date is the first occurrence, or the next one when changing it; null leaves the dates as they are. When
+-- changing it, p_time_zone is only for one whose own isn't known any more.
 create or replace function save_schedule(
   p_group_id uuid,
   p_id uuid,
@@ -322,6 +389,7 @@ begin
     if v_schedule.id is null then
       return null;
     end if;
+    perform require_created(v_schedule);
     update schedules
        set kind = p_kind,
            description = p_description,
@@ -330,16 +398,14 @@ begin
            split_type = p_split_type,
            notes = p_notes,
            end_date = p_end_date,
+           time_zone = case when local_date(time_zone, now()) is null and local_date(p_time_zone, now()) is not null then p_time_zone else time_zone end,
            -- Only with another date or frequency does it start anew. Otherwise what's on the 31st would stay on the 28th after February.
            start_date = case when p_date is null and p_frequency = frequency then start_date else coalesce(p_date, next_date) end,
            next_number = case when p_date is null and p_frequency = frequency then next_number else 0 end,
            frequency = p_frequency
-     where id = p_id
-    returning * into v_schedule;
+     where id = p_id;
     -- It's about what's still to come, also if it had ended a while ago.
-    while v_schedule.next_date < (now() at time zone v_schedule.time_zone)::date loop
-      update schedules set next_number = next_number + 1 where id = p_id returning * into v_schedule;
-    end loop;
+    update schedules set next_number = greatest(next_number, next_occurrence(start_date, frequency, local_date(time_zone, now()))) where id = p_id;
     delete from schedule_payers where schedule_id = p_id;
     delete from schedule_splits where schedule_id = p_id;
   end if;
@@ -368,17 +434,45 @@ returns boolean
 language plpgsql
 as $$
 declare
-  v_description text;
+  v_schedule schedules;
 begin
-  update schedules set stopped_at = now() where group_id = p_group_id and id = p_id and stopped_at is null returning description into v_description;
-  if v_description is null then
+  select * into v_schedule from schedules where group_id = p_group_id and id = p_id and stopped_at is null for update;
+  if v_schedule.id is null then
     return false;
   end if;
+  perform require_created(v_schedule);
+  update schedules set stopped_at = now() where id = p_id;
   -- Not needed any more, and they'd keep people from being deleted.
   delete from schedule_payers where schedule_id = p_id;
   delete from schedule_splits where schedule_id = p_id;
   insert into activity (group_id, kind, message, actor_name)
-  values (p_group_id, 'schedule_stopped', 'Stopped repeating “' || v_description || '”', p_actor_name);
+  values (p_group_id, 'schedule_stopped', 'Stopped repeating “' || v_schedule.description || '”', p_actor_name);
+  return true;
+end;
+$$;
+
+-- Archive someone, or bring them back. Returns false, and changes nothing, if they'd be archived without being settled up. Either way it
+-- changes which schedules are paused, so what's due from the ones they're on has to be created before, or skipped if they were paused.
+create or replace function set_archived(p_group_id uuid, p_id uuid, p_archived boolean)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_schedule schedules;
+begin
+  for v_schedule in
+    select * from schedules s
+     where s.group_id = p_group_id and s.stopped_at is null
+       and s.id in (select schedule_id from schedule_payers where group_id = p_group_id and member_id = p_id
+                    union select schedule_id from schedule_splits where group_id = p_group_id and member_id = p_id)
+     order by s.id for update
+  loop
+    perform require_created(v_schedule, not p_archived);
+  end loop;
+  if p_archived and member_net(p_group_id, p_id) <> 0 then
+    return false;
+  end if;
+  update members set archived = p_archived where group_id = p_group_id and id = p_id;
   return true;
 end;
 $$;
@@ -411,6 +505,11 @@ revoke execute on function groups_with_due_expenses() from public, anon, authent
 revoke execute on function schedule_problem(uuid) from public, anon, authenticated;
 revoke execute on function create_due_expenses(uuid, timestamptz) from public, anon, authenticated;
 revoke execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text) from public, anon, authenticated;
+revoke execute on function local_date(text, timestamptz) from public, anon, authenticated;
+revoke execute on function next_occurrence(date, text, date) from public, anon, authenticated;
+revoke execute on function member_net(uuid, uuid) from public, anon, authenticated;
+revoke execute on function require_created(schedules, boolean) from public, anon, authenticated;
+revoke execute on function set_archived(uuid, uuid, boolean) from public, anon, authenticated;
 revoke execute on function stop_schedule(uuid, uuid, text) from public, anon, authenticated;
 revoke execute on function list_schedules(uuid) from public, anon, authenticated;
 grant execute on function my_groups(uuid) to service_role;
@@ -421,6 +520,11 @@ grant execute on function groups_with_due_expenses() to service_role;
 grant execute on function schedule_problem(uuid) to service_role;
 grant execute on function create_due_expenses(uuid, timestamptz) to service_role;
 grant execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text) to service_role;
+grant execute on function local_date(text, timestamptz) to service_role;
+grant execute on function next_occurrence(date, text, date) to service_role;
+grant execute on function member_net(uuid, uuid) to service_role;
+grant execute on function require_created(schedules, boolean) to service_role;
+grant execute on function set_archived(uuid, uuid, boolean) to service_role;
 grant execute on function stop_schedule(uuid, uuid, text) to service_role;
 grant execute on function list_schedules(uuid) to service_role;
 

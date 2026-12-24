@@ -55,6 +55,19 @@ test("look at a file from Splitwise, say who is who, import it, and import it ag
   await expect(dialog.getByText("3 rows were imported before, and won't be imported again.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).last().click();
 
+  // Hotel was changed there, and is another row now.
+  await input.setInputFiles(upload(CSV.replace("Hotel,Hotel", "Hostel,Hotel")));
+  await dialog.getByText("1 row imported before isn't in this file").click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: "Hotel" })).toContainText("€90.00");
+  await dialog.getByText("1 row may be in the group already").click();
+  await expect(dialog.getByRole("button", { name: "Import 1 row" })).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Import Hostel" }).uncheck();
+  await expect(dialog.getByText("Everything that's new is left out.")).toBeVisible();
+  await expect(dialog.getByText("Who is who?")).toBeHidden();
+  await dialog.getByRole("button", { name: "Import all of these" }).click();
+  await expect(dialog.getByRole("button", { name: "Import 1 row" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
   await openTab(page, "Activity");
   await expect(page.getByText("Imported 2 expenses and 1 payment from Splitwise, and added Cleo to the group")).toBeVisible();
   await openTab(page, "Expenses");

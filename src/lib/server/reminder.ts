@@ -31,15 +31,16 @@ export async function remind(memberId: unknown, viewer: Viewer) {
   const allowed = check(await db().rpc("claim_reminder", { p_group_id: group.id, p_from: member.id, p_to: to.id })) as boolean;
   if (!allowed) throw new HttpError(429, `You already reminded ${to.name} in the last 24 hours.`);
 
-  const sent = await sendAll(targets, () => ({
+  const outcomes = await sendAll(targets, () => ({
     title: group.settings.group_name,
     body: `${member.name} reminds you: you owe ${toMe ? "them " : ""}${money}.`,
     url: `/groups/${group.id}#balances`,
     tag: `reminder-${member.id}`,
   }));
-  if (sent === 0) {
-    // It didn't reach them, so it doesn't count.
-    check(await db().from("reminders").delete().match(pair));
-    throw new HttpError(502, `The reminder couldn't be sent. ${to.name} may have to turn notifications on again.`);
-  }
+  if (outcomes.includes("sent")) return;
+  // It may have arrived all the same, so it counts.
+  if (outcomes.includes("unknown")) throw new HttpError(502, `The reminder may not have reached ${to.name}. You can send another one in 24 hours.`);
+  // It didn't reach them, so it doesn't count.
+  check(await db().from("reminders").delete().match(pair));
+  throw new HttpError(502, `The reminder couldn't be sent. ${to.name} may have to turn notifications on again.`);
 }

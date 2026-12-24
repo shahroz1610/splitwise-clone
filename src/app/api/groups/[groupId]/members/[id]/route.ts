@@ -1,7 +1,5 @@
-import { memberStats } from "@/lib/balances";
 import { check, HttpError, logActivity, mutation, str } from "@/lib/server/http";
-import { catchUp } from "@/lib/server/schedule";
-import { loadLedger } from "@/lib/server/state";
+import { afterDue } from "@/lib/server/schedule";
 import { db } from "@/lib/server/supabase";
 
 type Ctx = RouteContext<"/api/groups/[groupId]/members/[id]">;
@@ -25,21 +23,13 @@ export const PATCH = mutation<Ctx>(async (body, ctx, viewer) => {
     }
   }
   if (typeof body.archived === "boolean" && body.archived !== member.archived) {
+    if (body.archived && id === viewer.member.id) throw new HttpError(409, "You can't remove yourself from the group.");
     // What's due by now is from before this: with them in it, or left out if they had already gone.
-    await catchUp(viewer);
-    if (body.archived) {
-      if (id === viewer.member.id) throw new HttpError(409, "You can't remove yourself from the group.");
-      const { expenses, payments } = await loadLedger(group.id);
-      if (memberStats([id], expenses, payments).get(id)!.net !== 0) {
-        throw new HttpError(409, `${member.name} needs to be settled up before being removed.`);
-      }
-    }
-    update.archived = body.archived;
+    const done = check(await afterDue(viewer, () => db().rpc("set_archived", { p_group_id: group.id, p_id: id, p_archived: body.archived })));
+    if (!done) throw new HttpError(409, `${member.name} needs to be settled up before being removed.`);
     messages.push(body.archived ? `Removed ${member.name} from the group` : `Restored ${member.name} to the group`);
   }
-  if (Object.keys(update).length === 0) return { ok: true };
-
-  check(await db().from("members").update(update).eq("group_id", group.id).eq("id", id));
+  if (Object.keys(update).length) check(await db().from("members").update(update).eq("group_id", group.id).eq("id", id));
   for (const message of messages) await logActivity(group.id, viewer.member.name, { kind: "member_updated", message });
 });
 

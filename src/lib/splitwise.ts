@@ -212,6 +212,15 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
   if (body.length > MAX_IMPORT_ROWS) return { ok: false, error: `There can be at most ${MAX_IMPORT_ROWS.toLocaleString("en")} rows in the file.` };
   if (!body.some((r) => /^[A-Z]{3}$/.test(clean(r.cells[4] ?? "").toUpperCase()))) return notOne;
 
+  // Rows with neither a category nor a cost are everyone's totals, "Total balance" in any language, if nothing but those follows. Only the
+  // last one for each currency: anywhere else it's a row that lost something.
+  const totalsFor = new Map<string, number>();
+  for (const { line, cells } of body.toReversed()) {
+    const [, , category, cost, code] = cells.slice(0, FIXED).map(clean);
+    if (category || cost || !/^[A-Z]{3}$/i.test(code ?? "") || totalsFor.has(code.toUpperCase())) break;
+    totalsFor.set(code.toUpperCase(), line);
+  }
+
   const order = dateOrder(body.map((r) => clean(r.cells[0])));
   const result: SplitwiseFile = { people, rows: [], skipped: [], problems: [], totalsDiffer: [] };
   const seen = new Map<string, number>();
@@ -224,8 +233,7 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
     const problem = (reason: string) => result.problems.push({ ...row, reason });
     const skip = (reason: string) => result.skipped.push({ ...row, reason });
 
-    if (!category && !costText && /^[A-Z]{3}$/i.test(code ?? "")) {
-      // "Total balance", in any language.
+    if (totalsFor.get(code?.toUpperCase()) === line) {
       if (code.toUpperCase() === currency) totals = raw.slice(FIXED);
       continue;
     }
@@ -273,10 +281,13 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
     }
     for (const n of net) sums[n.column] += n.cents;
 
-    const payment = type === "expense" && isPayment(category) && net.length === 2 && Math.abs(net[0].cents) === amount;
-    // Not the category, which someone may have changed since, and not how a payment is described, which is in the language of the account.
+    // One person paid all of it for one other.
+    const direct = type === "expense" && net.length === 2 && Math.abs(net[0].cents) === amount;
+    const payment = direct && isPayment(category);
+    // Not the category, which someone may have changed since, and not how a payment is described. Both are in the language of the account,
+    // which may be one whose word for payments isn't known, so this goes for everything that could be one.
     const who = net.map((n) => [people[n.column], n.cents]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : Number(a[1]) - Number(b[1])));
-    const identity = JSON.stringify([row.date, payment ? null : description, cost, currency, who]);
+    const identity = JSON.stringify([row.date, direct ? null : description, cost, currency, who]);
     const number = (seen.get(identity) ?? 0) + 1;
     seen.set(identity, number);
     const long = row.description.length > 120;

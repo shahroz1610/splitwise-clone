@@ -94,13 +94,21 @@ self.addEventListener("notificationclick", (event) => {
 async function openPage(url) {
   const [open] = await self.clients.matchAll({ type: "window" });
   if (open) {
-    try {
-      // Focus first: that's only allowed right after the tap.
-      const focused = await open.focus().catch(() => open);
-      if (await focused.navigate(url)) return;
-    } catch {}
+    // Focus first: that's only allowed right after the tap.
+    await open.focus().catch(() => {});
+    if (await handOver(open, url)) return;
   }
   await self.clients.openWindow(url);
+}
+
+/** Have the page open it, because only that knows whether something there isn't saved yet. False if it doesn't answer. */
+function handOver(client, url) {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => resolve(true);
+    setTimeout(() => resolve(false), 3000);
+    client.postMessage({ open: url }, [port2]);
+  });
 }
 
 // The browser or its push service replaced this device's address. If nobody is signed in, nothing is saved, and the old address stops working.

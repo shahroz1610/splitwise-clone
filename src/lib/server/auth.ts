@@ -34,6 +34,8 @@ export async function authClient() {
 
 export interface AuthUser extends Account {
   id: string;
+  /** This sign-in, which may have ended by now: the token is only checked for whether it was real. */
+  session_id: string;
 }
 
 /** The signed-in account, or null when signed out. */
@@ -47,13 +49,14 @@ export async function getUser(): Promise<AuthUser | null> {
   const email = typeof c.email === "string" ? c.email : "";
   return {
     id: c.sub,
+    session_id: String(c.session_id ?? ""),
     email,
     name: String(meta.full_name ?? meta.name ?? email.split("@")[0] ?? "Me"),
     avatar_url: (meta.avatar_url ?? meta.picture ?? null) as string | null,
   };
 }
 
-/** The part of the user the browser may see: everything except their auth user id. */
+/** The part of the user the browser may see: everything except the ids. */
 export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
   return { email, name, avatar_url };
 }

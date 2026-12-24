@@ -61,6 +61,17 @@ describe("the file as Splitwise makes it", () => {
     expect(parse(EXPORT.replace(/\n2026-07-06.*/, "")).totalsDiffer).toEqual(["Anna", "Ben", "Cleo"]);
   });
 
+  test("only what comes after everything else is a total", () => {
+    const row = "2026-07-05,Lost something,,,EUR,5.00,-5.00,0.00";
+    const reasons = (text: string) => parse(text).problems.map((p) => [p.description, p.reason]);
+    const problem = ["Lost something", "It has no cost."];
+    expect(reasons(EXPORT.replace("\n2026-07-06", `\n${row}\n2026-07-06`))).toEqual([problem]);
+    // Also right before the totals: there's one for each currency.
+    const other = "2026-08-02,Total balance, , ,USD,0.00,0.00,0.00";
+    expect(reasons(EXPORT.replace("\n2026-08-02", `\n${row}\n${other}\n2026-08-02`))).toEqual([problem]);
+    expect(parse(`${EXPORT.trimEnd()}\n${other}\n`)).toEqual(parse(EXPORT));
+  });
+
   test("other files are refused", () => {
     const like = "This doesn't look like a spreadsheet exported from Splitwise.";
     for (const text of ["", "\n\n", "hello", "a,b,c\n1,2,3", "%PDF-1.7", "Date,Description,Category,Cost,Currency\n2026-01-01,a,b,1,EUR", "a,b,c,d,e,f\n1,2,3,4,5,6"])
@@ -233,6 +244,15 @@ describe("the key of a row", () => {
       DINNER.replace("20.00,-10.00,-10.00", "-10.00,20.00,-10.00"),
     ];
     expect(new Set(all.map((row) => keys(file(row))[0])).size).toBe(5);
+  });
+
+  test("of a payment is the same in a language that isn't known", () => {
+    const paid = "2026-07-05,Ben paid Anna,Payment,5.00,EUR,-5.00,5.00,0.00";
+    const [known, unknown] = [paid, paid.replace("Ben paid Anna,Payment", "Ben fizetett,Kifizetés")].map((row) => parse(file(row)).rows[0]);
+    expect([known.type, unknown.type]).toEqual(["payment", "expense"]);
+    expect(unknown.key).toBe(known.key);
+    // Two on one day still count both.
+    expect(new Set(keys(file(paid, paid.replace("Ben paid Anna,Payment", "Taxi,Taxi")))).size).toBe(2);
   });
 });
 

@@ -96,7 +96,11 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
       </div>
       {s.problem && !s.ended && (
         <ErrorText>
-          Paused, because {s.problem}. Edit it to choose who pays and who shares it, or bring them back in People. The ones that would have been added until then are left out.
+          Paused, because {s.problem}.{" "}
+          {s.problem.startsWith("its time zone")
+            ? "Edit and save it to use the one of this device."
+            : "Edit it to choose who pays and who shares it, or bring them back in People."}{" "}
+          The ones that would have been added until then are left out.
         </ErrorText>
       )}
       {confirming && (

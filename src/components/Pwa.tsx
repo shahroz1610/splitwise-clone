@@ -20,6 +20,42 @@ export function ServiceWorkerRegister() {
   return null;
 }
 
+/** Whether something was typed here that isn't saved yet, or a dialog with a form is open: not all of those are only about typing. */
+function hasUnsaved(typed: Set<HTMLInputElement | HTMLTextAreaElement>) {
+  // Next.js keeps pages someone left in the document, hidden.
+  const visible = (el: Element) => el.isConnected && el.getClientRects().length > 0;
+  return [...typed].some((el) => el.form && visible(el) && el.value.trim()) || [...document.querySelectorAll("[role=dialog] form[id], [role=dialog] fieldset")].some(visible);
+}
+
+/**
+ * Open what a notification is about, for public/sw.js, which can't know whether that would lose something. If it would, ask first. This
+ * works in an installed app too, which has only one window.
+ */
+export function OpenFromNotification() {
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
+    const onInput = ({ target }: Event) => {
+      if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== "file")) typed.add(target);
+    };
+    const onMessage = async ({ data, ports }: MessageEvent) => {
+      if (typeof data?.open !== "string") return;
+      ports[0]?.postMessage("got it");
+      // A page that isn't shown can't ask anything.
+      if (document.hidden) await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+      if (hasUnsaved(typed) && !window.confirm("Open what the notification is about? What you haven't saved here will be lost.")) return;
+      window.location.assign(data.open);
+    };
+    document.addEventListener("input", onInput);
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      document.removeEventListener("input", onInput);
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
+  }, []);
+  return null;
+}
+
 /**
  * Browsers can freeze a page on the way out and show it again, data included, when someone presses Back, even
  * after signing out. Hide pages as they leave, and load them again if they come back that way.

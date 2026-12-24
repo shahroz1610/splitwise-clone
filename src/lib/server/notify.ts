@@ -54,12 +54,14 @@ export function expenseSaved(viewer: Viewer, id: string, e: Described, before: s
   later(() => tell(group, [...now, ...(before ?? [])], viewer.member.id, text, `?expense=${id}`, `expense-${id}`));
 }
 
-async function loadExpense(groupId: string, id: string): Promise<Described | null> {
-  const columns = "kind, description, amount_cents, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents)";
+async function loadExpense(groupId: string, id: string): Promise<(Described & Pick<Expense, "schedule_id">) | null> {
+  const columns = "kind, description, amount_cents, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents)";
   const row = check(await db().from("expenses").select(columns).eq("group_id", groupId).eq("id", id).maybeSingle()) as unknown as
-    | (Omit<Described, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] })
+    | (Omit<Described, "payers" | "splits"> & Pick<Expense, "schedule_id"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] })
     | null;
-  return row && { kind: row.kind, description: row.description, amount_cents: row.amount_cents, payers: row.expense_payers, splits: row.expense_splits };
+  if (!row) return null;
+  const { expense_payers: payers, expense_splits: splits, ...rest } = row;
+  return { ...rest, payers, splits };
 }
 
 /** An expense was commented on, deleted or restored. */
@@ -95,8 +97,11 @@ export function paymentTouched(viewer: Viewer, id: string, p: Transfer, how: "re
   later(() => tell(group, [p.from_member, p.to_member, ...before], viewer.member.id, text, how === "deleted" ? "#activity" : "", `payment-${id}`));
 }
 
-/** Expenses were made by schedules. Nobody did it, so everyone on them is told, once if there are several. */
-export function expensesRepeated(groupId: string, ids: string[]) {
+/**
+ * Expenses were made by schedules. Nobody did it, so everyone on them is told, once if there are several. Only what comes from a schedule
+ * someone `added` just now is their doing, so they aren't told about that.
+ */
+export function expensesRepeated(groupId: string, ids: string[], added?: { id: string; by: string }) {
   if (ids.length === 0 || !pushKeys()) return;
   later(async () => {
     const row = check(await db().from("groups").select("name, currency").eq("id", groupId).single()) as { name: string; currency: string };
@@ -104,7 +109,8 @@ export function expensesRepeated(groupId: string, ids: string[]) {
     const mine = new Map<string, { id: string; e: Described }[]>();
     for (const id of ids) {
       const e = await loadExpense(groupId, id);
-      if (e) for (const m of new Set(peopleOn(e))) mine.set(m, [...(mine.get(m) ?? []), { id, e }]);
+      if (!e) continue;
+      for (const m of new Set(peopleOn(e))) if (e.schedule_id !== added?.id || m !== added?.by) mine.set(m, [...(mine.get(m) ?? []), { id, e }]);
     }
     const targets = await pushTargets(groupId, [...mine.keys()]);
     await sendAll(targets, (m) => {

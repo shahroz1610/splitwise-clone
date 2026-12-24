@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { emailedCode } from "../../scripts/mailbox";
+import { Client } from "../support/client";
 import { groupRows, sql, untilWaitingFor, userId } from "../support/database";
-import { expense, type Group, newGroup, newUser, payment, type User, utcDate } from "../support/fixtures";
+import { expense, type Group, newGroup, newUser, payment, stack, User, utcDate } from "../support/fixtures";
 import { Device, vapidClaims } from "../support/push";
+import { readSession, refresh } from "../support/session";
 
 const turnOn = (user: User, device: Device, hide_details = false) => user.must("PUT", "/api/push", { subscription: device.subscription, hide_details });
 const status = (user: User, device: Device) => user.must("POST", "/api/push", { endpoint: device.endpoint });
@@ -88,16 +91,22 @@ describe("who is told what", () => {
     expect(await allOf(devices.cleo, group, p.Cleo, anna, 0)).toEqual([]);
   });
 
-  test("an expense that repeats: everyone on it, and once if there are several", async () => {
-    const { group, p, devices } = await flat();
+  test("an expense that repeats: everyone on it except who just added it, and once if there are several", async () => {
+    const { anna, group, p, devices } = await flat();
     const rent = { paidBy: p.Anna, among: [p.Anna, p.Ben], cents: 90000 };
-    await group.addSchedule(rent);
+    const id = await group.addSchedule(rent);
     const [message] = await devices.ben.messages();
     expect(message.body).toBe("Added as it repeats: “Rent” — €900.00. You owe €450.00.");
     expect(message.url).toStartWith(`/groups/${group.id}?expense=`);
-    expect((await devices.anna.messages())[0].body).toContain("You get back €450.00.");
     await group.addSchedule({ ...rent, frequency: "weekly", date: utcDate(-21) });
     expect((await devices.ben.messages(2))[1]).toMatchObject({ body: "4 expenses that repeat were added.", url: `/groups/${group.id}` });
+    await Bun.sleep(300);
+    expect(await devices.anna.received()).toEqual([]);
+    // Nobody did these, whoever loads the page.
+    await sql`update schedules set start_date = start_date - 40 where id = ${id}`;
+    await group.state(anna);
+    expect((await devices.ben.messages(3))[2].body).toStartWith("Added as it repeats: “Rent”");
+    expect((await devices.anna.messages())[0].body).toContain("You get back €450.00.");
   });
 
   test("an import tells nobody", async () => {
@@ -209,8 +218,9 @@ describe("devices", () => {
 
   test("signing out turns off this device, and no other", async () => {
     const { anna, ben, group, p, devices } = await flat();
-    const other = new Device();
-    await turnOn(ben, other);
+    const [other, laptop] = [new Device(), new User("Ben", ben.email)];
+    await laptop.signIn();
+    await turnOn(laptop, other);
     await ben.must("POST", "/auth/signout", { endpoint: devices.ben.endpoint });
     expect((await ben.send("GET", "/api/groups")).status).toBe(401);
     expect(await endpoints(ben)).toEqual([other.endpoint]);
@@ -220,11 +230,121 @@ describe("devices", () => {
     expect(await devices.ben.received()).toEqual([]);
   });
 
+  /** Someone with two devices that are signed in on their own, in a group with Anna. */
+  async function twoDevices() {
+    const [anna, phone] = await Promise.all([newUser("Anna"), newUser("Ben")]);
+    const laptop = new User("Ben", phone.email);
+    await laptop.signIn();
+    const group = await newGroup(anna, { people: ["Ben"] });
+    await group.join(phone, "Ben");
+    const on = { phone: new Device(), laptop: new Device() };
+    await turnOn(phone, on.phone);
+    await turnOn(laptop, on.laptop);
+    /** Which of them get a message now. */
+    const reached = async () => {
+      const before = { phone: (await on.phone.received()).length, laptop: (await on.laptop.received()).length };
+      await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben] });
+      await Bun.sleep(700);
+      return { phone: (await on.phone.received()).length > before.phone, laptop: (await on.laptop.received()).length > before.laptop };
+    };
+    const signedIn = async (user: User) => (await user.send("GET", "/api/groups")).status === 200;
+    return { phone, laptop, on, reached, signedIn };
+  }
+
+  test("after signing out on one device the other one goes on, also once its session is renewed", async () => {
+    const { phone, laptop, on, reached, signedIn } = await twoDevices();
+    expect(await reached()).toEqual({ phone: true, laptop: true });
+    await phone.must("POST", "/auth/signout", { endpoint: on.phone.endpoint });
+    expect([await signedIn(phone), await signedIn(laptop)]).toEqual([false, true]);
+    expect((await refresh(readSession(laptop).data)).status).toBe(200);
+    expect(await reached()).toEqual({ phone: false, laptop: true });
+  });
+
+  test("a device that couldn't say which one it is when it signed out gets nothing either", async () => {
+    const { phone, reached } = await twoDevices();
+    await phone.must("POST", "/auth/signout");
+    expect(await reached()).toEqual({ phone: false, laptop: true });
+  });
+
+  test("signing out on all devices ends every session and all notifications", async () => {
+    const { phone, laptop, on, reached } = await twoDevices();
+    const copy = readSession(laptop).data;
+    await phone.must("POST", "/auth/signout", { endpoint: on.phone.endpoint, everywhere: true });
+    expect((await refresh(copy)).status).toBe(400);
+    expect(await endpoints(phone)).toEqual([]);
+    expect(await reached()).toEqual({ phone: false, laptop: false });
+  });
+
+  test("a new password ends the notifications of the other devices", async () => {
+    const { phone, laptop, on, reached } = await twoDevices();
+    const copy = readSession(laptop).data;
+    await phone.must("POST", "/auth/email/reset", { email: phone.email });
+    await phone.must("POST", "/auth/email/reset/confirm", { email: phone.email, code: await emailedCode(stack, phone.email), password: "another-password" });
+    expect((await refresh(copy)).status).toBe(400);
+    // This browser has a new session, and says so when it loads.
+    expect(await status(phone, on.phone)).toMatchObject({ on: true });
+    expect(await reached()).toEqual({ phone: true, laptop: false });
+    // The other one does once its owner signs in again.
+    await laptop.signIn("another-password");
+    expect(await status(laptop, on.laptop)).toMatchObject({ on: true });
+    expect(await reached()).toEqual({ phone: true, laptop: true });
+  });
+
+  test("ones whose sign-in has ended make room first, and are forgotten in the end", async () => {
+    const { phone, on } = await twoDevices();
+    const id = await userId(phone.email);
+    // Newer than all the others, but from a session that's gone.
+    await sql`update push_subscriptions set session_id = gen_random_uuid(), created_at = now() + interval '1 hour' where endpoint = ${on.laptop.endpoint}`;
+    for (let i = 0; i < 9; i++) await turnOn(phone, new Device());
+    const left = await endpoints(phone);
+    expect([left.length, left.includes(on.laptop.endpoint), left.includes(on.phone.endpoint)]).toEqual([10, false, true]);
+    await sql`update push_subscriptions set session_id = gen_random_uuid(), created_at = now() - interval '61 days' where endpoint = ${on.phone.endpoint}`;
+    await sql`delete from push_subscriptions where user_id = ${id} and endpoint <> ${on.phone.endpoint}`;
+    const device = new Device();
+    await turnOn(phone, device);
+    expect(await endpoints(phone)).toEqual([device.endpoint]);
+  });
+
+  test("a copied session can't turn them on, or keep them on, after signing out", async () => {
+    const anna = await newUser("Anna");
+    const copy = new Client();
+    for (const [name, value] of anna.cookies) copy.cookies.set(name, value);
+    const token = readSession(anna).data.access_token;
+    const [device, other] = [new Device(), new Device()];
+    await turnOn(anna, other);
+    await anna.must("POST", "/auth/signout");
+    // Signing out turned off what belonged to it. This is as if that had failed.
+    expect(await endpoints(anna)).toEqual([]);
+    const { session_id } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+    await sql`insert into push_subscriptions (endpoint, user_id, session_id, p256dh, auth) values (${other.endpoint}, ${await userId(anna.email)}, ${session_id}, 'x', 'x')`;
+    // The token itself is good until it expires.
+    expect((await copy.send("GET", "/api/groups")).status).toBe(200);
+    expect((await copy.send("PUT", "/api/push", { subscription: device.subscription, hide_details: false })).status).toBe(401);
+    expect((await copy.send("POST", "/api/push", { endpoint: other.endpoint })).status).toBe(401);
+    expect(await endpoints(anna)).toEqual([other.endpoint]);
+  });
+
+  test("a sign-out that can't end the session says so, and still signs out here", async () => {
+    const { phone, on, reached } = await twoDevices();
+    const copy = readSession(phone).data;
+    const id = JSON.parse(Buffer.from(copy.access_token.split(".")[1], "base64url").toString()).session_id as string;
+    const name = `keep_${id.replaceAll("-", "")}`;
+    await sql.unsafe(`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''kept for a test''; end'`);
+    await sql.unsafe(`create trigger ${name} before delete on auth.sessions for each row when (old.id = '${id}') execute function ${name}()`);
+    try {
+      const reply = await phone.send("POST", "/auth/signout", { endpoint: on.phone.endpoint });
+      expect([reply.status, reply.data.ok, reply.data.warning]).toEqual([200, false, expect.stringContaining("couldn't be ended")]);
+      expect((await phone.send("GET", "/api/groups")).status).toBe(401);
+      expect((await reached()).phone).toBe(false);
+    } finally {
+      await sql.unsafe(`drop function ${name}() cascade`);
+    }
+  });
+
   test("nothing without signing in", async () => {
     const device = new Device();
     const anna = await newUser("Anna");
     await turnOn(anna, device);
-    const { Client } = await import("../support/client");
     for (const [method, body] of [
       ["POST", { endpoint: device.endpoint }],
       ["PUT", { subscription: device.subscription, hide_details: false }],
@@ -290,6 +410,21 @@ describe("reminders", () => {
     await ben.must("PATCH", group.path("/notifications"), { on: true });
     expect(await groupRows(group.id)).toEqual(before);
     expect(await devices.ben.received()).toHaveLength(1);
+  });
+
+  test("one that may have got through counts", async () => {
+    for (const kind of ["slow", "broken"] as const) {
+      const { anna, ben, group, p, devices } = await flat();
+      await group.addExpense({ paidBy: p.Anna, among: [p.Ben] });
+      await ben.must("DELETE", "/api/push", { endpoint: devices.ben.endpoint });
+      await turnOn(ben, new Device(kind));
+      const remind = async () => {
+        const { status, data } = await anna.send("POST", group.path("/reminders"), { member_id: p.Ben });
+        return [status, data.error];
+      };
+      expect(await remind(), kind).toEqual([502, "The reminder may not have reached Ben. You can send another one in 24 hours."]);
+      expect((await remind())[0], kind).toBe(429);
+    }
   });
 
   test("one that didn't get through doesn't count", async () => {
