@@ -1,5 +1,4 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Account, DefaultSplit, Member, Settings } from "../types";
@@ -35,6 +34,8 @@ export async function authClient() {
 
 export interface AuthUser extends Account {
   id: string;
+  /** This sign-in, which may have ended by now: the token is only checked for whether it was real. */
+  session_id: string;
 }
 
 /** The signed-in account, or null when signed out. */
@@ -48,13 +49,19 @@ export async function getUser(): Promise<AuthUser | null> {
   const email = typeof c.email === "string" ? c.email : "";
   return {
     id: c.sub,
+    session_id: String(c.session_id ?? ""),
     email,
     name: String(meta.full_name ?? meta.name ?? email.split("@")[0] ?? "Me"),
     avatar_url: (meta.avatar_url ?? meta.picture ?? null) as string | null,
   };
 }
 
-/** The part of the user the browser may see: everything except their auth user id. */
+/** Whether someone's sign-in is still going. After signing out, here or everywhere, a copy of the token stays valid for a while. */
+export async function isLiveSession({ id, session_id }: AuthUser): Promise<boolean> {
+  return isUuid(session_id) && (check(await db().rpc("is_live_session", { p_user_id: id, p_session_id: session_id })) as boolean);
+}
+
+/** The part of the user the browser may see: everything except the ids. */
 export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
   return { email, name, avatar_url };
 }
@@ -63,6 +70,8 @@ export interface GroupContext {
   id: string;
   settings: Settings;
   defaultSplit: DefaultSplit | null;
+  /** Whether there are repeating expenses to create first, see `catchUp`. */
+  hasDue: boolean;
   /** Everyone in the group, archived people included, oldest first. */
   members: Map<string, Member>;
 }
@@ -71,6 +80,8 @@ export interface GroupContext {
 export interface Viewer {
   user: AuthUser;
   member: Member;
+  /** Whether they want notifications about this group. */
+  notifications: boolean;
   group: GroupContext;
 }
 
@@ -83,9 +94,12 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   // One wave: the group plus every member (the viewer is among them), so mutations need no further lookups.
   const [groupRes, rows] = await timed(
     "viewer group+members",
-    Promise.all([db().from("groups").select("name, currency, simplify_debts, default_split").eq("id", groupId).maybeSingle(), allGroupRows<MemberRow>("members", "*", groupId)]),
+    Promise.all([
+      db().from("groups").select("name, currency, simplify_debts, default_split, has_due_expenses").eq("id", groupId).maybeSingle(),
+      allGroupRows<MemberRow>("members", "*", groupId),
+    ]),
   );
-  const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean; default_split: DefaultSplit | null } | null;
+  const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean; default_split: DefaultSplit | null; has_due_expenses: boolean } | null;
   const own = rows.find((m) => m.auth_user_id === user.id);
   if (!group || !own || own.archived) return null;
 
@@ -94,29 +108,20 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   return {
     user,
     member: members.get(own.id)!,
+    notifications: own.notifications,
     group: {
       id: groupId,
       settings: { group_name: group.name, currency: group.currency, simplify_debts: group.simplify_debts },
       defaultSplit: group.default_split,
+      hasDue: group.has_due_expenses,
       members,
     },
   };
 }
 
-type MemberRow = Omit<Member, "linked"> & { auth_user_id: string | null; group_id: string };
+type MemberRow = Omit<Member, "linked"> & { auth_user_id: string | null; group_id: string; notifications: boolean };
 
 /** Drop the auth user id: the browser only needs to know who has joined. */
 function publicMember({ id, name, color, archived, created_at, email, avatar_url, auth_user_id }: MemberRow): Member {
   return { id, name, color, archived, created_at, email, avatar_url, linked: Boolean(auth_user_id) };
-}
-
-function digest(s: string) {
-  return createHmac("sha256", "splitwise-clone:v1").update(s).digest();
-}
-
-/** Check the passcode that lets someone with no group create one. Never matches if GROUP_PASSCODE isn't configured. */
-export function passcodeMatches(input: string): boolean {
-  const expected = process.env.GROUP_PASSCODE;
-  if (!expected) return false;
-  return timingSafeEqual(digest(input), digest(expected));
 }

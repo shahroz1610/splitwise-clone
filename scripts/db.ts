@@ -1,4 +1,5 @@
 /** The local database: `bun run db:start`, `db:stop`, `db:reset`, `db:seed`, and `dev:local` to run the app on it. */
+import { createClient } from "@supabase/supabase-js";
 import { authAdmin } from "./auth-admin";
 import { appEnv, cliEnv, main, ROOT, readStack, requireDocker, SetupError, SUPABASE_BIN } from "./local-stack";
 import { PASSWORD, seed, USERS } from "./seed";
@@ -30,6 +31,8 @@ const commands: Record<string, () => Promise<void>> = {
   },
   async reset() {
     const stack = await readStack();
+    // Resetting the database only forgets about stored files. There's no bucket yet the first time, which is fine.
+    await createClient(stack.apiUrl, stack.serviceRoleKey).storage.emptyBucket("receipts");
     await sh([SUPABASE_BIN, "db", "reset", "--local"]);
     await authAdmin(stack).waitForEmailCodes();
     await seedAndReport();

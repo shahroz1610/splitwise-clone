@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "../support/client";
 import { groupRows, userId } from "../support/database";
-import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, type User } from "../support/fixtures";
+import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, schedule, type User } from "../support/fixtures";
+import { PNG } from "../support/images";
+
+const photo = () => new Blob([PNG], { type: "image/png" });
 
 /** Mallory has a group of her own and tries to get at Olivia's. */
 async function twoGroups() {
@@ -10,8 +13,15 @@ async function twoGroups() {
   const expenseId = await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Olivia, target.people.Oscar] });
   const paymentId = await target.addPayment(target.people.Oscar, target.people.Olivia, 100);
   const categoryId: string = (await olivia.must("POST", target.path("/categories"), { label: "Theirs" })).id;
-  return { mallory, olivia, own, target, expenseId, paymentId, categoryId };
+  await olivia.must("DELETE", target.path(`/expenses/${await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Oscar] })}`));
+  const deletionId = (await target.state()).activity[0].id;
+  const commentId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/comments`), { body: "Their comment" })).id;
+  const photoId = crypto.randomUUID();
+  await olivia.must("PUT", target.path(`/expenses/${expenseId}/photos/${photoId}`), photo());
+  const scheduleId = await target.addSchedule({ paidBy: target.people.Olivia, among: [target.people.Oscar] });
+  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId, scheduleId };
 }
+const SPLITWISE = "Date,Description,Category,Cost,Currency,A,B\n2026-07-04,Imported,General,20.00,USD,10.00,-10.00\n";
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
 
@@ -24,9 +34,24 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add an expense", ({ target: { people: p } }) => ["POST", "/expenses", expense({ paidBy: p.Olivia, among: [p.Oscar] })]],
   ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
+  ["read comments", ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
+  ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
+  ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
+  ["see a photo", ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
+  ["add a photo", ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
+  ["remove a photo", ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+  ["add a repeating expense", ({ target: { people: p } }) => ["POST", "/schedules", schedule({ paidBy: p.Olivia, among: [p.Oscar] })]],
+  ["change a repeating expense", ({ target: { people: p }, scheduleId }) => ["PUT", `/schedules/${scheduleId}`, schedule({ paidBy: p.Olivia, among: [p.Olivia] })]],
+  ["stop a repeating expense", ({ scheduleId }) => ["DELETE", `/schedules/${scheduleId}`]],
+  ["look at a file to import", () => ["POST", "/import/preview", { csv: SPLITWISE }]],
+  ["import a file", ({ target: { people: p } }) => ["POST", "/import", { csv: SPLITWISE, people: [{ member_id: p.Olivia }, { member_id: p.Oscar }] }]],
+  ["remind someone", ({ target: { people: p } }) => ["POST", "/reminders", { member_id: p.Oscar }]],
+  ["turn off notifications", () => ["PATCH", "/notifications", { on: false }]],
+  ["list what was deleted", () => ["GET", "/deleted"]],
+  ["restore an expense", ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
   ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
   ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
   ["archive a person", ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
@@ -88,6 +113,22 @@ describe("someone else's ids, sent through my own group", () => {
     ["delete their expense", 404, ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
     ["edit their payment", 404, ({ own: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Mallory, p.Mike)]],
     ["delete their payment", 404, ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+    ["restore their expense", 404, ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
+    ["read their comments", 404, ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
+    ["comment on their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Hello" }]],
+    ["delete their comment", 404, ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
+    ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
+    ["see their photo", 404, ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
+    ["see their photo through my expense", 404, ({ photoId }, id) => ["GET", `/expenses/${id}/photos/${photoId}`]],
+    ["add a photo to their expense", 404, ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
+    ["remove their photo", 404, ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
+    ["remove their photo through my expense", 404, ({ photoId }, id) => ["DELETE", `/expenses/${id}/photos/${photoId}`]],
+    ["change their repeating expense", 404, ({ own: { people: p }, scheduleId }) => ["PUT", `/schedules/${scheduleId}`, schedule({ paidBy: p.Mallory, among: [p.Mallory] })]],
+    ["stop their repeating expense", 404, ({ scheduleId }) => ["DELETE", `/schedules/${scheduleId}`]],
+    ["repeat an expense they pay", 400, ({ own, target }) => ["POST", "/schedules", schedule({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    ["repeat an expense they share", 400, ({ own, target }) => ["POST", "/schedules", schedule({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Oscar] })]],
+    ["import a file for them", 400, ({ own, target }) => ["POST", "/import", { csv: SPLITWISE, people: [{ member_id: own.people.Mallory }, { member_id: target.people.Oscar }] }]],
+    ["remind their person", 404, ({ target }) => ["POST", "/reminders", { member_id: target.people.Oscar }]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
@@ -99,8 +140,19 @@ describe("someone else's ids, sent through my own group", () => {
     ["rename their category", 404, ({ categoryId }) => ["PATCH", `/categories/${categoryId}`, { label: "Changed" }]],
     ["remove their category", 404, ({ categoryId }) => ["DELETE", `/categories/${categoryId}`]],
     ["add an expense they paid", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    [
+      "add an expense they paid part of",
+      400,
+      ({ own, target }) => ["POST", "/expenses", expense({ paidBy: { [own.people.Mallory]: 999, [target.people.Olivia]: 1 }, among: [own.people.Mallory] })],
+    ],
+    ["record money back they received", 400, ({ own, target }) => ["POST", "/expenses", expense({ kind: "income", paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
     ["add an expense they share", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Olivia] })]],
     ["make them the payer of my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
+    [
+      "make them pay part of my expense",
+      400,
+      ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: { [own.people.Mallory]: 1, [target.people.Oscar]: 999 }, among: [own.people.Mallory] })],
+    ],
     ["add them to my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Oscar] })]],
     ["record a payment to them", 400, ({ own, target }) => ["POST", "/payments", payment(own.people.Mallory, target.people.Olivia)]],
     ["record a payment from them", 400, ({ own, target }) => ["POST", "/payments", payment(target.people.Olivia, own.people.Mallory)]],
@@ -135,9 +187,9 @@ describe("someone else's ids, sent through my own group", () => {
 
 describe("what the browser is sent", () => {
   test("one group's data has nothing from another", async () => {
-    const { mallory, own, target, expenseId, paymentId, categoryId } = await twoGroups();
+    const { mallory, own, target, expenseId, paymentId, categoryId, commentId, photoId, scheduleId } = await twoGroups();
     const { text } = await mallory.send("GET", own.path("/state"));
-    for (const id of [target.id, expenseId, paymentId, categoryId, ...Object.values(target.people)]) expect(text).not.toContain(id);
+    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, photoId, scheduleId, ...Object.values(target.people)]) expect(text).not.toContain(id);
   });
 
   test("never an account id", async () => {

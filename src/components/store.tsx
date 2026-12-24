@@ -4,8 +4,8 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
-import { ApiError, request, useLatest } from "@/lib/request";
-import type { Category, Expense, GroupState, Member, Payment } from "@/lib/types";
+import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
+import type { Category, Expense, GroupState, Member, Payment, Schedule } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -16,6 +16,7 @@ export interface SettlePrefill {
 type Dialog =
   | { kind: "expense"; expense: Expense | null }
   | { kind: "expense-detail"; expense: Expense }
+  | { kind: "schedule"; schedule: Schedule }
   | { kind: "settle"; prefill: SettlePrefill }
   | { kind: "payment"; payment: Payment }
   | null;
@@ -28,7 +29,7 @@ interface Store {
   loadError: string | null;
   reload: () => Promise<void>;
   /** Call an endpoint of this group; `path` is relative to it, like "/expenses". */
-  api: <T = unknown>(method: string, path: string, body?: Record<string, unknown>) => Promise<T>;
+  api: <T = unknown>(method: string, path: string, body?: RequestBody) => Promise<T>;
   /** The signed-in user's member id. */
   meId: string | null;
   me: Member | null;
@@ -82,7 +83,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   }, [reload]);
 
   const api = useCallback(
-    async <T,>(method: string, path: string, body?: Record<string, unknown>): Promise<T> => {
+    async <T,>(method: string, path: string, body?: RequestBody): Promise<T> => {
       const started = performance.now();
       try {
         const data = await request<T>(method, `/api/groups/${groupId}${path}`, body);
@@ -142,19 +143,26 @@ export function useGroup(): Store {
 
 /**
  * The people a form offers: everyone active, plus `alsoIds`, who are on what's being edited. Whoever is there while the form is
- * open stays, even if someone else removes them in the meantime, shown as archived. Otherwise a list would show another person
- * than the one that's chosen and saved, and a split would silently change.
+ * open stays, even if someone else removes them in the meantime, shown as archived with their latest known name. Otherwise a list
+ * would show another person than the one that's chosen and saved, and a split would silently change.
  */
 export function usePeople(alsoIds: (string | undefined)[] = []): Member[] {
   const { activeMembers, member } = useGroup();
-  const [seen, setSeen] = useState(() => [...activeMembers, ...[...new Set(alsoIds)].flatMap((id) => (id && member(id)?.archived ? [member(id)!] : []))]);
+  const [seen, setSeen] = useState(() => {
+    const active = new Set(activeMembers.map((m) => m.id));
+    return [...activeMembers, ...[...new Set(alsoIds)].flatMap((id) => (id && !active.has(id) ? [member(id) ?? deletedMember(id)] : []))];
+  });
+  const latest = seen.map((m) => member(m.id) ?? m);
   const joined = activeMembers.filter((m) => !seen.some((s) => s.id === m.id));
-  if (joined.length) setSeen([...seen, ...joined]);
+  if (joined.length || latest.some((m, i) => m !== seen[i])) setSeen([...latest, ...joined]);
   return useMemo(() => {
     const active = new Set(activeMembers.map((m) => m.id));
     return [...activeMembers, ...seen.filter((m) => !active.has(m.id)).map((m) => ({ ...m, archived: true }))];
   }, [activeMembers, seen]);
 }
+
+/** Stands in for someone who was deleted before the form was opened, so nothing is known about them any more. */
+const deletedMember = (id: string): Member => ({ id, name: "Deleted person", color: "#a1a1aa", archived: true, created_at: "", email: null, avatar_url: null, linked: false });
 
 /** Their name in a form, saying so if they're no longer in the group. */
 export const personName = (m: Member) => (m.archived ? `${m.name} (former member)` : m.name);

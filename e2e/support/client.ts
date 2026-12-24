@@ -4,6 +4,7 @@ export interface Reply {
   status: number;
   /** Raw body, for comparing answers byte for byte. */
   text: string;
+  bytes: Uint8Array;
   // biome-ignore lint/suspicious/noExplicitAny: JSON of whichever route was called
   data: any;
   headers: Headers;
@@ -13,14 +14,16 @@ export interface Reply {
 export class Client {
   readonly cookies = new Map<string, string>();
 
-  async send(method: string, path: string, body?: unknown): Promise<Reply> {
+  /** The body is sent as JSON, or as it is if it's a Blob. */
+  async send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
     const res = await fetch(BASE_URL + path, {
       method,
       headers: {
         cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-        ...(body !== undefined && { "content-type": "application/json" }),
+        ...(body !== undefined && { "content-type": body instanceof Blob ? body.type : "application/json" }),
+        ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
       redirect: "manual",
     });
     for (const line of res.headers.getSetCookie()) {
@@ -30,12 +33,13 @@ export class Client {
       if (!value || /max-age=0(;|$)/i.test(line)) this.cookies.delete(name);
       else this.cookies.set(name, value);
     }
-    const text = await res.text();
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
     let data: unknown;
     try {
       data = JSON.parse(text);
     } catch {}
-    return { status: res.status, text, data, headers: res.headers };
+    return { status: res.status, text, bytes, data, headers: res.headers };
   }
 
   /** For steps that have to work before the actual check. Returns the response data. */

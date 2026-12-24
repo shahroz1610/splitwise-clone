@@ -7,13 +7,15 @@ import { useLatest } from "@/lib/request";
 import type { GroupState, Settings } from "@/lib/types";
 import { CategoriesCard } from "../Categories";
 import { DefaultSplitCard } from "../DefaultSplit";
+import { ImportCard } from "../Import";
+import { NotificationsCard } from "../Notifications";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
 
 export function SettingsTab() {
   const { groupId, state, api, me } = useGroup();
-  const { signOut, signOutError } = useSignOut();
+  const { signOut, signOutEverywhere, signOutError } = useSignOut();
   // Values the server has accepted but the group on screen doesn't show yet. They stand in for the old ones until the
   // next refresh, which may be the one after a save or, if that failed, a later one. `over` is the state they cover.
   const [accepted, setAccepted] = useState<{ values: Partial<Settings>; over?: GroupState } | null>(null);
@@ -80,6 +82,8 @@ export function SettingsTab() {
 
       <InviteCard />
 
+      <NotificationsCard />
+
       <Card className="flex items-center gap-4 p-5">
         <div className="flex-1">
           <p className="text-sm font-medium">Simplify debts</p>
@@ -102,6 +106,8 @@ export function SettingsTab() {
         </a>
       </Card>
 
+      <ImportCard />
+
       <Card className="flex items-center gap-4 p-5">
         {state!.viewer.avatar_url ? (
           // biome-ignore lint/performance/noImgElement: a tiny Google profile picture, already sized and served by Google
@@ -115,9 +121,14 @@ export function SettingsTab() {
             You are <b className="font-medium text-fg">{me?.name}</b> in this group.
           </p>
         </div>
-        <Button onClick={signOut}>
-          <LogOut size={15} /> Sign out
-        </Button>
+        <div className="flex shrink-0 flex-col gap-2">
+          <Button onClick={signOut}>
+            <LogOut size={15} /> Sign out
+          </Button>
+          <Button size="sm" variant="ghost" onClick={signOutEverywhere} title="For a lost phone, for example. It also turns off the notifications on all of them.">
+            Sign out on all devices
+          </Button>
+        </div>
         {signOutError}
       </Card>
     </div>

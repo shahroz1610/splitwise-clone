@@ -1,12 +1,11 @@
 "use client";
 
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type RefObject, useRef, useState } from "react";
 import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIcon, DEFAULT_ICON, GENERAL, MAX_CATEGORIES, pickColor } from "@/lib/categories";
 import type { Category } from "@/lib/types";
 import { useGroup } from "./store";
-import { Button, Card, cx, ErrorText, Field, Input } from "./ui";
+import { Button, Card, closeEditor, cx, ErrorText, Field, Input } from "./ui";
 
 export function CategoriesCard() {
   const { state, category } = useGroup();
@@ -20,11 +19,13 @@ export function CategoriesCard() {
     opener.current = button;
     setOpen({ id, action });
   }
-  /** Closing takes the focused button away, so put the keyboard back at what opened it, or at the heading if that goes too. */
-  function close(removed = false) {
-    flushSync(() => setOpen(null));
-    (removed ? heading : opener).current?.focus();
-  }
+  /** The keyboard goes back to what opened it, or to the heading if that goes away too. */
+  const close: Close = (editor, removed = false) =>
+    closeEditor(
+      editor,
+      () => setOpen(null),
+      () => (removed ? heading : opener).current,
+    );
 
   return (
     <Card className="p-5">
@@ -64,13 +65,13 @@ export function CategoriesCard() {
                   </button>
                 )}
               </div>
-              {action === "edit" && <CategoryEditor category={c} onClose={() => close()} />}
+              {action === "edit" && <CategoryEditor category={c} onClose={close} />}
               {action === "remove" && <RemoveCategory category={c} count={expenses.filter((e) => e.category === c.id).length} general={category(GENERAL).label} onClose={close} />}
             </li>
           );
         })}
       </ul>
-      {open?.id === "new" && <CategoryEditor category={null} onClose={() => close()} />}
+      {open?.id === "new" && <CategoryEditor category={null} onClose={close} />}
       {/* Hidden rather than gone while adding one, so it can have the focus back. */}
       <div className={cx("mt-3 flex items-center gap-3", open?.id === "new" && "hidden")}>
         <Button size="sm" onClick={(e) => start(e.currentTarget, "new", "edit")} disabled={categories.length >= MAX_CATEGORIES}>
@@ -82,16 +83,19 @@ export function CategoriesCard() {
   );
 }
 
-/** Runs a request, then closes. Shows what went wrong otherwise. */
-function useSave(onClose: () => void) {
+type Close = (editor: HTMLElement | null, removed?: boolean) => void;
+
+/** Runs a request, then closes the editor it came from. Shows what went wrong otherwise. */
+function useSave(editor: RefObject<HTMLElement | null>, onClose: (editor: HTMLElement | null) => void) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run(request: () => Promise<unknown>) {
+    const saved = editor.current;
     setBusy(true);
     setError(null);
     try {
       await request();
-      onClose();
+      onClose(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save.");
       setBusy(false);
@@ -100,15 +104,16 @@ function useSave(onClose: () => void) {
   return { error, busy, run };
 }
 
-function RemoveCategory({ category, count, general, onClose }: { category: Category; count: number; general: string; onClose: (removed?: boolean) => void }) {
+function RemoveCategory({ category, count, general, onClose }: { category: Category; count: number; general: string; onClose: Close }) {
   const { api } = useGroup();
-  const { error, busy, run } = useSave(() => onClose(true));
+  const area = useRef<HTMLDivElement>(null);
+  const { error, busy, run } = useSave(area, (saved) => onClose(saved, true));
   return (
-    <div className="space-y-2 py-2">
+    <div ref={area} className="space-y-2 py-2">
       <p className="text-sm text-muted">{count === 0 ? "No expenses use this category." : `${count} ${count === 1 ? "expense" : "expenses"} will move to “${general}”.`}</p>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={() => onClose()}>
+        <Button size="sm" variant="ghost" onClick={() => onClose(area.current)}>
           Keep
         </Button>
         <Button size="sm" variant="danger" disabled={busy} onClick={() => run(() => api("DELETE", `/categories/${category.id}`))}>
@@ -120,15 +125,17 @@ function RemoveCategory({ category, count, general, onClose }: { category: Categ
 }
 
 /** Add a category, or change one. */
-function CategoryEditor({ category, onClose }: { category: Category | null; onClose: () => void }) {
+function CategoryEditor({ category, onClose }: { category: Category | null; onClose: Close }) {
   const { state, api } = useGroup();
   const [label, setLabel] = useState(category?.label ?? "");
   const [icon, setIcon] = useState(category?.icon ?? DEFAULT_ICON);
   const [color, setColor] = useState(() => category?.color ?? pickColor(state!.categories, Object.keys(CATEGORY_COLORS)));
-  const { error, busy, run } = useSave(onClose);
+  const form = useRef<HTMLFormElement>(null);
+  const { error, busy, run } = useSave(form, onClose);
 
   return (
     <form
+      ref={form}
       className="space-y-3 py-3"
       onSubmit={(e) => {
         e.preventDefault();
@@ -170,7 +177,7 @@ function CategoryEditor({ category, onClose }: { category: Category | null; onCl
       </fieldset>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onClose(form.current)}>
           Cancel
         </Button>
         <Button type="submit" size="sm" variant="primary" disabled={busy || !label.trim()}>

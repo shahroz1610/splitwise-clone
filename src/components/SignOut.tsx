@@ -2,27 +2,35 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { currentSubscription, inTime } from "@/lib/browser-push";
 import { request } from "@/lib/request";
 import { ErrorText } from "./ui";
 
 /**
- * Sign out, then load the group list from scratch (or the same page, with `stay`) so nothing from this account
+ * Sign out here, or with `everywhere` on all of the account's devices, then load the group list from scratch (or the same page, with `stay`) so nothing from this account
  * stays in memory. Render `signOutError` anywhere: it shows above the page if signing out didn't work.
  */
 export function useSignOut({ stay = false } = {}) {
   const [failed, setFailed] = useState(false);
 
-  async function signOut() {
+  async function leave(everywhere: boolean) {
     setFailed(false);
+    // The next person on this device mustn't get this account's notifications.
+    const subscription = await inTime(currentSubscription());
+    let warning: string | undefined;
     try {
-      await request("POST", "/auth/signout");
+      ({ warning } = await request<{ warning?: string }>("POST", "/auth/signout", { endpoint: subscription?.endpoint, everywhere }));
     } catch {
       setFailed(true);
       return;
     }
-    if (stay || window.location.pathname === "/") window.location.reload();
+    if (subscription) await inTime(subscription.unsubscribe());
+    const path = stay ? window.location.pathname : "/";
+    // The sign-in screen shows it, as after a sign-in that failed.
+    if (warning) window.location.assign(`${path}?auth_error=${encodeURIComponent(warning)}`);
+    else if (path === window.location.pathname) window.location.reload();
     // A full page load on purpose: client-side navigation would keep this account's pages in memory.
-    else window.location.assign("/");
+    else window.location.assign(path);
   }
 
   const signOutError =
@@ -36,5 +44,5 @@ export function useSignOut({ stay = false } = {}) {
       document.body,
     );
 
-  return { signOut, signOutError };
+  return { signOut: () => leave(false), signOutEverywhere: () => leave(true), signOutError };
 }

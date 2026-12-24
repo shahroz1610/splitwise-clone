@@ -1,8 +1,11 @@
 import { SQL } from "bun";
 import { stack } from "./fixtures";
 
-/** Straight into the local database, as its owner. For the API tests only: Playwright runs on Node, which has no `bun`. */
-export const sql = new SQL(stack.dbUrl, { max: 4 });
+/**
+ * Straight into the local database, as its owner. For the API tests only: Playwright runs on Node, which has no `bun`. Four tests run
+ * at a time, and one about waiting needs three connections. With fewer than twelve, they can hold each other up for good.
+ */
+export const sql = new SQL(stack.dbUrl, { max: 12 });
 
 /** Everything stored for a group, to check that nothing in it changed. */
 export async function groupRows(groupId: string) {
@@ -11,9 +14,17 @@ export async function groupRows(groupId: string) {
            (select jsonb_agg(to_jsonb(m) order by m.id) from members m where m.group_id = ${groupId}) as members,
            (select jsonb_agg(to_jsonb(c) order by c.id) from categories c where c.group_id = ${groupId}) as categories,
            (select jsonb_agg(to_jsonb(e) order by e.id) from expenses e where e.group_id = ${groupId}) as expenses,
+           (select jsonb_agg(to_jsonb(p) order by p.expense_id, p.member_id) from expense_payers p where p.group_id = ${groupId}) as payers,
            (select jsonb_agg(to_jsonb(s) order by s.expense_id, s.member_id)
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,
+           (select jsonb_agg(to_jsonb(c) order by c.id) from comments c where c.group_id = ${groupId}) as comments,
+           (select jsonb_agg(to_jsonb(p) order by p.id) from receipt_photos p where p.group_id = ${groupId}) as photos,
+           (select jsonb_agg(to_jsonb(s) order by s.id) from schedules s where s.group_id = ${groupId}) as schedules,
+           (select jsonb_agg(to_jsonb(p) order by p.schedule_id, p.member_id) from schedule_payers p where p.group_id = ${groupId}) as schedule_payers,
+           (select jsonb_agg(to_jsonb(s) order by s.schedule_id, s.member_id) from schedule_splits s where s.group_id = ${groupId}) as schedule_splits,
            (select jsonb_agg(to_jsonb(p) order by p.id) from payments p where p.group_id = ${groupId}) as payments,
+           (select jsonb_agg(to_jsonb(r) order by r.row_key) from splitwise_rows r where r.group_id = ${groupId}) as splitwise_rows,
+           (select jsonb_agg(to_jsonb(r) order by r.from_member, r.to_member) from reminders r where r.group_id = ${groupId}) as reminders,
            (select jsonb_agg(to_jsonb(a) order by a.id) from activity a where a.group_id = ${groupId}) as activity`;
   return row as Record<string, unknown>;
 }

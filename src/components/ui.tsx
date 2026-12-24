@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -158,6 +159,18 @@ export function Modal({
   );
 }
 
+/**
+ * Close an editor that's part of a page, and put the keyboard at `next`, because the button it was on goes away. A slow save can
+ * finish long after someone moved on: then the focus stays where they are, and an editor opened since stays open.
+ */
+export function closeEditor(editor: HTMLElement | null, close: () => void, next: () => HTMLElement | null) {
+  if (!editor?.isConnected) return;
+  const focused = document.activeElement;
+  const movedOn = focused && focused !== document.body && !editor.contains(focused);
+  flushSync(close);
+  if (!movedOn) next()?.focus();
+}
+
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button
@@ -170,6 +183,25 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
     >
       <span className={cx("absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform", checked && "translate-x-5")} />
     </button>
+  );
+}
+
+/** A choice between a few things, all of them visible. */
+export function Segmented({ options, value, onChange }: { options: { id: string; label: string }[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="inline-flex shrink-0 rounded-lg bg-subtle p-1 text-[13px]">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          onClick={() => onChange(o.id)}
+          aria-pressed={value === o.id}
+          className={cx("min-h-9 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors", value === o.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -212,8 +244,10 @@ export function ErrorText({ children }: { children: ReactNode }) {
   return <p className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">{children}</p>;
 }
 
-export function today() {
-  const d = new Date();
+export const today = () => isoDate(new Date());
+
+/** The day it is here at that time, as "2026-01-31". */
+export function isoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -221,4 +255,21 @@ export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions = { mon
   // Date-only strings are parsed as UTC by default; pin them to local midnight instead.
   const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T00:00:00`) : new Date(iso);
   return d.toLocaleDateString(undefined, opts);
+}
+
+function timeAgo(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function TimeAgo({ iso }: { iso: string }) {
+  return (
+    <time dateTime={iso} title={new Date(iso).toLocaleString()}>
+      {timeAgo(iso)}
+    </time>
+  );
 }
