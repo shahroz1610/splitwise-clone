@@ -8,7 +8,7 @@ import { db } from "./supabase";
 type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
 
 const EXPENSE_COLUMNS =
-  "id, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
+  "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
 const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
 
 /** All expenses and payments of a group, newest first. */

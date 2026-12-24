@@ -5,6 +5,7 @@ import type { Expense, Member, Payment } from "./types";
 const member = (id: string, name: string, archived = false): Member => ({ id, name, archived, color: "", created_at: "", email: null, avatar_url: null, linked: false });
 const expense = (e: Partial<Expense>): Expense => ({
   id: "e",
+  kind: "expense",
   description: "Dinner",
   amount_cents: 1000,
   payers: [{ member_id: "a", paid_cents: 1000 }],
@@ -71,6 +72,11 @@ test("several payers are named with what each paid, and can't run as a formula e
   expect(paidBy("Lee, Anna", "B;=1")).toBe(`"Lee, Anna 7.00 + B;'=1 3.00",,10.00,,`);
   // Someone who only paid has a column too.
   expect(lines(csv([anna, member("b", "Gone", true)], [expense({ payers })]))[0]).toContain(",Anna,Gone,");
+});
+
+test("money back is called Income, with its amounts as they are", () => {
+  const [, row] = lines(csv([anna, ben], [expense({ kind: "income", description: "Deposit" })]));
+  expect(row).toBe("2026-01-01,Income,Deposit,Food & drink,EUR,10.00,Anna,,10.00,,");
 });
 
 test("commas, quotes and line breaks are quoted", () => {

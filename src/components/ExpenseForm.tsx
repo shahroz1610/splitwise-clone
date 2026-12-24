@@ -6,12 +6,12 @@ import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { centsToInput } from "@/lib/money";
 import { computeSplits, payersError } from "@/lib/splits";
-import type { Expense, ExpenseInput } from "@/lib/types";
+import type { Expense, ExpenseInput, ExpenseKind } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
-import { Button, cx, ErrorText, Field, Input, inputClass, Modal, Select, today } from "./ui";
+import { Button, cx, ErrorText, Field, Input, inputClass, Modal, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
 const SEVERAL = "several";
@@ -22,6 +22,8 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
 
   const people = usePeople(expense ? [...expense.splits, ...expense.payers].map((x) => x.member_id) : []);
 
+  const [kind, setKind] = useState<ExpenseKind>(expense?.kind ?? "expense");
+  const income = kind === "income";
   const [description, setDescription] = useState(expense?.description ?? "");
   const [amount, setAmount] = useState(expense ? centsToInput(expense.amount_cents) : "");
   const [paidBy, setPaidBy] = useState(expense?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
@@ -52,7 +54,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     if (!(amountCents > 0)) return setError(unclearAmount ?? "Enter an amount greater than zero.");
     const payers = several ? draftPayers(paid, people) : [{ member_id: paidBy, paid_cents: amountCents }];
     const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "").error).find(Boolean);
-    const wrongPayers = unclearPaid || payersError(amountCents, payers);
+    const wrongPayers = unclearPaid || payersError(kind, amountCents, payers);
     if (wrongPayers) return setError(wrongPayers);
     const unclear = unclearEntry(split, people);
     if (unclear) return setError(unclear);
@@ -61,6 +63,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     if (!result.ok) return setError(result.error);
 
     const payload: ExpenseInput = {
+      kind,
       description: description.trim(),
       amount_cents: amountCents,
       payers,
@@ -86,7 +89,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
       open
       wide
       onClose={onClose}
-      title={expense ? "Edit expense" : "Add an expense"}
+      title={income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
       footer={
         <>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -99,9 +102,26 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
       }
     >
       <form id="expense-form" onSubmit={submit} className="space-y-4">
+        <div>
+          <Segmented
+            options={[
+              { id: "expense", label: "Expense" },
+              { id: "income", label: "Money back" },
+            ]}
+            value={kind}
+            onChange={(k) => setKind(k as ExpenseKind)}
+          />
+          {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
           <Field label="Description">
-            <Input autoFocus value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Dinner, groceries, rent…" maxLength={120} />
+            <Input
+              autoFocus
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
+              maxLength={120}
+            />
           </Field>
           <Field label={`Amount (${currency})`}>
             <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
@@ -109,7 +129,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Field label="Paid by">
+          <Field label={income ? "Who received it" : "Paid by"}>
             <Select
               value={several ? SEVERAL : paidBy}
               onChange={(e) => {
@@ -141,9 +161,11 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
           </div>
         </div>
 
-        {several && <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} />}
+        {several && (
+          <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+        )}
 
-        <SplitEditor people={people} draft={split} onChange={setSplit} amountCents={amountCents} />
+        <SplitEditor people={people} draft={split} onChange={setSplit} amountCents={amountCents} income={income} />
 
         <Field label="Notes (optional)">
           <textarea

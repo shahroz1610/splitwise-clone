@@ -2,7 +2,7 @@ import { SQL } from "bun";
 import { formatMoney } from "../src/lib/money";
 import { joinNames } from "../src/lib/names";
 import { computeSplits } from "../src/lib/splits";
-import type { SplitType } from "../src/lib/types";
+import type { ExpenseKind, SplitType } from "../src/lib/types";
 import { authAdmin } from "./auth-admin";
 import type { LocalStack } from "./local-stack";
 
@@ -23,11 +23,13 @@ interface SeedGroup {
   /** `user` links the person to one of USERS. */
   people: { name: string; user?: string; color: string; archived?: boolean }[];
   expenses: {
+    /** "expense" if it isn't given. */
+    kind?: ExpenseKind;
     daysAgo: number;
     description: string;
     category: string;
     cents: number;
-    /** One person, or what each of several paid. */
+    /** One person, or what each of several paid. For income, who received it. */
     paidBy: string | Record<string, number>;
     split: SplitType;
     /** What was typed next to each person; ignored for "equal". */
@@ -93,6 +95,16 @@ const GROUPS: SeedGroup[] = [
       { daysAgo: 48, description: "Beach house", category: "travel", cents: 1850000, paidBy: "Carla", split: "equal", entries: { Carla: 0, Anna: 0, Farid: 0 } },
       { daysAgo: 47, description: "Scooters", category: "transport", cents: 240000, paidBy: "Anna", split: "shares", entries: { Carla: 1, Anna: 2 } },
       { daysAgo: 46, description: "Seafood dinner", category: "food", cents: 367500, paidBy: "Farid", split: "exact", entries: { Carla: 1200, Anna: 1175, Farid: 1300 } },
+      {
+        kind: "income",
+        daysAgo: 41,
+        description: "Beach house deposit",
+        category: "travel",
+        cents: 500000,
+        paidBy: "Carla",
+        split: "equal",
+        entries: { Carla: 0, Anna: 0, Farid: 0 },
+      },
     ],
     payments: [{ daysAgo: 40, from: "Anna", to: "Carla", cents: 300000, note: "UPI" }],
   },
@@ -155,9 +167,9 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
     const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents }));
     const payerNames = paid.map(([name]) => name);
     await tx`
-      select save_expense(${group.id}, null, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
+      select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
-        'expense_added', ${`Added “${e.description}” — ${formatMoney(e.cents, group.currency)} paid by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents})`;
+        'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents})`;
   }
   for (const p of group.payments) {
     await tx`

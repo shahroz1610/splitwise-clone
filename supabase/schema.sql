@@ -74,12 +74,15 @@ create table if not exists expenses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   group_id uuid not null references groups (id),
+  -- 'income' is money that came back, such as a refund: its payers are who received it, and the splits say whose it is.
+  -- Amounts are positive either way; expense_sign says which way they count.
+  kind text not null default 'expense' check (kind in ('expense', 'income')),
   constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id),
   -- Target for the composite foreign keys that keep what belongs to an expense inside its group.
   unique (group_id, id)
 );
 
--- Who paid for an expense, and how much each. save_expense checks that it adds up to the total.
+-- Who paid for an expense (or received an income), and how much each. save_expense checks that it adds up to the total.
 create table if not exists expense_payers (
   -- The expense's group, here so that both foreign keys can include it: a payer has to be in the same one.
   group_id uuid not null,
@@ -150,12 +153,22 @@ revoke all on sequence activity_id_seq from anon, authenticated;
 grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_payers, expense_splits, payments, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
 
+-- Which way the amounts of an expense count in balances. The only place in the database that decides it.
+create or replace function expense_sign(p_kind text)
+returns int
+language sql
+immutable
+as $$
+  select case p_kind when 'income' then -1 else 1 end;
+$$;
+
 -- Create or update an expense together with its payers and splits (and its activity entry) in one transaction.
 -- Everything is scoped to p_group_id: an expense in another group is "not found", and splits may only
 -- name members of the same group (payers are covered by the composite foreign key).
 create or replace function save_expense(
   p_group_id uuid,
   p_id uuid,
+  p_kind text,
   p_description text,
   p_amount_cents bigint,
   p_payers jsonb,
@@ -183,12 +196,13 @@ begin
   end if;
 
   if p_id is null then
-    insert into expenses (group_id, description, amount_cents, category, split_type, expense_date, notes)
-    values (p_group_id, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes)
+    insert into expenses (group_id, kind, description, amount_cents, category, split_type, expense_date, notes)
+    values (p_group_id, p_kind, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes)
     returning id into v_id;
   else
     update expenses
-       set description = p_description,
+       set kind = p_kind,
+           description = p_description,
            amount_cents = p_amount_cents,
            category = p_category,
            split_type = p_split_type,
@@ -290,7 +304,7 @@ end;
 $$;
 
 -- Groups an account is an active member of, with that member's net balance in each
--- (paid - shares + payments sent - payments received; positive means they get money back).
+-- (paid - shares, the other way round for income, + payments sent - payments received; positive means they get money back).
 create or replace function my_groups(p_auth_user_id uuid)
 returns table (id uuid, name text, currency text, member_count bigint, net_cents bigint)
 language sql
@@ -300,8 +314,8 @@ as $$
          g.name,
          g.currency,
          (select count(*) from members o where o.group_id = g.id and not o.archived),
-         ( (select coalesce(sum(p.paid_cents), 0) from expense_payers p where p.group_id = g.id and p.member_id = m.id)
-         - (select coalesce(sum(s.share_cents), 0) from expense_splits s where s.member_id = m.id)
+         ( (select coalesce(sum(expense_sign(e.kind) * p.paid_cents), 0) from expense_payers p join expenses e on e.id = p.expense_id where p.group_id = g.id and p.member_id = m.id)
+         - (select coalesce(sum(expense_sign(e.kind) * s.share_cents), 0) from expense_splits s join expenses e on e.id = s.expense_id where s.member_id = m.id)
          + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id)
          - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id)
          )::bigint
@@ -374,12 +388,14 @@ end;
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function save_expense(uuid, uuid, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+revoke execute on function expense_sign(text) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function my_groups(uuid) from public, anon, authenticated;
 revoke execute on function group_by_invite(text) from public, anon, authenticated;
 revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
-grant execute on function save_expense(uuid, uuid, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
+grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
+grant execute on function expense_sign(text) to service_role;
 grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
 grant execute on function my_groups(uuid) to service_role;
 grant execute on function group_by_invite(text) to service_role;

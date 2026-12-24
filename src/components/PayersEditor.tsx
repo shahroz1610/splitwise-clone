@@ -12,13 +12,14 @@ export function draftPayers(paid: Record<string, string>, people: Member[]): Exp
   return people.map((p) => ({ member_id: p.id, paid_cents: paid[p.id]?.trim() ? readAmount(paid[p.id]).cents : 0 })).filter((p) => p.paid_cents !== 0);
 }
 
-/** How much each person paid, when it's more than one. */
+/** How much each person paid or received, when it's more than one. */
 export function PayersEditor({
   people,
   paid,
   first,
   onChange,
   amountCents,
+  income,
 }: {
   people: Member[];
   /** What's typed next to people. */
@@ -28,6 +29,8 @@ export function PayersEditor({
   onChange: (change: Record<string, string>) => void;
   /** NaN while the amount can't be read. */
   amountCents: number;
+  /** Whether they received it, instead of paying. */
+  income: boolean;
 }) {
   const { state, fmt } = useGroup();
   const left = amountCents - draftPayers(paid, people).reduce((a, p) => a + p.paid_cents, 0);
@@ -35,7 +38,7 @@ export function PayersEditor({
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-medium text-muted">How much each person paid</span>
+        <span className="text-[13px] font-medium text-muted">How much each person {income ? "received" : "paid"}</span>
         {amountCents > 0 && left !== 0 && !Number.isNaN(left) && (
           <span className="text-xs font-medium text-owe">
             {fmt(Math.abs(left))} {left > 0 ? "left" : "over"}
@@ -51,7 +54,7 @@ export function PayersEditor({
               <Avatar member={p} size={26} />
               <span className={cx("min-w-0 flex-1 text-sm break-words", !(cents > 0) && "text-muted")}>{personName(p)}</span>
               <AmountInput
-                label={`${p.name} paid`}
+                label={`${p.name} ${income ? "received" : "paid"}`}
                 value={text}
                 onChange={(value) => onChange({ [p.id]: value })}
                 fmt={fmt}

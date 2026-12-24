@@ -7,12 +7,20 @@ export interface Debt {
   amount: number;
 }
 
+/**
+ * An amount of an expense the way it counts. Income is an expense the other way round: whoever received it owes the others their
+ * shares. The only place in the code that decides it.
+ */
+export function signed(e: Pick<Expense, "kind">, cents: number): number {
+  return e.kind === "income" ? -cents : cents;
+}
+
 export interface MemberStats {
   /** Positive: the group owes this person. Negative: this person owes the group. */
   net: number;
-  /** Total this person paid for expenses. */
+  /** Total this person paid for expenses, less what they received as income. */
   paid: number;
-  /** Total of this person's shares across expenses. */
+  /** Total of this person's shares across expenses, less their shares of income. */
   share: number;
   /** Settle-up payments sent and received. */
   sent: number;
@@ -34,13 +42,13 @@ export function memberStats(memberIds: string[], expenses: Expense[], payments: 
   for (const e of expenses) {
     for (const p of e.payers) {
       const m = get(p.member_id);
-      m.paid += p.paid_cents;
-      m.net += p.paid_cents;
+      m.paid += signed(e, p.paid_cents);
+      m.net += signed(e, p.paid_cents);
     }
     for (const s of e.splits) {
       const m = get(s.member_id);
-      m.share += s.share_cents;
-      m.net -= s.share_cents;
+      m.share += signed(e, s.share_cents);
+      m.net -= signed(e, s.share_cents);
     }
   }
   for (const p of payments) {
@@ -54,7 +62,7 @@ export function memberStats(memberIds: string[], expenses: Expense[], payments: 
   return stats;
 }
 
-/** What an expense changes in someone's balance: what they paid for others, or, below zero, what others paid for them. */
+/** What an expense changes in someone's balance: above zero they're owed that much for it, below zero they owe it. */
 export function balanceChange(e: Expense, memberId: string): number {
   return memberStats([memberId], [e], []).get(memberId)!.net;
 }
@@ -98,7 +106,7 @@ export function pairwiseDebts(expenses: Expense[], payments: Payment[]): Debt[] 
   };
 
   for (const e of expenses) {
-    for (const d of debtsToPayers(e)) add(d.from, d.to, d.amount);
+    for (const d of debtsToPayers(e)) add(d.from, d.to, signed(e, d.amount));
   }
   // A payment from A to B is the reverse of a debt: it reduces what A owes B.
   for (const p of payments) add(p.to_member, p.from_member, p.amount_cents);

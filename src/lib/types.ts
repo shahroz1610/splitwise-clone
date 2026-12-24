@@ -40,7 +40,10 @@ export interface ExpenseSplit {
   input_value: number | null;
 }
 
-/** Someone who paid for an expense, or for part of it. The parts add up to the total. */
+/** Money spent, or money that came back, such as a refund. Amounts are positive for both; `signed` says which way they count. */
+export type ExpenseKind = "expense" | "income";
+
+/** Someone who paid for an expense (or received an income), or part of it. The parts add up to the total. */
 export interface ExpensePayer {
   member_id: string;
   paid_cents: number;
@@ -48,9 +51,10 @@ export interface ExpensePayer {
 
 export interface Expense {
   id: string;
+  kind: ExpenseKind;
   description: string;
   amount_cents: number;
-  /** At least one, whoever paid most first. */
+  /** Who paid, or who received it if it's income. At least one, whoever had most of it first. */
   payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
@@ -124,6 +128,7 @@ export type InviteDetails =
 
 /** Payload the client sends to create/update an expense. Shares are computed on the server. */
 export interface ExpenseInput {
+  kind: ExpenseKind;
   description: string;
   amount_cents: number;
   payers: ExpensePayer[];

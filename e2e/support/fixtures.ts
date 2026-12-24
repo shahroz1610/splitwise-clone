@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { authAdmin } from "../../scripts/auth-admin";
 import { LOCAL_PASSCODE, parseStack, SetupError, STACK_ENV } from "../../scripts/local-stack";
-import type { GroupState, SplitType } from "../../src/lib/types";
+import type { ExpenseKind, GroupState, SplitType } from "../../src/lib/types";
 import { Client } from "./client";
 
 const status = process.env[STACK_ENV];
@@ -89,22 +89,25 @@ export async function newGroup(owner: User, { name = "Trip", currency = "USD", p
   return group;
 }
 
-/** Request body for an expense. `paidBy` is one person, or what each of several paid in cents. `among` is who shares it, with what was typed next to them (unused for "equal"). */
+/** Request body for an expense. `paidBy` is one person, or what each of several paid in cents (or received, for income). `among` is who shares it, with what was typed next to them (unused for "equal"). */
 export function expense({
   paidBy,
   among,
   cents = 1000,
   split = "equal",
   description = "Dinner",
+  kind = "expense",
 }: {
   paidBy: string | Record<string, number>;
   among: string[] | Record<string, number>;
   cents?: number;
   split?: SplitType;
   description?: string;
+  kind?: ExpenseKind;
 }) {
   const entries = Array.isArray(among) ? among.map((id) => [id, 0] as const) : Object.entries(among);
   return {
+    kind,
     description,
     amount_cents: cents,
     payers: Object.entries(typeof paidBy === "string" ? { [paidBy]: cents } : paidBy).map(([member_id, paid_cents]) => ({ member_id, paid_cents })),

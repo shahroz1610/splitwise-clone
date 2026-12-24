@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { balanceChange, type Debt, groupDebts, memberStats, pairwiseDebts, simplifyDebts, totalsByCurrency } from "./balances";
 import { allocate } from "./splits";
-import type { Expense, Payment } from "./types";
+import type { Expense, ExpenseKind, Payment } from "./types";
 
 /** `paid` is one person, or what each of several paid. */
-function expense(paid: string | Record<string, number>, shares: Record<string, number>): Expense {
+function expense(paid: string | Record<string, number>, shares: Record<string, number>, kind: ExpenseKind = "expense"): Expense {
   const splits = Object.entries(shares).map(([member_id, share_cents]) => ({ member_id, share_cents, input_value: null }));
   const amount_cents = splits.reduce((a, s) => a + s.share_cents, 0);
   return {
     id: "e",
+    kind,
     description: "Test",
     amount_cents,
     payers: Object.entries(typeof paid === "string" ? { [paid]: amount_cents } : paid).map(([member_id, paid_cents]) => ({ member_id, paid_cents })),
@@ -43,7 +44,7 @@ function history(ids: string[], seed: number) {
       return Object.fromEntries(ids.map((id, i) => [id, parts[i]]));
     };
     const paid = Object.fromEntries(Object.entries(divide()).filter(([, cents]) => cents > 0));
-    return expense(next(3) ? paid : ids[next(ids.length)], divide());
+    return expense(next(3) ? paid : ids[next(ids.length)], divide(), next(4) ? "expense" : "income");
   });
   const payments = Array.from({ length: 10 }, () => {
     const from = next(ids.length);
@@ -98,6 +99,23 @@ test("shares are owed to several payers in proportion to what they paid", () => 
       expect(Math.abs(amount - exact)).toBeLessThan(2);
     }
   }
+});
+
+test("income is an expense the other way round: whoever received it owes the others", () => {
+  // The landlord returned 900 to a, and 100 to b.
+  const deposit = expense({ a: 900, b: 100 }, { a: 250, b: 250, c: 500 }, "income");
+  const stats = memberStats(["a", "b", "c"], [deposit], []);
+  expect(stats.get("a")).toStrictEqual({ net: -650, paid: -900, share: -250, sent: 0, received: 0 });
+  expect(["a", "b", "c"].map((id) => balanceChange(deposit, id))).toEqual([-650, 150, 500]);
+  expect(pairwiseDebts([deposit], [])).toStrictEqual([
+    { from: "a", to: "c", amount: 450 },
+    { from: "a", to: "b", amount: 200 },
+    { from: "b", to: "c", amount: 50 },
+  ]);
+  // It undoes the expense it gives back.
+  const paid = expense({ a: 900, b: 100 }, { a: 250, b: 250, c: 500 });
+  expect(pairwiseDebts([paid, deposit], [])).toStrictEqual([]);
+  expect([...memberStats([], [paid, deposit], []).values()].every((s) => s.net === 0 && s.paid === 0 && s.share === 0)).toBe(true);
 });
 
 test("what one expense changes for someone", () => {

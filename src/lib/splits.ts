@@ -1,4 +1,4 @@
-import type { ExpensePayer, SplitType } from "./types";
+import type { ExpenseKind, ExpensePayer, SplitType } from "./types";
 
 export type SplitResult = { ok: true; shares: { member_id: string; share_cents: number; input_value: number | null }[] } | { ok: false; error: string };
 
@@ -53,16 +53,17 @@ function wrongTotal(sum: number, total: number): string | null {
   return diff === 0 ? null : `Amounts add up to ${(sum / 100).toFixed(2)}, ${(Math.abs(diff) / 100).toFixed(2)} ${diff > 0 ? "short of" : "over"} the total.`;
 }
 
-/** What's wrong with who paid for an expense, or null if nothing is. */
-export function payersError(amountCents: number, payers: ExpensePayer[]): string | null {
-  if (payers.length === 0) return "Choose who paid.";
-  if (new Set(payers.map((p) => p.member_id)).size !== payers.length) return "A person appears twice in who paid.";
-  if (!payers.every((p) => Number.isInteger(p.paid_cents) && p.paid_cents > 0)) return "Enter an amount greater than zero for everyone who paid.";
+/** What's wrong with who paid for an expense, or received an income, or null if nothing is. */
+export function payersError(kind: ExpenseKind, amountCents: number, payers: ExpensePayer[]): string | null {
+  const didWhat = kind === "income" ? "received it" : "paid";
+  if (payers.length === 0) return `Choose who ${didWhat}.`;
+  if (new Set(payers.map((p) => p.member_id)).size !== payers.length) return `A person appears twice in who ${didWhat}.`;
+  if (!payers.every((p) => Number.isInteger(p.paid_cents) && p.paid_cents > 0)) return `Enter an amount greater than zero for everyone who ${didWhat}.`;
   const wrong = wrongTotal(
     payers.reduce((a, p) => a + p.paid_cents, 0),
     amountCents,
   );
-  return wrong && `Who paid: ${wrong[0].toLowerCase()}${wrong.slice(1)}`;
+  return wrong && `Who ${didWhat}: ${wrong[0].toLowerCase()}${wrong.slice(1)}`;
 }
 
 /** Turn the form's per-person inputs into exact cent shares for an expense. */

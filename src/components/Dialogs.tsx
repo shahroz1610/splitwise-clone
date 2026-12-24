@@ -139,6 +139,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
   const { member, category, fmt, meId, api, setDialog } = useGroup();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const income = expense.kind === "income";
   const cat = category(expense.category);
   const Icon = categoryIcon(cat.icon);
 
@@ -157,11 +158,11 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
     <Modal
       open
       onClose={onClose}
-      title="Expense details"
+      title={income ? "Money back" : "Expense details"}
       footer={
         confirming ? (
           <>
-            <span className="mr-auto self-center text-sm text-muted">Delete this expense?</span>
+            <span className="mr-auto self-center text-sm text-muted">Delete this {income ? "entry" : "expense"}?</span>
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Keep
             </Button>
@@ -199,7 +200,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           <div key={p.member_id} className="flex items-center gap-2.5 text-sm">
             <Avatar member={member(p.member_id)} size={28} />
             <span>
-              <b className="font-medium">{p.member_id === meId ? "You" : member(p.member_id)?.name}</b> paid {fmt(p.paid_cents)}
+              <b className="font-medium">{p.member_id === meId ? "You" : member(p.member_id)?.name}</b> {income ? "received" : "paid"} {fmt(p.paid_cents)}
             </span>
           </div>
         ))}
@@ -208,7 +209,8 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
             <li key={s.member_id} className="flex items-center gap-2.5 text-sm">
               <Avatar member={member(s.member_id)} size={22} />
               <span className="flex-1">
-                {s.member_id === meId ? "You" : member(s.member_id)?.name} {s.member_id === meId ? "owe" : "owes"} <span className="tabular">{fmt(s.share_cents)}</span>
+                {s.member_id === meId ? "You" : member(s.member_id)?.name} {income ? (s.member_id === meId ? "get" : "gets") : s.member_id === meId ? "owe" : "owes"}{" "}
+                <span className="tabular">{fmt(s.share_cents)}</span>
               </span>
               {expense.split_type === "percent" && <span className="text-xs text-muted">{s.input_value}%</span>}
               {expense.split_type === "shares" && <span className="text-xs text-muted">{s.input_value} sh</span>}

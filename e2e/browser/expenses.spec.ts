@@ -259,6 +259,65 @@ test("an expense paid by several people", async ({ page }) => {
   expect((await group.state()).expenses[0].payers).toEqual([{ member_id: Cleo, paid_cents: 9000 }]);
 });
 
+test("money back, with several receivers, in every place it shows", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo"]);
+  const { Anna, Ben, Cleo } = group.people;
+  await group.addExpense({ paidBy: Anna, among: [Anna, Ben, Cleo], cents: 3000, description: "Groceries" });
+  // The usual split applies to money back too.
+  const entries = [Anna, Ben, Cleo].map((member_id, i) => ({ member_id, value: [1, 1, 2][i] }));
+  await anna.must("PATCH", group.path("/settings"), { default_split: { split_type: "shares", entries } });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  const main = page.getByRole("main");
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog");
+  await expect(form.getByRole("button", { name: "Expense", pressed: true })).toBeVisible();
+  await form.getByLabel("Description").fill("Deposit");
+  await form.getByRole("button", { name: "Money back" }).click();
+  await expect(page.getByRole("dialog", { name: "Add money back" })).toBeVisible();
+  // What was filled in stays.
+  await expect(form.getByLabel("Description")).toHaveValue("Deposit");
+  await form.getByLabel("Amount (EUR)").fill("40");
+  await form.getByLabel("Category").selectOption("Shopping");
+  await expect(form.getByLabel("Cleo shares")).toHaveValue("2");
+  await form.getByLabel("Who received it").selectOption("Several people…");
+  await form.getByLabel("Ben received").fill("10");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("Who received it: amounts add up to 10.00, 30.00 short of the total.")).toBeVisible();
+  await form.getByRole("button", { name: "Give the remaining €30.00 to Anna" }).click();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  const saved = (await group.state()).expenses.find((e) => e.description === "Deposit")!;
+  expect(saved).toMatchObject({ kind: "income", amount_cents: 4000 });
+  expect(Object.fromEntries(saved.splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [Anna]: 1000, [Ben]: 1000, [Cleo]: 2000 });
+
+  const row = main.getByRole("button", { name: /Deposit/ });
+  await expect(row).toContainText("You and Ben got back €40.00");
+  await expect(row).toContainText("you owe€20.00");
+  // 20 owed for the groceries, less the 20 that's the others'.
+  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expect(page.getByText("of -€10.00 group spend")).toBeVisible();
+  await page.getByPlaceholder("Search expenses").fill("refund");
+  await expect(main.getByRole("button", { name: /Groceries/ })).toBeHidden();
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Money back" });
+  await expect(details).toContainText("You received €30.00");
+  await expect(details).toContainText("Cleo gets €20.00");
+  await details.getByRole("button", { name: "Edit" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit money back" }).getByRole("button", { name: "Money back", pressed: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await openTab(page, "Activity");
+  await expect(page.getByText("Added money back “Deposit” — €40.00 received by Anna and Ben")).toBeVisible();
+  await openTab(page, "Insights");
+  await expect(page.getByText("-€10.00 total, after money back")).toBeVisible();
+  const legend = page.getByRole("listitem");
+  await expect(legend.nth(0)).toHaveText("Food & drink100%€30.00");
+  await expect(legend.nth(1)).toHaveText("Not in the chart, because more came back than was spent:");
+  await expect(legend.nth(2)).toHaveText("Shopping-€40.00");
+  await expect(page.locator(".recharts-pie-sector")).toHaveCount(1);
+});
+
 test("settle up", async ({ page }) => {
   const { anna, group } = await flat();
   await group.addExpense({ paidBy: group.people.Ben, among: [group.people.Anna, group.people.Ben], cents: 5000 });

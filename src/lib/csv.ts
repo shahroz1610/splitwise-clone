@@ -45,7 +45,16 @@ export function ledgerCsv({ settings, members, categories, expenses, payments }:
   const expenseCells = (e: Expense) => {
     const shares = new Map(e.splits.map((s) => [s.member_id, centsToInput(s.share_cents)]));
     return [
-      ...[e.expense_date, "Expense", text(e.description), labels.get(e.category) ?? "", settings.currency, centsToInput(e.amount_cents), paidBy(e), ""],
+      ...[
+        e.expense_date,
+        e.kind === "income" ? "Income" : "Expense",
+        text(e.description),
+        labels.get(e.category) ?? "",
+        settings.currency,
+        centsToInput(e.amount_cents),
+        paidBy(e),
+        "",
+      ],
       ...people.map((m) => shares.get(m.id) ?? ""),
       text(e.notes ?? ""),
     ];

@@ -3,7 +3,7 @@ import { GENERAL } from "../categories";
 import { formatMoney } from "../money";
 import { joinNames } from "../names";
 import { computeSplits, payersError } from "../splits";
-import type { ExpensePayer, SplitType } from "../types";
+import type { Expense, ExpenseKind, ExpensePayer, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, logActivity, str } from "./http";
@@ -28,9 +28,16 @@ function readPayers(payers: unknown): ExpensePayer[] {
   return payers.map((p: { member_id?: unknown; paid_cents?: unknown } | null) => ({ member_id: String(p?.member_id ?? ""), paid_cents: Number(p?.paid_cents) }));
 }
 
+/** For the activity log, like "Added “Dinner” — €30.00" or "Added money back “Deposit” — €500.00". */
+function logMessage(verb: string, { kind, description, amount_cents }: Pick<Expense, "kind" | "description" | "amount_cents">, currency: string) {
+  return `${verb} ${kind === "income" ? "money back " : ""}“${description}” — ${formatMoney(amount_cents, currency)}`;
+}
+
 /** Validate an expense payload, compute shares, save it atomically and log the activity. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, { group, member }: Viewer) {
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
+  const kind = body.kind as ExpenseKind;
+  if (kind !== "expense" && kind !== "income") throw new HttpError(400, "Choose between an expense and money back.");
   const description = str(body.description, "Description", { max: 120 });
   const amount = cents(body.amount_cents, "Amount");
   const payers = readPayers(body.payers);
@@ -48,7 +55,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     if (!members.has(mid)) throw new HttpError(400, "One of the selected people no longer exists.");
   }
 
-  const wrong = payersError(amount, payers);
+  const wrong = payersError(kind, amount, payers);
   if (wrong) throw new HttpError(400, wrong);
   const split = computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
@@ -58,6 +65,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     db().rpc("save_expense", {
       p_group_id: group.id,
       p_id: id,
+      p_kind: kind,
       p_description: description,
       p_amount_cents: amount,
       p_payers: payers,
@@ -67,7 +75,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
       p_notes: notes,
       p_splits: split.shares,
       p_activity_kind: id ? "expense_updated" : "expense_added",
-      p_activity_message: `${id ? "Updated" : "Added"} “${description}” — ${formatMoney(amount, settings.currency)} paid by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+      p_activity_message: `${logMessage(id ? "Updated" : "Added", { kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
       p_actor_name: member.name,
       p_activity_amount_cents: amount,
     }),
@@ -80,14 +88,14 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
 
 export async function deleteExpense(id: string, { group, member }: Viewer) {
   if (!isUuid(id)) throw new HttpError(404, "Expense not found.");
-  const row = check(await db().from("expenses").delete().eq("group_id", group.id).eq("id", id).select("description, amount_cents").maybeSingle()) as {
-    description: string;
-    amount_cents: number;
-  } | null;
+  const row = check(await db().from("expenses").delete().eq("group_id", group.id).eq("id", id).select("kind, description, amount_cents").maybeSingle()) as Pick<
+    Expense,
+    "kind" | "description" | "amount_cents"
+  > | null;
   if (!row) throw new HttpError(404, "Expense not found.");
   await logActivity(group.id, member.name, {
     kind: "expense_deleted",
-    message: `Deleted “${row.description}” — ${formatMoney(Number(row.amount_cents), group.settings.currency)}`,
-    amount_cents: Number(row.amount_cents),
+    message: logMessage("Deleted", row, group.settings.currency),
+    amount_cents: row.amount_cents,
   });
 }

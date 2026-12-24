@@ -65,12 +65,15 @@ export function SplitEditor({
   draft,
   onChange,
   amountCents,
+  income = false,
 }: {
   people: Member[];
   draft: SplitDraft;
   onChange: Dispatch<SetStateAction<SplitDraft>>;
   /** NaN while the amount can't be read. */
   amountCents?: number;
+  /** Whether it's money that came back, which people get rather than owe. */
+  income?: boolean;
 }) {
   const { state, fmt } = useGroup();
   const currency = state!.settings.currency;
@@ -123,7 +126,7 @@ export function SplitEditor({
           </button>
         ))}
       </div>
-      <p className="mb-2 text-xs text-muted">{SPLIT_TABS.find((t) => t.id === splitType)!.hint}</p>
+      <p className="mb-2 text-xs text-muted">{income && splitType === "exact" ? "Enter how much of it each person gets." : SPLIT_TABS.find((t) => t.id === splitType)!.hint}</p>
 
       <ul className="divide-y divide-border rounded-lg border border-border">
         {people.map((p) => {

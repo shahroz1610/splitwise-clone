@@ -27,7 +27,7 @@ describe("rows that mix two groups are refused", () => {
   const save = (groupId: string | null, id: string | null, paidBy: string, sharedBy: string[]) => {
     const payers = JSON.stringify([{ member_id: paidBy, paid_cents: 1000 }]);
     const splits = JSON.stringify(sharedBy.map((member_id) => ({ member_id, share_cents: 1000 / sharedBy.length })));
-    return sql`select save_expense(${groupId}, ${id}, 'x', 1000, ${payers}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+    return sql`select save_expense(${groupId}, ${id}, 'expense', 'x', 1000, ${payers}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
   };
 
   test("an expense paid by someone in another group", async () => {
@@ -95,7 +95,7 @@ test("shares or payers that don't add up to the total are refused", async () => 
     const people = [a.people.Anna, a.people.Ann];
     const paid = JSON.stringify(payers.map((paid_cents, i) => ({ member_id: people[i], paid_cents })));
     const splits = JSON.stringify(shares.map((share_cents, i) => ({ member_id: people[i], share_cents })));
-    return sql`select save_expense(${a.id}, null, 'x', 1000, ${paid}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+    return sql`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${paid}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
   };
   await save([999, 1], [1, 999]);
   const before = await groupRows(a.id);
@@ -105,6 +105,14 @@ test("shares or payers that don't add up to the total are refused", async () => 
   expect(await refusal(save([], [1000]))).toContain("Payers (0) do not add up");
   expect(await refusal(save([1000, 0], [1000]))).toContain("expense_payers_paid_cents_check");
   expect(await groupRows(a.id)).toEqual(before);
+});
+
+test("an expense is either an expense or income, and its amount is positive", async () => {
+  const { a } = await twoGroups();
+  const id = await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] });
+  expect(await refusal(sql`update expenses set kind = 'refund' where id = ${id}`)).toContain("expenses_kind_check");
+  expect(await refusal(sql`update expenses set kind = null where id = ${id}`)).toContain("kind");
+  expect(await refusal(sql`update expenses set kind = 'income', amount_cents = -1000 where id = ${id}`)).toContain("expenses_amount_cents_check");
 });
 
 describe("categories", () => {
@@ -142,7 +150,7 @@ describe("categories", () => {
       await tx`select remove_category(${a.id}, 'food', 'Anna')`;
       // Has to wait for the removal. Wrapped, so that returning it doesn't wait for it in here.
       const save =
-        sql`select save_expense(${a.id}, null, 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`.execute();
+        sql`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`.execute();
       await untilWaitingFor(tx);
       return { save };
     });
@@ -154,7 +162,7 @@ describe("categories", () => {
     const { a } = await twoGroups();
     const { id, removal } = await sql.begin(async (tx) => {
       const [saved] =
-        await tx`select save_expense(${a.id}, null, 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`;
+        await tx`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`;
       const removal = sql`select remove_category(${a.id}, 'food', 'Anna') as moved`.execute();
       await untilWaitingFor(tx);
       return { id: saved.id, removal: { done: removal } };
@@ -199,6 +207,7 @@ describe("only the server's role gets in", () => {
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
       "add_default_categories",
       "create_group",
+      "expense_sign",
       "group_by_invite",
       "my_groups",
       "regenerate_invite",

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseDecimal } from "./money";
-import { allocate, computeSplits, splitRemaining } from "./splits";
+import { allocate, computeSplits, payersError, splitRemaining } from "./splits";
 import type { SplitType } from "./types";
 
 /** Small deterministic generator, so a failure can be reproduced. */
@@ -141,4 +141,15 @@ test("rejects other bad input", () => {
     { member_id: "a", value: 0 },
   ]);
   expect(twice.ok).toBe(false);
+});
+
+test("what's wrong with the payers is said in the words of an expense or of money back", () => {
+  const paid = (...cents: number[]) => cents.map((paid_cents, i) => ({ member_id: `m${i}`, paid_cents }));
+  expect(payersError("expense", 1000, paid(999, 1))).toBeNull();
+  expect(payersError("expense", 1000, paid(700, 100))).toBe("Who paid: amounts add up to 8.00, 2.00 short of the total.");
+  expect(payersError("income", 1000, paid(1000, 1))).toBe("Who received it: amounts add up to 10.01, 0.01 over the total.");
+  expect(payersError("income", 1000, [])).toBe("Choose who received it.");
+  expect(payersError("expense", 1000, paid(1000, 0))).toBe("Enter an amount greater than zero for everyone who paid.");
+  expect(payersError("expense", 1000, [...paid(500), ...paid(500)])).toBe("A person appears twice in who paid.");
+  expect(payersError("expense", 1000, paid(NaN))).toBe("Enter an amount greater than zero for everyone who paid.");
 });

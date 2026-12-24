@@ -31,7 +31,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
           const e = r.item;
           if (category !== "all" && e.category !== category) return false;
           if (personId !== "all" && ![...e.payers, ...e.splits].some((x) => x.member_id === personId)) return false;
-          if (q && !e.description.toLowerCase().includes(q) && !(e.notes ?? "").toLowerCase().includes(q)) return false;
+          if (q && !`${e.description}\n${e.notes ?? ""}\n${e.kind === "income" ? "money back income refund" : ""}`.toLowerCase().includes(q)) return false;
         } else {
           const p = r.item;
           if (personId !== "all" && p.from_member !== personId && p.to_member !== personId) return false;
@@ -131,8 +131,9 @@ function ExpenseRow({ e }: { e: Expense }) {
   let right: { label: string; amount?: number; tone?: "owe" | "owed" } = { label: "" };
   if (meId) {
     const change = balanceChange(e, meId);
-    if (change > 0) right = { label: "you lent", amount: change, tone: "owed" };
-    else if (change < 0) right = { label: "you borrowed", amount: -change, tone: "owe" };
+    const income = e.kind === "income";
+    if (change > 0) right = { label: income ? "you're owed" : "you lent", amount: change, tone: "owed" };
+    else if (change < 0) right = { label: income ? "you owe" : "you borrowed", amount: -change, tone: "owe" };
     else if (!e.payers.some((p) => p.member_id === meId)) right = { label: "not involved" };
     else right = { label: e.payers.length > 1 ? "you're even" : "just you" };
   }
@@ -146,7 +147,7 @@ function ExpenseRow({ e }: { e: Expense }) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{e.description}</p>
         <p className="truncate text-xs text-muted">
-          {shortNames(payers)} paid <span className="tabular">{fmt(e.amount_cents)}</span>
+          {shortNames(payers)} {e.kind === "income" ? <span className="text-owed">got back</span> : "paid"} <span className="tabular">{fmt(e.amount_cents)}</span>
         </p>
       </div>
       {meId ? (

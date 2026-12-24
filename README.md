@@ -14,18 +14,22 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
+- **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
+  and it's taken off what the group spent.
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
-- **Default split** — choose in Settings how new expenses start out: equally between some people, or by percentages or shares.
+- **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
 - **People** — add, rename, delete (if they have no history) or archive (once settled up) members.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.
-- **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
+- **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share. Money back is
+  taken off its category and month.
 - **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
-  says how much each: `Anna 30.00 + Ben 20.00`. If Excel shows it all in one column, it's set to a region that separates with
+  says how much each: `Anna 30.00 + Ben 20.00`. Money back has the type `Income` and positive amounts: "Paid by" is who received it,
+  and the shares are what each person gets, so take these rows off when adding up. If Excel shows it all in one column, it's set to a region that separates with
   semicolons: import the file with **Data → From Text/CSV** instead.
 - **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
 
@@ -160,6 +164,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
    were. An expense with any other category, which the app has always shown as General, is moved to General.
 2. [`006_default_split.sql`](supabase/migrations/006_default_split.sql) — a default split per group.
 3. [`007_multiple_payers.sql`](supabase/migrations/007_multiple_payers.sql) — several people can pay one expense. Balances stay the same.
+4. [`008_income.sql`](supabase/migrations/008_income.sql) — money back.
 
 ### From the single-group version
 
@@ -224,6 +229,7 @@ src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/names.ts             lists of names
+src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet

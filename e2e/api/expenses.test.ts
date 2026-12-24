@@ -133,6 +133,33 @@ describe("several payers", () => {
   });
 });
 
+describe("money back", () => {
+  test("is saved as income, says so in the activity, and can be turned into an expense and back", async () => {
+    const { anna, group, p } = await flat();
+    const id = await group.addExpense({ kind: "income", paidBy: { [p.Anna]: 600, [p.Ben]: 400 }, among: [p.Cleo], description: "Deposit" });
+    expect((await group.state()).expenses).toMatchObject([{ id, kind: "income", amount_cents: 1000 }]);
+    await anna.must("PUT", group.path(`/expenses/${id}`), expense({ paidBy: p.Anna, among: [p.Cleo], description: "Deposit" }));
+    expect((await group.state()).expenses).toMatchObject([{ id, kind: "expense" }]);
+    await anna.must("PUT", group.path(`/expenses/${id}`), expense({ kind: "income", paidBy: p.Anna, among: [p.Cleo], description: "Deposit" }));
+    await anna.must("DELETE", group.path(`/expenses/${id}`));
+    expect((await group.state()).activity.slice(0, 4).map((a) => a.message)).toEqual([
+      "Deleted money back “Deposit” — $10.00",
+      "Updated money back “Deposit” — $10.00 received by Anna",
+      "Updated “Deposit” — $10.00 paid by Anna",
+      "Added money back “Deposit” — $10.00 received by Anna and Ben",
+    ]);
+  });
+
+  test("has to be chosen, and positive", async () => {
+    const { anna, group, p } = await flat();
+    const good = expense({ paidBy: p.Anna, among: [p.Ben] });
+    for (const bad of [{ kind: undefined }, { kind: "refund" }, { kind: null }, { kind: ["income"] }, { kind: "income", amount_cents: -1000 }, { kind: "income", payers: [] }]) {
+      expect((await anna.send("POST", group.path("/expenses"), { ...good, ...bad })).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect((await group.state()).expenses).toEqual([]);
+  });
+});
+
 describe("payments", () => {
   test("can be recorded and deleted", async () => {
     const { anna, group, p } = await flat();

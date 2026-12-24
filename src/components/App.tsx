@@ -3,6 +3,7 @@
 import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { signed } from "@/lib/balances";
 import { AuthScreen, CenteredCard } from "./AuthScreen";
 import { Dialogs } from "./Dialogs";
 import { InstallPrompt } from "./Pwa";
@@ -217,7 +218,7 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
 function Summary() {
   const { state, me, stats, debts, fmt } = useGroup();
   const s = state!;
-  const total = s.expenses.reduce((a, e) => a + e.amount_cents, 0);
+  const total = s.expenses.reduce((a, e) => a + signed(e, e.amount_cents), 0);
 
   if (me) {
     const net = stats.get(me.id)?.net ?? 0;

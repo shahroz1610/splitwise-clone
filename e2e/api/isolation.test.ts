@@ -104,6 +104,7 @@ describe("someone else's ids, sent through my own group", () => {
       400,
       ({ own, target }) => ["POST", "/expenses", expense({ paidBy: { [own.people.Mallory]: 999, [target.people.Olivia]: 1 }, among: [own.people.Mallory] })],
     ],
+    ["record money back they received", 400, ({ own, target }) => ["POST", "/expenses", expense({ kind: "income", paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
     ["add an expense they share", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: own.people.Mallory, among: [own.people.Mallory, target.people.Olivia] })]],
     ["make them the payer of my expense", 400, ({ own, target }, id) => ["PUT", `/expenses/${id}`, expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],
     [
