@@ -12,6 +12,15 @@ import { db } from "./supabase";
 
 const SPLIT_TYPES: SplitType[] = ["equal", "exact", "percent", "shares"];
 
+/** Who an expense is split with, from a request body. computeSplits checks the values. */
+export function readEntries(entries: unknown) {
+  if (!Array.isArray(entries)) throw new HttpError(400, "Choose who the expense is split with.");
+  return entries.map((e: { member_id?: unknown; value?: unknown } | null) => ({
+    member_id: String(e?.member_id ?? ""),
+    value: Number(e?.value ?? 0),
+  }));
+}
+
 /** Validate an expense payload, compute shares, save it atomically and log the activity. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, { group, member }: Viewer) {
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
@@ -25,11 +34,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const expenseDate = date(body.expense_date, "Date");
   const notes = str(body.notes, "Notes", { max: 1000, optional: true }) || null;
 
-  if (!Array.isArray(body.entries)) throw new HttpError(400, "Choose who the expense is split with.");
-  const entries = body.entries.map((e: { member_id?: unknown; value?: unknown }) => ({
-    member_id: String(e?.member_id ?? ""),
-    value: Number(e?.value ?? 0),
-  }));
+  const entries = readEntries(body.entries);
 
   const { members, settings } = group;
   for (const mid of [paidBy, ...entries.map((e) => e.member_id)]) {

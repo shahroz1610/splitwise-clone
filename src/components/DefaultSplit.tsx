@@ -1,0 +1,116 @@
+"use client";
+
+import { useState } from "react";
+import { describeSplit, usableDefault } from "@/lib/default-split";
+import { computeSplits } from "@/lib/splits";
+import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
+import { useGroup } from "./store";
+import { Button, Card, ErrorText } from "./ui";
+
+export function DefaultSplitCard() {
+  const { state, api, member, activeMembers } = useGroup();
+  const current = state!.default_split;
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const usable = usableDefault(current, activeMembers);
+  // Someone without any history can be deleted altogether, and then has no name any more.
+  const gone = current?.entries.filter((e) => !activeMembers.some((m) => m.id === e.member_id)).map((e) => member(e.member_id)?.name ?? "someone");
+
+  async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("PATCH", "/settings", { default_split: split });
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="space-y-3 p-5">
+      <div>
+        <p className="text-sm font-medium">Default split</p>
+        <p className="text-xs text-muted">How new expenses start out. You can still change it on each one, and existing expenses stay as they are.</p>
+      </div>
+      {!editing && <p className="text-sm">{current ? capitalise(describeSplit(current, (id) => member(id)?.name ?? "Someone who was deleted")) : "Equally between everyone"}</p>}
+      {current && !usable && (
+        <ErrorText>
+          Not in use, because {gone!.join(" and ")} {gone!.length === 1 ? "is" : "are"} no longer in the group. New expenses start out split equally between everyone until you
+          change or clear it.
+        </ErrorText>
+      )}
+      {editing ? (
+        <Editor busy={busy} error={error} onSave={save} onCancel={() => setEditing(false)} />
+      ) : (
+        <>
+          <ErrorText>{error}</ErrorText>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setEditing(true);
+              }}
+            >
+              {current ? "Change" : "Set a default"}
+            </Button>
+            {current && (
+              <Button size="sm" variant="ghost" onClick={() => save(null)} disabled={busy}>
+                Clear
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Editor({
+  busy,
+  error: refused,
+  onSave,
+  onCancel,
+}: {
+  busy: boolean;
+  error: string | null;
+  onSave: (split: { split_type: string; entries: { member_id: string; value: number }[] }) => void;
+  onCancel: () => void;
+}) {
+  const { state, activeMembers } = useGroup();
+  const [draft, setDraft] = useState(() => {
+    const current = state!.default_split;
+    return current ? draftSplit(current.split_type, current.entries) : equalDraft(activeMembers);
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const entries = draftEntries(draft, activeMembers);
+    const result = computeSplits(10_000, draft.type, entries);
+    setProblem(result.ok ? null : result.error);
+    if (result.ok) onSave({ split_type: draft.type, entries });
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <SplitEditor people={activeMembers} draft={draft} onChange={setDraft} />
+      <p className="text-xs text-muted">People who join later aren&apos;t included until you add them here.</p>
+      <ErrorText>{problem ?? refused}</ErrorText>
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" variant="primary" disabled={busy}>
+          Save default
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+const capitalise = (s: string) => s[0].toUpperCase() + s.slice(1);

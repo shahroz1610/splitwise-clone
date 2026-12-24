@@ -6,6 +6,13 @@ export interface Settings {
   simplify_debts: boolean;
 }
 
+/** How new expenses in a group start out. Only names people who were active when it was set. */
+export interface DefaultSplit {
+  split_type: Exclude<SplitType, "exact">;
+  /** `value` is a percentage or a number of shares, and 0 for "equal". */
+  entries: { member_id: string; value: number }[];
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -68,6 +75,7 @@ export interface Activity {
 
 export interface GroupState {
   settings: Settings;
+  default_split: DefaultSplit | null;
   members: Member[];
   categories: Category[];
   expenses: Expense[];

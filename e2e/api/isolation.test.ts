@@ -35,6 +35,7 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["rename a category", () => ["PATCH", "/categories/food", { label: "Changed" }]],
   ["remove a category", () => ["DELETE", "/categories/food"]],
   ["change the settings", () => ["PATCH", "/settings", { group_name: "Changed" }]],
+  ["set the default split", ({ target: { people: p } }) => ["PATCH", "/settings", { default_split: { split_type: "equal", entries: [{ member_id: p.Oscar }] } }]],
   ["read the invite code", () => ["GET", "/invite"]],
   ["replace the invite code", () => ["POST", "/invite", {}]],
 ];
@@ -90,6 +91,11 @@ describe("someone else's ids, sent through my own group", () => {
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
+    [
+      "put them in my default split",
+      400,
+      ({ own, target }) => ["PATCH", "/settings", { default_split: { split_type: "equal", entries: [{ member_id: own.people.Mallory }, { member_id: target.people.Olivia }] } }],
+    ],
     ["rename their category", 404, ({ categoryId }) => ["PATCH", `/categories/${categoryId}`, { label: "Changed" }]],
     ["remove their category", 404, ({ categoryId }) => ["DELETE", `/categories/${categoryId}`]],
     ["add an expense they paid", 400, ({ own, target }) => ["POST", "/expenses", expense({ paidBy: target.people.Olivia, among: [own.people.Mallory] })]],

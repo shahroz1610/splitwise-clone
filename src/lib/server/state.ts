@@ -52,6 +52,7 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
   ]);
   return {
     settings: group.settings,
+    default_split: group.defaultSplit,
     members: [...group.members.values()],
     categories,
     ...ledger,

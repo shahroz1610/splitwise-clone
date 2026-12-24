@@ -24,7 +24,13 @@ create table if not exists groups (
   -- Whoever has this can join the group at /join/<invite_code>. 128 random bits.
   invite_code text not null unique default encode(gen_random_bytes(16), 'hex'),
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- How new expenses start out: {"split_type": "percent", "entries": [{"member_id": "…", "value": 60}, …]}. The app checks
+  -- the people and values when it's saved, and ignores it while someone in it isn't active.
+  default_split jsonb constraint groups_default_split_check check (
+    default_split is null
+    or coalesce(default_split ->> 'split_type' in ('equal', 'percent', 'shares') and jsonb_typeof(default_split -> 'entries') = 'array', false)
+  )
 );
 
 -- A person is a separate row in each group they belong to.

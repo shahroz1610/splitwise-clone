@@ -16,6 +16,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
+- **Default split** — choose in Settings how new expenses start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
@@ -24,7 +25,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
 - **Export** — every expense and payment as a CSV file that opens in Excel, with a column for each person's share.
-- **Settings** — group name, display currency, invite link, categories, simplify-debts default, account / sign out.
+- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites
 
@@ -155,6 +156,7 @@ then deploy the new version. It needs them; the version you have running keeps w
 
 1. [`005_custom_categories.sql`](supabase/migrations/005_custom_categories.sql) — categories per group. Every group gets the 11 there
    were. An expense with any other category, which the app has always shown as General, is moved to General.
+2. [`006_default_split.sql`](supabase/migrations/006_default_split.sql) — a default split per group.
 
 ### From the single-group version
 
@@ -216,6 +218,7 @@ open that screen, so read the code with `select name, invite_code from groups;` 
 supabase/schema.sql          tables, RLS and functions for new installs
 supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
+src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
