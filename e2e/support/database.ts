@@ -17,6 +17,7 @@ export async function groupRows(groupId: string) {
            (select jsonb_agg(to_jsonb(p) order by p.expense_id, p.member_id) from expense_payers p where p.group_id = ${groupId}) as payers,
            (select jsonb_agg(to_jsonb(s) order by s.expense_id, s.member_id)
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,
+           (select jsonb_agg(to_jsonb(c) order by c.id) from comments c where c.group_id = ${groupId}) as comments,
            (select jsonb_agg(to_jsonb(p) order by p.id) from payments p where p.group_id = ${groupId}) as payments,
            (select jsonb_agg(to_jsonb(a) order by a.id) from activity a where a.group_id = ${groupId}) as activity`;
   return row as Record<string, unknown>;

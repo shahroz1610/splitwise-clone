@@ -35,6 +35,7 @@ interface SeedGroup {
     /** What was typed next to each person; ignored for "equal". */
     entries: Record<string, number>;
     notes?: string;
+    comments?: { by: string; text: string }[];
   }[];
   payments: { daysAgo: number; from: string; to: string; cents: number; note?: string }[];
 }
@@ -65,6 +66,10 @@ const GROUPS: SeedGroup[] = [
         split: "exact",
         entries: { Anna: 15.8, Ben: 14, Dora: 12 },
         notes: "Dora had the small one",
+        comments: [
+          { by: "Anna", text: "Was this with the drinks?" },
+          { by: "Ben", text: "Yes, all in.\nNext time it's on you!" },
+        ],
       },
       {
         daysAgo: 2,
@@ -166,10 +171,15 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
     const paid = Object.entries(typeof e.paidBy === "string" ? { [e.paidBy]: e.cents } : e.paidBy);
     const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents }));
     const payerNames = paid.map(([name]) => name);
-    await tx`
+    const [{ id }] = await tx`
       select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
-        'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents})`;
+        'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}) as id`;
+    for (const [i, c] of (e.comments ?? []).entries()) {
+      await tx`
+        insert into comments (group_id, expense_id, member_id, body, created_at)
+        values (${group.id}, ${id}, ${ids.get(c.by)!}, ${c.text}, now() - ${e.daysAgo} * interval '1 day' + ${i} * interval '1 minute')`;
+    }
   }
   for (const p of group.payments) {
     await tx`

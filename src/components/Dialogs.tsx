@@ -7,6 +7,7 @@ import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import type { Expense, Payment } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
+import { Comments } from "./Comments";
 import { ExpenseForm } from "./ExpenseForm";
 import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
@@ -227,6 +228,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
       <div className="mt-3">
         <ErrorText>{error}</ErrorText>
       </div>
+      <Comments expenseId={expense.id} />
     </Modal>
   );
 }

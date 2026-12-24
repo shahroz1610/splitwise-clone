@@ -1,6 +1,6 @@
 "use client";
 
-import { Banknote, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
+import { Banknote, MessageCircle, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { balanceChange } from "@/lib/balances";
 import { categoryIcon } from "@/lib/categories";
@@ -119,7 +119,8 @@ function DateBadge({ date }: { date: string }) {
 }
 
 function ExpenseRow({ e }: { e: Expense }) {
-  const { member, category, meId, fmt, setDialog } = useGroup();
+  const { state, member, category, meId, fmt, setDialog } = useGroup();
+  const comments = state!.comment_counts[e.id] ?? 0;
   const cat = category(e.category);
   const Icon = categoryIcon(cat.icon);
   // Me first, because only the first name is sure to be shown.
@@ -145,7 +146,16 @@ function ExpenseRow({ e }: { e: Expense }) {
         <Icon size={18} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{e.description}</p>
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className="truncate">{e.description}</span>
+          {comments > 0 && (
+            <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-muted">
+              <MessageCircle size={12} aria-hidden />
+              {comments}
+              <span className="sr-only">{comments === 1 ? "comment" : "comments"}</span>
+            </span>
+          )}
+        </p>
         <p className="truncate text-xs text-muted">
           {shortNames(payers)} {e.kind === "income" ? <span className="text-owed">got back</span> : "paid"} <span className="tabular">{fmt(e.amount_cents)}</span>
         </p>

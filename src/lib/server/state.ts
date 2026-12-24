@@ -42,10 +42,11 @@ export async function loadCategories(groupId: string): Promise<Category[]> {
 
 /** Everything the group screen shows. The viewer already carries the group's settings and members. */
 export async function loadState({ user, member, group }: Viewer): Promise<GroupState> {
-  const [ledger, categories, withHistory, activity] = await Promise.all([
+  const [ledger, categories, withHistory, commentCounts, activity] = await Promise.all([
     loadLedger(group.id),
     loadCategories(group.id),
     db().rpc("members_with_history", { p_group_id: group.id }),
+    db().rpc("comment_counts", { p_group_id: group.id }),
     db()
       .from("activity")
       .select("id, kind, message, actor_name, amount_cents, created_at, expenses(deleted_at), payments(deleted_at)")
@@ -61,6 +62,7 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
     with_history: check(withHistory) as string[],
     categories,
     ...ledger,
+    comment_counts: check(commentCounts) as Record<string, number>,
     activity: ((check(activity) ?? []) as unknown as ActivityRow[]).map(({ expenses, payments, ...a }) => ({
       ...a,
       // Only the entry about the latest deletion. An older one may describe something that has been edited since.

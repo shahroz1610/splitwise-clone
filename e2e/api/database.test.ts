@@ -4,7 +4,7 @@ import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
 
-const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "payments", "activity"];
+const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "comments", "payments", "activity"];
 const ROLES = ["anon", "authenticated"];
 
 async function twoGroups() {
@@ -91,6 +91,20 @@ describe("rows that mix two groups are refused", () => {
     expect(await refusal(log(a.id, e, null))).toContain("activity_expense_fkey");
     expect(await refusal(log(a.id, null, p))).toContain("activity_payment_fkey");
     expect(await refusal(log(b.id, e, p))).toContain("activity_one_item_check");
+  });
+
+  test("a comment on or by something in another group", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const insert = (group: string, expense: string, member: string) =>
+      sql`insert into comments (group_id, expense_id, member_id, body) values (${group}, ${expense}, ${member}, 'x')`;
+    expect(await refusal(insert(a.id, theirs, a.people.Anna))).toContain("comments_expense_fkey");
+    expect(await refusal(insert(a.id, mine, b.people.Ben))).toContain("comments_member_fkey");
+    expect(await refusal(insert(b.id, theirs, a.people.Anna))).toContain("comments_member_fkey");
+    expect(await refusal(sql`select add_comment(${a.id}, ${mine}, ${b.people.Ben}, 'x', 'x')`)).toContain("comments_member_fkey");
+    expect([...(await sql`select add_comment(${a.id}, ${theirs}, ${a.people.Anna}, 'x', 'x') as id`)]).toEqual([{ id: null }]);
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
   });
 
   test("deleting or restoring something in another group", async () => {
@@ -230,7 +244,9 @@ describe("only the server's role gets in", () => {
       select p.proname as name, has_function_privilege(${role}, p.oid, 'execute') as allowed
         from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1`;
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
+      "add_comment",
       "add_default_categories",
+      "comment_counts",
       "create_group",
       "expense_sign",
       "group_by_invite",

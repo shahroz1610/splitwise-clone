@@ -83,3 +83,9 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
   return { id: check(result) as string };
 }
+
+/** Make sure the group has this expense, and that it isn't deleted. */
+export async function requireExpense(id: string, { group }: Viewer) {
+  const found = isUuid(id) && check(await db().from("expenses").select("id").eq("group_id", group.id).eq("id", id).is("deleted_at", null).maybeSingle());
+  if (!found) throw new HttpError(404, "Expense not found.");
+}

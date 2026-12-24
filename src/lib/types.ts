@@ -65,6 +65,15 @@ export interface Expense {
   splits: ExpenseSplit[];
 }
 
+/** Loaded when an expense is opened. The group only comes with how many there are. */
+export interface Comment {
+  id: string;
+  /** Who wrote it. */
+  member_id: string;
+  body: string;
+  created_at: string;
+}
+
 export interface Payment {
   id: string;
   from_member: string;
@@ -90,11 +99,13 @@ export interface GroupState {
   settings: Settings;
   default_split: DefaultSplit | null;
   members: Member[];
-  /** Ids of everyone on an expense or payment, deleted ones included. They can be archived, but not deleted. */
+  /** Ids of everyone on an expense or payment, deleted ones included, or who has commented. They can be archived, but not deleted. */
   with_history: string[];
   categories: Category[];
   expenses: Expense[];
   payments: Payment[];
+  /** How many comments there are, by expense id. Expenses without any aren't in it. */
+  comment_counts: Record<string, number>;
   activity: Activity[];
   /** The signed-in user, always linked to a member by the time state is returned. */
   viewer: Account & { member_id: string };

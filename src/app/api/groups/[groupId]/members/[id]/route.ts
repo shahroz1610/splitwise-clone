@@ -48,9 +48,9 @@ export const DELETE = mutation<Ctx>(async (_body, ctx, viewer) => {
   if (!member) throw new HttpError(404, "Person not found.");
   if (id === viewer.member.id) throw new HttpError(409, "You can't remove yourself from the group.");
   const result = await db().from("members").delete().eq("group_id", group.id).eq("id", id);
-  // Foreign keys from payers, splits and payments block the delete when there is any history, deleted or not.
+  // Foreign keys from payers, splits, payments and comments block the delete when there is any history, deleted or not.
   if (result.error?.code === "23503")
-    throw new HttpError(409, `${member.name} has expenses or payments, so they can only be archived. Deleted ones count, because they can be restored.`);
+    throw new HttpError(409, `${member.name} has expenses, payments or comments, so they can only be archived. Deleted expenses and payments count, because they can be restored.`);
   check(result);
   await logActivity(group.id, viewer.member.name, { kind: "member_removed", message: `Removed ${member.name} from the group` });
 });

@@ -1,9 +1,9 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import { Activity as ActivityIcon, Banknote, MessageCircle, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
 import { useState } from "react";
 import { useGroup } from "../store";
-import { Button, Card, Empty, ErrorText } from "../ui";
+import { Button, Card, Empty, ErrorText, TimeAgo } from "../ui";
 
 const ICONS: Record<string, typeof Plus> = {
   group_created: Plus,
@@ -11,6 +11,7 @@ const ICONS: Record<string, typeof Plus> = {
   expense_updated: Pencil,
   expense_deleted: Trash2,
   expense_restored: RotateCcw,
+  comment_added: MessageCircle,
   payment_added: Banknote,
   payment_updated: Pencil,
   payment_deleted: Trash2,
@@ -23,15 +24,6 @@ const ICONS: Record<string, typeof Plus> = {
   category_deleted: Trash2,
   settings_updated: Settings,
 };
-
-function timeAgo(iso: string) {
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
 
 export function ActivityTab() {
   const { state } = useGroup();
@@ -59,9 +51,7 @@ export function ActivityTab() {
               <p className="text-sm">{a.message}</p>
               <p className="text-xs text-muted">
                 {a.actor_name ? `by ${a.actor_name} · ` : ""}
-                <time dateTime={a.created_at} title={new Date(a.created_at).toLocaleString()}>
-                  {timeAgo(a.created_at)}
-                </time>
+                <TimeAgo iso={a.created_at} />
               </p>
               {a.can_restore && <Restore id={a.id} />}
             </div>

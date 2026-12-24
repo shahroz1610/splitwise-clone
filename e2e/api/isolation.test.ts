@@ -12,7 +12,8 @@ async function twoGroups() {
   const categoryId: string = (await olivia.must("POST", target.path("/categories"), { label: "Theirs" })).id;
   await olivia.must("DELETE", target.path(`/expenses/${await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Oscar] })}`));
   const deletionId = (await target.state()).activity[0].id;
-  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId };
+  const commentId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/comments`), { body: "Their comment" })).id;
+  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId };
 }
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
@@ -26,6 +27,9 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add an expense", ({ target: { people: p } }) => ["POST", "/expenses", expense({ paidBy: p.Olivia, among: [p.Oscar] })]],
   ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
+  ["read comments", ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
+  ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
+  ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
@@ -92,6 +96,10 @@ describe("someone else's ids, sent through my own group", () => {
     ["edit their payment", 404, ({ own: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Mallory, p.Mike)]],
     ["delete their payment", 404, ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
     ["restore their expense", 404, ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
+    ["read their comments", 404, ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
+    ["comment on their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Hello" }]],
+    ["delete their comment", 404, ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
+    ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
@@ -150,9 +158,9 @@ describe("someone else's ids, sent through my own group", () => {
 
 describe("what the browser is sent", () => {
   test("one group's data has nothing from another", async () => {
-    const { mallory, own, target, expenseId, paymentId, categoryId } = await twoGroups();
+    const { mallory, own, target, expenseId, paymentId, categoryId, commentId } = await twoGroups();
     const { text } = await mallory.send("GET", own.path("/state"));
-    for (const id of [target.id, expenseId, paymentId, categoryId, ...Object.values(target.people)]) expect(text).not.toContain(id);
+    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, ...Object.values(target.people)]) expect(text).not.toContain(id);
   });
 
   test("never an account id", async () => {
