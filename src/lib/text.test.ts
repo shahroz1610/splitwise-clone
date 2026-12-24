@@ -4,6 +4,9 @@ import { isVisible, oneLine, severalLines } from "./text";
 test("control characters, halves of characters and different line breaks are cleaned up", () => {
   expect(oneLine(" a\u0000b\r\n\tc  d\ud800 ")).toBe("a b c d\ufffd");
   expect(severalLines(" a\u0000b\r\n\tc  d\ud800\re\u0085\n")).toBe("ab\n\tc  d\ufffd\ne");
+  expect(severalLines("a\u0085b\u2028c\u2029d\r\r\ne")).toBe("a\nb\nc\nd\n\ne");
+  // Only names are compared, so only those have to be written in one way.
+  expect(severalLines("e\u0301")).toBe("e\u0301");
   expect(oneLine("e\u0301")).toBe("\u00e9");
 });
 

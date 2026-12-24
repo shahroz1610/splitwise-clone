@@ -5,6 +5,7 @@ import { billError, billTotal, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
+import { hasAgreedToLeave } from "@/lib/leave";
 import { centsToInput } from "@/lib/money";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
@@ -14,7 +15,7 @@ import { AmountInput } from "./AmountInput";
 import { readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
-import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
+import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
 
@@ -60,7 +61,9 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
   });
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  /** What's being sent at the moment. */
+  const [sending, setSending] = useState<"expense" | "photos" | null>(null);
+  const saving = sending !== null;
   /** Photos to upload once the expense is saved. */
   const [photos, setPhotos] = useState<NewPhoto[]>([]);
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
@@ -74,23 +77,41 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     };
   }, []);
 
-  // What closing this would lose. The items count whatever split is chosen, because they're kept.
+  // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
   const entered = {
-    fields: [kind, description, amount, paidBy, several && paid, category, date, repeat, endDate, notes],
-    split: [split.type, split.selected, split.type !== "equal" && split.type !== "itemized" && split.values],
+    fields: [kind, description, amount, paidBy, several, filled(paid), category, date, repeat, endDate, notes],
+    split: [split.type, split.selected, allValues(split)],
     bill: [usedItems(split.bill).map(({ name, amount, people }) => [name, amount, people]), extras],
     photos: photos.length,
   };
   const [initial] = useState(entered);
-  const isUnsaved = useRef<() => boolean>(() => false);
+  /** What to ask before closing this, if that could lose something. */
+  const question = useRef<() => string | null>(() => null);
   useEffect(() => {
-    // While it's being saved that goes on without the form.
-    isUnsaved.current = () => !saving && (preparing || asText(entered) !== asText(initial));
+    question.current = () => {
+      if (sending === "expense") return "This is still being saved. Close it anyway? If that fails, what you entered will be lost.";
+      if (sending === "photos") return "Photos are still being added. Close this anyway? Any that can't be added will be lost.";
+      if (savedId) return "Close this without adding the photos? The expense is saved, but they will be lost.";
+      return preparing || asText(entered) !== asText(initial) ? "Close this without saving? What you entered will be lost." : null;
+    };
   });
   const close = useCallback(() => {
-    if (!isUnsaved.current() || window.confirm("Close this without saving? What you entered will be lost.")) onClose();
+    const asked = question.current();
+    if (!asked || window.confirm(asked)) onClose();
   }, [onClose]);
+  useEffect(() => {
+    // Browsers ask this in their own words.
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (!hasAgreedToLeave() && question.current()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, []);
+  /** Close this once everything is saved, unless someone already did: they may have another dialog open by now. */
+  const finish = () => {
+    if (mounted.current) onClose();
+  };
 
   const typed = readAmount(amount);
   const bill = split.type === "itemized" ? readBill(split.bill) : null;
@@ -148,7 +169,7 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
       entries,
       bill,
     };
-    setSaving(true);
+    setSending("expense");
     try {
       if (repeats) {
         const input: ScheduleInput = {
@@ -160,22 +181,21 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
-        return onClose();
+        return finish();
       }
       const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload, expense_date: date });
       await addPhotos(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
-      setSaving(false);
+      setSending(null);
     }
   }
 
   async function addPhotos(id: string) {
+    if (photos.length) setSending("photos");
     const { failed, reason } = await uploadPhotos(api, id, photos);
-    // Someone who closed this in the meantime may have another dialog open by now.
-    if (!mounted.current) return;
-    if (!failed.length) return onClose();
+    if (!failed.length) return finish();
     setPhotos(failed);
     setSavedId(id);
     setError(uploadError(failed, reason));
@@ -183,9 +203,8 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
 
   async function retry(id: string) {
     setError(null);
-    setSaving(true);
     await addPhotos(id);
-    setSaving(false);
+    setSending(null);
   }
 
   if (savedId) {
@@ -193,7 +212,7 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
       <Modal
         open
         wide
-        onClose={onClose}
+        onClose={close}
         title="Photos not added"
         footer={
           <>

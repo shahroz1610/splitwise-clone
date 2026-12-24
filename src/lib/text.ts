@@ -6,12 +6,11 @@ export const oneLine = (s: string) =>
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
 
-/** The same for text that can have several lines, which keeps those and its spaces. */
+/** The same for text that can have several lines, which keeps those and its spaces. It's never compared, so accents stay the way they were typed. */
 export const severalLines = (s: string) =>
   s
     .toWellFormed()
-    .normalize("NFC")
-    .replace(/\r\n?/g, "\n")
+    .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
     .replace(/[^\P{Cc}\n\t]/gu, "")
     .trim();
 

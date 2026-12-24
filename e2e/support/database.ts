@@ -41,6 +41,17 @@ export async function untilWaitingFor(tx: typeof sql) {
   throw new Error("Nothing had to wait.");
 }
 
+/**
+ * Add something to the database for a while, in a schema of its own, whose name `statements` gets. Never add to `public` or `auth`: tests
+ * that run at the same time list or copy what's in there. Returns how to remove it again.
+ */
+export async function addMeanwhile(statements: (schema: string) => string) {
+  const schema = `test_${crypto.randomUUID().replaceAll("-", "")}`;
+  // Sent together, so it's all or nothing.
+  await sql.unsafe(`create schema ${schema}; ${statements(schema)}`).simple();
+  return () => sql.unsafe(`drop schema ${schema} cascade`);
+}
+
 export async function userId(email: string): Promise<string> {
   const [row] = await sql`select id from auth.users where email = ${email}`;
   return row.id;

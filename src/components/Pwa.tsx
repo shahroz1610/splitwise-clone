@@ -3,6 +3,7 @@
 import { Share, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isInstalled, isIos } from "@/lib/device";
+import { leaveFor } from "@/lib/leave";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -46,7 +47,7 @@ export function OpenFromNotification() {
       // It can only ask once it's shown.
       if (document.hidden) await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
       if (hasUnsaved(typed) && !window.confirm("Open what the notification is about? What you haven't saved here will be lost.")) return;
-      window.location.assign(data.open);
+      leaveFor(data.open);
     };
     document.addEventListener("input", onInput);
     navigator.serviceWorker.addEventListener("message", onMessage);

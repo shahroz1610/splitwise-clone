@@ -247,6 +247,11 @@ test("the service worker shows a message, and a tap opens the expense, but never
   await expect.poll(async () => (await shown()).length).toBe(1);
   await tap();
   await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Lamp");
+  // Leaving the page doesn't ask again.
+  expect(questions).toEqual([
+    "Open what the notification is about? What you haven't saved here will be lost.",
+    "Open what the notification is about? What you haven't saved here will be lost.",
+  ]);
 
   // A page that's hidden and couldn't be focused leaves it to a new window.
   const opened = () => worker.evaluate(() => (globalThis as unknown as Scope).opened);

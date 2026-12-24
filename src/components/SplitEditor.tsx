@@ -63,6 +63,21 @@ export function draftEntries({ type, selected, values }: SplitDraft, people: Mem
   return people.map((p) => ({ member_id: p.id, value: entryValue(values[p.id], type) })).filter((e) => e.value !== 0);
 }
 
+/** What's typed next to people, without the blank fields. Undefined if that's nothing. */
+export function filled(values: Record<string, string> = {}) {
+  const entries = Object.entries(values).filter(([, text]) => text.trim());
+  return entries.length ? Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1))) : undefined;
+}
+
+/** What's typed next to people in each way of splitting that has fields for it, not only the chosen one. */
+export function allValues({ type, values, kept }: SplitDraft) {
+  return (["exact", "percent", "shares"] as const).map((t) => {
+    const typed = filled(t === type ? values : kept[t]);
+    // Choosing shares fills in 1 for everyone who's ticked. Nobody typed that.
+    return t === "shares" && t !== type && typed && Object.values(typed).every((text) => text.trim() === "1") ? undefined : typed;
+  });
+}
+
 /** What to say about the first exact amount that can't be used, if there's more to say than that. */
 export function unclearEntry({ type, values }: SplitDraft, people: Member[]) {
   return type === "exact" ? people.map((p) => readAmount(values[p.id] ?? "").error).find(Boolean) : undefined;

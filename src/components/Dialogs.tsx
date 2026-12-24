@@ -6,7 +6,7 @@ import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
-import { ApiError, request } from "@/lib/request";
+import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -155,22 +155,26 @@ function useBill(expense: Expense) {
   const { id, updated_at } = expense;
   const itemized = expense.split_type === "itemized";
 
+  const start = useLatest();
   const load = useCallback(async () => {
     if (!itemized) return;
+    const isLatest = start();
     setError(null);
     setChanged(false);
     try {
       // Not `api`, for the same reason as with comments.
       const saved = await request<SavedBill>("GET", `/api/groups/${groupId}/expenses/${id}/bill`);
+      if (!isLatest()) return;
       const isSame = saved.updated_at === updated_at;
       setBill(isSame ? saved : null);
       if (isSame) return;
       await reload();
-      setChanged(true);
+      if (isLatest()) setChanged(true);
     } catch (err) {
+      if (!isLatest()) return;
       setError(err instanceof ApiError && err.status === 404 ? DELETED : NOT_LOADED);
     }
-  }, [groupId, id, itemized, updated_at, reload]);
+  }, [groupId, id, itemized, updated_at, reload, start]);
   useEffect(() => {
     load();
   }, [load]);

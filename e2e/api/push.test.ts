@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { emailedCode } from "../../scripts/mailbox";
 import { Client } from "../support/client";
-import { groupRows, sql, untilWaitingFor, userId } from "../support/database";
+import { addMeanwhile, groupRows, sql, untilWaitingFor, userId } from "../support/database";
 import { expense, type Group, newGroup, newUser, payment, stack, User, utcDate } from "../support/fixtures";
 import { Device, vapidClaims } from "../support/push";
 import { readSession, refresh } from "../support/session";
@@ -350,17 +350,19 @@ describe("devices", () => {
 
   test("a sign-out that can't end the session says so, and still signs out here", async () => {
     const { phone, on, reached } = await twoDevices();
-    const id = sessionId(phone);
-    const name = `keep_${id.replaceAll("-", "")}`;
-    await sql.unsafe(`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''kept for a test''; end'`);
-    await sql.unsafe(`create trigger ${name} before delete on auth.sessions for each row when (old.id = '${id}') execute function ${name}()`);
+    // Not a trigger: the tests of the migrations copy everything on the tables of `auth`.
+    const letGo = await addMeanwhile(
+      (schema) => `
+        create table ${schema}.kept (id uuid references auth.sessions on delete restrict);
+        insert into ${schema}.kept values ('${sessionId(phone)}')`,
+    );
     try {
       const reply = await phone.send("POST", "/auth/signout", { endpoint: on.phone.endpoint });
       expect([reply.status, reply.data.ok, reply.data.warning]).toEqual([200, false, expect.stringContaining("couldn't be ended")]);
       expect((await phone.send("GET", "/api/groups")).status).toBe(401);
       expect((await reached()).phone).toBe(false);
     } finally {
-      await sql.unsafe(`drop function ${name}() cascade`);
+      await letGo();
     }
   });
 
