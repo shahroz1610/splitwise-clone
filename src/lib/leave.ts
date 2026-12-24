@@ -2,9 +2,9 @@ let agreed = false;
 
 /** Go to another page, after someone agreed to lose what isn't saved: nothing asks about that again. */
 export function leaveFor(url: string) {
-  // What's on this very page doesn't unload it, and the next time someone leaves is another matter.
-  const page = (href: string) => new URL(href, window.location.href).href.split("#")[0];
-  agreed = page(url) !== page("");
+  // A link with a # to this very page only scrolls, and the next time someone leaves is another matter. Without one, the page loads again.
+  const [page, part] = new URL(url, window.location.href).href.split("#");
+  agreed = part === undefined || page !== window.location.href.split("#")[0];
   window.location.assign(url);
 }
 
