@@ -19,6 +19,7 @@ function expense(paid: string | Record<string, number>, shares: Record<string, n
     notes: null,
     created_at: "",
     updated_at: "",
+    schedule_id: null,
     splits,
   };
 }

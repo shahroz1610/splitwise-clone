@@ -14,6 +14,7 @@ const expense = (category: string, expense_date: string, shares: [a: number, b: 
   notes: null,
   created_at: "",
   updated_at: "",
+  schedule_id: null,
   splits: [
     { member_id: "a", share_cents: shares[0], input_value: null },
     { member_id: "b", share_cents: shares[1], input_value: null },

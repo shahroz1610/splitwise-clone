@@ -1,11 +1,12 @@
 "use client";
 
-import { Banknote, MessageCircle, Paperclip, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
+import { Banknote, MessageCircle, Paperclip, Pencil, Plus, Receipt, Repeat, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { balanceChange } from "@/lib/balances";
 import { categoryIcon } from "@/lib/categories";
 import { shortNames } from "@/lib/names";
 import type { Expense, Payment } from "@/lib/types";
+import { SchedulesCard } from "../Schedules";
 import { useGroup } from "../store";
 import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
 
@@ -57,21 +58,25 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
 
   if (!hasAny) {
     return (
-      <Card>
-        <Empty icon={<Receipt size={22} />} title="No expenses yet">
-          {state!.members.length === 0 ? "Start by adding people in the People tab." : "Add the first shared expense to start tracking balances."}
-          <div className="mt-4">
-            <Button variant="primary" onClick={onAdd}>
-              <Plus size={16} /> Add expense
-            </Button>
-          </div>
-        </Empty>
-      </Card>
+      <div className="space-y-5">
+        <SchedulesCard />
+        <Card>
+          <Empty icon={<Receipt size={22} />} title="No expenses yet">
+            {state!.members.length === 0 ? "Start by adding people in the People tab." : "Add the first shared expense to start tracking balances."}
+            <div className="mt-4">
+              <Button variant="primary" onClick={onAdd}>
+                <Plus size={16} /> Add expense
+              </Button>
+            </div>
+          </Empty>
+        </Card>
+      </div>
     );
   }
 
   return (
     <div className="space-y-5">
+      <SchedulesCard />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_11rem_11rem]">
         <div className="relative col-span-2 sm:col-span-1">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
@@ -149,6 +154,12 @@ function ExpenseRow({ e }: { e: Expense }) {
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-sm font-medium">
           <span className="truncate">{e.description}</span>
+          {e.schedule_id && (
+            <span className="shrink-0 text-muted">
+              <Repeat size={12} aria-hidden />
+              <span className="sr-only">Repeating</span>
+            </span>
+          )}
           {photos > 0 && (
             <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-muted">
               <Paperclip size={12} aria-hidden />

@@ -4,7 +4,22 @@ import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
 
-const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_payers", "expense_splits", "comments", "receipt_photos", "payments", "activity"];
+const TABLES = [
+  "settings",
+  "groups",
+  "members",
+  "categories",
+  "expenses",
+  "expense_payers",
+  "expense_splits",
+  "comments",
+  "receipt_photos",
+  "schedules",
+  "schedule_payers",
+  "schedule_splits",
+  "payments",
+  "activity",
+];
 const ROLES = ["anon", "authenticated"];
 
 async function twoGroups() {
@@ -263,18 +278,27 @@ describe("only the server's role gets in", () => {
       "add_default_categories",
       "add_receipt_photo",
       "comment_counts",
+      "create_due_expenses",
       "create_group",
       "deleted_items",
       "expense_sign",
       "group_by_invite",
+      "groups_with_due_expenses",
+      "has_due_expenses",
+      "list_schedules",
       "members_with_history",
       "my_groups",
+      "occurrence_date",
       "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",
       "remove_receipt_photo",
       "save_expense",
+      "save_schedule",
+      "schedule_is_due",
+      "schedule_problem",
       "set_deleted",
+      "stop_schedule",
       "unused_receipt_files",
     ]);
     expect(rows.filter((r: { allowed: boolean }) => r.allowed)).toEqual([]);

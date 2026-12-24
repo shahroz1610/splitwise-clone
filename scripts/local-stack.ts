@@ -13,6 +13,8 @@ export interface LocalStack {
 
 /** Passcode for creating a first group, locally. */
 export const LOCAL_PASSCODE = "letmein";
+/** For calling /api/cron/daily, locally. */
+export const LOCAL_CRON_SECRET = "local-cron-secret";
 
 export const ROOT = join(__dirname, "..");
 export const SUPABASE_BIN = join(ROOT, "node_modules/.bin/supabase");
@@ -91,6 +93,7 @@ export function appEnv(stack: LocalStack) {
     SUPABASE_ANON_KEY: stack.anonKey,
     SUPABASE_SERVICE_ROLE_KEY: stack.serviceRoleKey,
     GROUP_PASSCODE: LOCAL_PASSCODE,
+    CRON_SECRET: LOCAL_CRON_SECRET,
     NEXT_TELEMETRY_DISABLED: "1",
   };
 }

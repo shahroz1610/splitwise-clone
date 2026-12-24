@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { authAdmin } from "../../scripts/auth-admin";
 import { LOCAL_PASSCODE, parseStack, SetupError, STACK_ENV } from "../../scripts/local-stack";
-import type { ExpenseKind, GroupState, SplitType } from "../../src/lib/types";
+import type { ExpenseKind, Frequency, GroupState, SplitType } from "../../src/lib/types";
 import { Client } from "./client";
 
 const status = process.env[STACK_ENV];
@@ -74,6 +74,10 @@ export class Group {
     return (await this.owner.must("POST", this.path("/expenses"), expense(e))).id;
   }
 
+  async addSchedule(s: Parameters<typeof schedule>[0]): Promise<string> {
+    return (await this.owner.must("POST", this.path("/schedules"), schedule(s))).id;
+  }
+
   async addPayment(from: string, to: string, cents: number): Promise<string> {
     return (await this.owner.must("POST", this.path("/payments"), payment(from, to, cents))).id;
   }
@@ -118,6 +122,20 @@ export function expense({
     entries: entries.map(([member_id, value]) => ({ member_id, value })),
   };
 }
+
+/** Request body for an expense that repeats, every month from today unless it's said otherwise. */
+export function schedule({
+  frequency = "monthly",
+  date = utcDate(),
+  end = null,
+  ...e
+}: Parameters<typeof expense>[0] & { frequency?: Frequency; date?: string | null; end?: string | null }) {
+  const { expense_date, ...rest } = expense({ description: "Rent", ...e });
+  return { ...rest, frequency, date, end_date: end, time_zone: "UTC" };
+}
+
+/** The date in UTC, some days from now. */
+export const utcDate = (days = 0) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 export function payment(from: string, to: string, cents = 100) {
   return { from_member: from, to_member: to, amount_cents: cents, payment_date: "2026-06-02", note: null };

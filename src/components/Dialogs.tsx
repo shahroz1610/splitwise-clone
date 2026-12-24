@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowRight, Pencil, Trash2 } from "lucide-react";
+import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
+import { frequencyLabel } from "@/lib/schedules";
 import type { Expense, Payment } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { Comments } from "./Comments";
@@ -20,6 +21,8 @@ export function Dialogs() {
   switch (dialog.kind) {
     case "expense":
       return <ExpenseForm expense={dialog.expense} onClose={close} />;
+    case "schedule":
+      return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
       return <ExpenseDetail expense={dialog.expense} onClose={close} />;
     case "settle":
@@ -138,7 +141,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 }
 
 function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
-  const { member, category, fmt, meId, api, setDialog } = useGroup();
+  const { state, member, category, fmt, meId, api, setDialog } = useGroup();
+  const schedule = state!.schedules.find((s) => s.id === expense.schedule_id);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const income = expense.kind === "income";
@@ -222,6 +226,12 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
       </div>
 
       {expense.notes && <p className="mt-4 rounded-lg bg-subtle px-3 py-2 text-sm whitespace-pre-wrap">{expense.notes}</p>}
+      {expense.schedule_id && (
+        <p className="mt-4 flex items-center gap-1.5 text-xs text-muted">
+          <Repeat size={13} aria-hidden /> Added automatically{schedule && !schedule.ended ? `: ${frequencyLabel(schedule.frequency).toLowerCase()}` : ", by a repeating expense"}.
+          Changing or deleting it here is only about this one.
+        </p>
+      )}
       <p className="mt-4 text-xs text-muted">
         Added {formatDate(expense.created_at, { dateStyle: "medium" } as Intl.DateTimeFormatOptions)}
         {expense.updated_at !== expense.created_at && ` · edited ${formatDate(expense.updated_at, { dateStyle: "medium" } as Intl.DateTimeFormatOptions)}`}

@@ -16,6 +16,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
+- **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** when adding an expense, and it's added every week, every 2 weeks, every
+  month or every year, on the right day where you are. Something from the 31st is on the last day of shorter months. The list above the expenses
+  shows what's next, and is where to change or stop one. That's only ever about the ones still to come: expenses that are already there stay
+  as they are, and can be changed or deleted one by one. If someone in it leaves the group, it's paused and says so until you choose who's in it
+  now; the ones missed meanwhile aren't added later.
 - **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
@@ -89,7 +94,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
    before the group relies on it.
 5. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
    `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to _Redirect URLs_.
-6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in all four values.
+6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app.
 7. **Run locally**:
 
    ```bash
@@ -152,10 +157,16 @@ phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deploy
 [`vercel.json`](vercel.json) runs the app on Bun and installs packages exactly as `bun.lock` says.
 
 1. Push this folder to a Git repo and import it in Vercel (framework preset: Next.js — no extra config needed).
-2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `GROUP_PASSCODE` under
-   **Project → Settings → Environment Variables**.
+2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GROUP_PASSCODE` and `CRON_SECRET` (make one up with
+   `openssl rand -hex 32`) under **Project → Settings → Environment Variables**. After changing one, deploy again.
 3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
    your group and share its invite link.
+
+**About the daily call.** Repeating expenses are created when someone opens the group or the list of groups. For groups nobody opens,
+Vercel calls `/api/cron/daily` once a day, between 5 and 6 in the morning UTC, with `CRON_SECRET` to show that it's Vercel. Without that
+variable every call is refused, and the only difference is that those groups wait until someone opens them. It's a Cron Job in `vercel.json`, which the
+free plan includes and which only runs in production. Vercel is replacing those with Schedules, still in beta when this was written and
+also active in preview deployments. The route works with either. **Project → Settings → Cron Jobs** shows the job and lets you run it.
 
 **About the Bun runtime.** On Vercel it's in beta, and has no automatic source maps (server errors point at built code) or bytecode caching
 (cold starts can be slower). To go back to Node, remove `bunVersion` and `buildCommand` from `vercel.json`, and `--bun` from the scripts in `package.json`.
@@ -182,6 +193,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 6. [`010_comments.sql`](supabase/migrations/010_comments.sql) — comments on expenses.
 7. [`011_receipt_photos.sql`](supabase/migrations/011_receipt_photos.sql) — photos of receipts, and the private bucket `receipts` for them.
    If you already have a bucket with that name, this fails without changing anything.
+8. [`012_recurring_expenses.sql`](supabase/migrations/012_recurring_expenses.sql) — repeating expenses. Add `CRON_SECRET` in Vercel before you
+   deploy, see [Deploy to Vercel](#deploy-to-vercel).
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
@@ -252,6 +265,7 @@ src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
+src/lib/schedules.ts         how often expenses can repeat (when exactly is up to `occurrence_date` in the database)
 src/lib/scale-photo.ts       makes photos smaller in the browser
 src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
@@ -264,7 +278,8 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their comments and photos), payments, members, categories, activity, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export (active members only)
+src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

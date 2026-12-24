@@ -244,8 +244,10 @@ export function ErrorText({ children }: { children: ReactNode }) {
   return <p className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">{children}</p>;
 }
 
-export function today() {
-  const d = new Date();
+export const today = () => isoDate(new Date());
+
+/** The day it is here at that time, as "2026-01-31". */
+export function isoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 

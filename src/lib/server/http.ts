@@ -1,5 +1,6 @@
 import "server-only";
 import { connection } from "next/server";
+import { isDate } from "../dates";
 import { type AuthUser, getUser, getViewer, type Viewer } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
@@ -116,9 +117,7 @@ export function cents(v: unknown, field: string): number {
 }
 
 export function date(v: unknown, field: string): string {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) {
-    throw new HttpError(400, `${field} must be a valid date.`);
-  }
+  if (!isDate(v)) throw new HttpError(400, `${field} must be a valid date.`);
   return v;
 }
 

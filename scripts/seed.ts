@@ -2,8 +2,9 @@ import { createClient } from "@supabase/supabase-js";
 import { SQL } from "bun";
 import { formatMoney } from "../src/lib/money";
 import { joinNames } from "../src/lib/names";
+import { frequencyLabel } from "../src/lib/schedules";
 import { computeSplits } from "../src/lib/splits";
-import type { ExpenseKind, SplitType } from "../src/lib/types";
+import type { ExpenseKind, Frequency, SplitType } from "../src/lib/types";
 import { authAdmin } from "./auth-admin";
 import type { LocalStack } from "./local-stack";
 import { receiptImage } from "./receipt-image";
@@ -41,6 +42,8 @@ interface SeedGroup {
     /** Fixed, for its photo of the receipt, if it has one. */
     photoId?: string;
   }[];
+  /** Expenses that repeat, the first one some days from now. */
+  schedules?: { inDays: number; frequency: Frequency; description: string; category: string; cents: number; paidBy: string; split: SplitType; entries: Record<string, number> }[];
   payments: { daysAgo: number; from: string; to: string; cents: number; note?: string }[];
 }
 
@@ -85,6 +88,10 @@ const GROUPS: SeedGroup[] = [
         entries: { Anna: 0, Ben: 0, Dora: 0 },
         photoId: "5eed0000-0000-4000-8000-0000000000f1",
       },
+    ],
+    schedules: [
+      { inDays: 9, frequency: "monthly", description: "Rent", category: "rent", cents: 144000, paidBy: "Anna", split: "percent", entries: { Anna: 40, Ben: 35, Dora: 25 } },
+      { inDays: 4, frequency: "fortnightly", description: "Cleaner", category: "general", cents: 4500, paidBy: "Ben", split: "equal", entries: { Anna: 0, Ben: 0, Dora: 0 } },
     ],
     payments: [
       { daysAgo: 58, from: "Emil", to: "Anna", cents: 2000, note: "Internet" },
@@ -165,20 +172,22 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
     ids.set(person.name, row.id);
   }
 
-  for (const e of group.expenses) {
-    // The same split code as the app, so the seeded shares are what it would have saved.
-    const split = computeSplits(
-      e.cents,
-      e.split,
-      Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value })),
-    );
+  // The same split code as the app, so the seeded shares are what it would have saved.
+  function splitOf(e: Pick<SeedGroup["expenses"][number], "cents" | "split" | "entries" | "description">) {
+    const entries = Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value }));
+    const split = computeSplits(e.cents, e.split, entries);
     if (!split.ok) throw new Error(`Seed expense "${e.description}": ${split.error}`);
+    return split.shares;
+  }
+
+  for (const e of group.expenses) {
+    const shares = splitOf(e);
     const paid = Object.entries(typeof e.paidBy === "string" ? { [e.paidBy]: e.cents } : e.paidBy);
     const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents }));
     const payerNames = paid.map(([name]) => name);
     const [{ id }] = await tx`
       select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
-        current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
+        current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(shares)}::text::jsonb,
         'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}) as id`;
     if (e.photoId) {
       // The file first, as the app does it: see src/lib/server/photo.ts.
@@ -192,6 +201,13 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
         insert into comments (group_id, expense_id, member_id, body, created_at)
         values (${group.id}, ${id}, ${ids.get(c.by)!}, ${c.text}, now() - ${e.daysAgo} * interval '1 day' + ${i} * interval '1 minute')`;
     }
+  }
+  for (const s of group.schedules ?? []) {
+    const payers = [{ member_id: ids.get(s.paidBy)!, paid_cents: s.cents }];
+    await tx`
+      select save_schedule(${group.id}, null, 'expense', ${s.description}, ${s.cents}, ${JSON.stringify(payers)}::text::jsonb, ${s.category}, ${s.split}, null,
+        ${JSON.stringify(splitOf(s))}::text::jsonb, ${s.frequency}, current_date + ${s.inDays}::int, null, 'Europe/Berlin', ${s.paidBy},
+        ${`Added the repeating “${s.description}” — ${formatMoney(s.cents, group.currency)}, ${frequencyLabel(s.frequency).toLowerCase()}`})`;
   }
   for (const p of group.payments) {
     await tx`

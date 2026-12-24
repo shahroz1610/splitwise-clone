@@ -6,40 +6,49 @@ import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { centsToInput } from "@/lib/money";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
+import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
-import type { Expense, ExpenseInput, ExpenseKind } from "@/lib/types";
+import type { Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
-import { Button, cx, ErrorText, Field, Input, inputClass, Modal, Segmented, Select, today } from "./ui";
+import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
 const SEVERAL = "several";
+/** The choice for an expense that doesn't repeat. */
+const ONCE = "once";
 
-export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onClose: () => void }) {
+/** To add an expense, change one, or change what a repeating one will be like from now on. */
+export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense | null; schedule?: Schedule; onClose: () => void }) {
+  /** What the form starts out with. */
+  const source = expense ?? schedule ?? null;
   const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
   const currency = state?.settings.currency ?? "USD";
 
-  const people = usePeople(expense ? [...expense.splits, ...expense.payers].map((x) => x.member_id) : []);
+  const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id) : []);
 
-  const [kind, setKind] = useState<ExpenseKind>(expense?.kind ?? "expense");
+  const [kind, setKind] = useState<ExpenseKind>(source?.kind ?? "expense");
   const income = kind === "income";
-  const [description, setDescription] = useState(expense?.description ?? "");
-  const [amount, setAmount] = useState(expense ? centsToInput(expense.amount_cents) : "");
-  const [paidBy, setPaidBy] = useState(expense?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
-  const [several, setSeveral] = useState(expense !== null && expense.payers.length > 1);
+  const [description, setDescription] = useState(source?.description ?? "");
+  const [amount, setAmount] = useState(source ? centsToInput(source.amount_cents) : "");
+  const [paidBy, setPaidBy] = useState(source?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
+  const [several, setSeveral] = useState(source !== null && source.payers.length > 1);
   /** With several payers, what's typed next to each. */
-  const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(expense!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
-  const [category, setCategory] = useState(expense?.category ?? GENERAL);
-  const [date, setDate] = useState(expense?.expense_date ?? today());
-  const [notes, setNotes] = useState(expense?.notes ?? "");
+  const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
+  const [category, setCategory] = useState(source?.category ?? GENERAL);
+  const [date, setDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [repeat, setRepeat] = useState<Frequency | typeof ONCE>(schedule?.frequency ?? ONCE);
+  const repeats = repeat !== ONCE;
+  const [endDate, setEndDate] = useState(schedule?.end_date ?? "");
+  const [notes, setNotes] = useState(source?.notes ?? "");
   const [split, setSplit] = useState(() => {
-    if (expense)
+    if (source)
       return draftSplit(
-        expense.split_type,
-        expense.splits.map((s) => ({ member_id: s.member_id, value: s.input_value })),
+        source.split_type,
+        source.splits.map((s) => ({ member_id: s.member_id, value: s.input_value })),
       );
     const usual = usableDefault(state!.default_split, activeMembers);
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
@@ -76,20 +85,33 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     const result = computeSplits(amountCents, split.type, entries);
     if (!result.ok) return setError(result.error);
 
-    const payload: ExpenseInput = {
+    if (repeats && endDate && endDate < date) return setError("The end date is before the first one.");
+
+    const payload: Omit<ExpenseInput, "expense_date"> = {
       kind,
       description: description.trim(),
       amount_cents: amountCents,
       payers,
       category,
       split_type: split.type,
-      expense_date: date,
       notes: notes.trim() || null,
       entries,
     };
     setSaving(true);
     try {
-      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload });
+      if (repeats) {
+        const input: ScheduleInput = {
+          ...payload,
+          frequency: repeat,
+          // Only if it was changed: the next one of what repeats on the 31st may be on the 28th, and that's not where it goes on from.
+          date: date === schedule?.next_date ? null : date,
+          end_date: endDate || null,
+          time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        };
+        await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
+        return onClose();
+      }
+      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload, expense_date: date });
       await addPhotos(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
@@ -147,7 +169,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
       open
       wide
       onClose={onClose}
-      title={income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
+      title={schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
       footer={
         <>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -160,6 +182,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
       }
     >
       <form id="expense-form" onSubmit={submit} className="space-y-4">
+        {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
         <div>
           <Segmented
             options={[
@@ -203,8 +226,14 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
               {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
             </Select>
           </Field>
-          <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              min={schedule ? [schedule.next_date, today()].sort()[0] : repeats ? daysAgo(MAX_DAYS_BACK) : undefined}
+              required
+            />
           </Field>
           <div className="col-span-2 sm:col-span-1">
             <Field label="Category">
@@ -218,6 +247,29 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
             </Field>
           </div>
         </div>
+
+        {!expense && (
+          <div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Repeat">
+                <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
+                  {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
+                  {FREQUENCIES.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {repeats && (
+                <Field label="Until (optional)">
+                  <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
+                </Field>
+              )}
+            </div>
+            {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
+          </div>
+        )}
 
         {several && (
           <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
@@ -236,19 +288,40 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
           />
         </Field>
 
-        <div className="space-y-3">
-          <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-          <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
-          <AddPhotos
-            room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-            onAdd={(more) => setPhotos((list) => [...list, ...more])}
-            onPreparing={setPreparing}
-            disabled={saving}
-          />
-        </div>
+        {repeats ? (
+          !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+            <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
+            <AddPhotos
+              room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+              onAdd={(more) => setPhotos((list) => [...list, ...more])}
+              onPreparing={setPreparing}
+              disabled={saving}
+            />
+          </div>
+        )}
 
         <ErrorText>{error}</ErrorText>
       </form>
     </Modal>
   );
+}
+
+function daysAgo(days: number) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return isoDate(d);
+}
+
+function repeatHint(frequency: Frequency, date: string, isNew: boolean) {
+  const hints = [];
+  if (isNew && date > today()) hints.push(`The first one is added on ${formatDate(date)}.`);
+  if (isNew && date < today()) hints.push("The ones between then and now are added straight away.");
+  const day = Number(date.slice(8));
+  if (frequency === "monthly" && day > 28) hints.push(`In months without a ${day}${day === 31 ? "st" : "th"} it's on the last day.`);
+  if (frequency === "yearly" && date.endsWith("-02-29")) hints.push("In years without 29 February it's on the 28th.");
+  hints.push("It stays the same each time, until someone changes or stops it.");
+  return hints.join(" ");
 }

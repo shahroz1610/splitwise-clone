@@ -3,6 +3,7 @@ import type { Activity, Category, Expense, GroupState, Payment } from "../types"
 import { publicAccount, type Viewer } from "./auth";
 import { check } from "./check";
 import { allGroupRows, compare } from "./rows";
+import { catchUp, loadSchedules } from "./schedule";
 import { db } from "./supabase";
 
 type Deleted = { deleted_at: string | null } | null;
@@ -10,7 +11,7 @@ type ActivityRow = Omit<Activity, "can_restore"> & { expenses: Deleted; payments
 type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
 
 const EXPENSE_COLUMNS =
-  "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
+  "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
 const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
 
 /** All expenses and payments of a group, newest first, without the deleted ones. */
@@ -41,10 +42,13 @@ export async function loadCategories(groupId: string): Promise<Category[]> {
 }
 
 /** Everything the group screen shows. The viewer already carries the group's settings and members. */
-export async function loadState({ user, member, group }: Viewer): Promise<GroupState> {
-  const [ledger, categories, withHistory, commentCounts, photos, activity] = await Promise.all([
+export async function loadState(viewer: Viewer): Promise<GroupState> {
+  const { user, member, group } = viewer;
+  await catchUp(viewer);
+  const [ledger, categories, schedules, withHistory, commentCounts, photos, activity] = await Promise.all([
     loadLedger(group.id),
     loadCategories(group.id),
+    loadSchedules(group.id),
     db().rpc("members_with_history", { p_group_id: group.id }),
     db().rpc("comment_counts", { p_group_id: group.id }),
     db().rpc("receipt_photo_ids", { p_group_id: group.id }),
@@ -62,6 +66,7 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
     members: [...group.members.values()],
     with_history: check(withHistory) as string[],
     categories,
+    schedules,
     ...ledger,
     comment_counts: check(commentCounts) as Record<string, number>,
     photos: check(photos) as Record<string, string[]>,

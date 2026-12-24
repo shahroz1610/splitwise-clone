@@ -62,7 +62,23 @@ export interface Expense {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  /** The schedule that made it, which may have been stopped since. Null if someone added it. */
+  schedule_id: string | null;
   splits: ExpenseSplit[];
+}
+
+export type Frequency = "weekly" | "fortnightly" | "monthly" | "yearly";
+
+/** An expense that repeats: what each new one will be like. */
+export interface Schedule extends Pick<Expense, "id" | "kind" | "description" | "amount_cents" | "payers" | "category" | "split_type" | "notes" | "splits"> {
+  frequency: Frequency;
+  next_date: string;
+  /** The last day there can be one. */
+  end_date: string | null;
+  /** That day is over. */
+  ended: boolean;
+  /** Why it's paused, like "Ben is no longer in the group". */
+  problem: string | null;
 }
 
 /** Loaded when an expense is opened. The group only comes with how many there are. */
@@ -107,9 +123,11 @@ export interface GroupState {
   settings: Settings;
   default_split: DefaultSplit | null;
   members: Member[];
-  /** Ids of everyone on an expense or payment, deleted ones included, or who has commented. They can be archived, but not deleted. */
+  /** Ids of everyone on an expense or payment, deleted ones included, or on one that repeats, or who has commented. They can be archived, but not deleted. */
   with_history: string[];
   categories: Category[];
+  /** Expenses that repeat, the next one first. Without the ones that were stopped. */
+  schedules: Schedule[];
   expenses: Expense[];
   payments: Payment[];
   /** How many comments there are, by expense id. Expenses without any aren't in it. */
@@ -163,6 +181,16 @@ export interface ExpenseInput {
   notes: string | null;
   /** Participants and their raw input (ignored for "equal"). */
   entries: { member_id: string; value: number }[];
+}
+
+/** The same for one that repeats. */
+export interface ScheduleInput extends Omit<ExpenseInput, "expense_date"> {
+  frequency: Frequency;
+  /** The first one, or the next one when changing it. Null to leave the dates as they are. */
+  date: string | null;
+  end_date: string | null;
+  /** Where a day starts when it does for whoever added it, like "Europe/Berlin". */
+  time_zone: string;
 }
 
 export interface PaymentInput {

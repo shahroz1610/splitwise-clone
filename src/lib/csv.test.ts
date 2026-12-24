@@ -15,6 +15,7 @@ const expense = (e: Partial<Expense>): Expense => ({
   notes: null,
   created_at: "2026-01-01T10:00:00Z",
   updated_at: "",
+  schedule_id: null,
   splits: [{ member_id: "a", share_cents: 1000, input_value: null }],
   ...e,
 });
