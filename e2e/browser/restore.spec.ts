@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { expect, openTab, signInAs, stat, test } from "../support/browser";
-import { newGroup, newUser, stack } from "../support/fixtures";
+import { expense, newGroup, newUser, stack } from "../support/fixtures";
 
 test("delete an expense and a payment, and restore both from the activity log", async ({ page }) => {
   const anna = await newUser("Anna");
@@ -82,4 +82,31 @@ test("restore something deleted so long ago that it's no longer in the list of c
   await expect(stat(page, "Your balance")).toHaveText("+$10.00");
   await page.getByRole("button", { name: "All changes" }).click();
   await expect(page.getByText("Restored “Old lamp” — $10.00")).toBeVisible();
+});
+
+test("a list of deleted items that's out of date is loaded again, so that the newest entry is there", async ({ page }) => {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "Flat", people: ["Ben"] });
+  const { Anna, Ben } = group.people;
+  const id = await group.addExpense({ paidBy: Anna, among: [Ben], description: "Lamp" });
+  await anna.must("DELETE", group.path(`/expenses/${id}`));
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await openTab(page, "Activity");
+  await page.getByRole("button", { name: "Deleted items" }).click();
+  await expect(page.getByText("Deleted “Lamp” — $10.00")).toBeVisible();
+
+  // Someone else restores it, changes it and deletes it again.
+  await anna.must("POST", group.path(`/activity/${(await group.state()).activity[0].id}/restore`));
+  await anna.must("PUT", group.path(`/expenses/${id}`), expense({ paidBy: Anna, among: [Ben], cents: 2500, description: "Better lamp" }));
+  await anna.must("DELETE", group.path(`/expenses/${id}`));
+  const restore = page.getByRole("button", { name: "Restore" });
+  await restore.click();
+  await expect(page.getByText(/restored and deleted again since then/)).toBeVisible();
+  await expect(page.getByText("Deleted “Better lamp” — $25.00")).toBeVisible();
+  await expect(page.getByText("Deleted “Lamp” — $10.00")).toHaveCount(0);
+  await restore.click();
+  await expect(page.getByText("Nothing to restore")).toBeVisible();
+  await expect(page.getByText(/since then/)).toHaveCount(0);
+  expect((await group.state()).expenses).toMatchObject([{ description: "Better lamp" }]);
 });

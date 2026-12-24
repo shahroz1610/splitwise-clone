@@ -57,7 +57,8 @@ const JFIF = Uint8Array.from("\xff\xe0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0",
 /** What to keep of a segment that belongs to an app or standard, as opposed to the picture. */
 function appSegment(bytes: Uint8Array, at: number, end: number): Uint8Array | null {
   const marker = bytes[at + 1];
-  if (marker === 0xe0 && has(bytes, at + 4, "JFIF\0")) return JFIF;
+  // Browsers don't take a shorter one for JFIF either.
+  if (marker === 0xe0 && has(bytes, at + 4, "JFIF\0") && end - at >= JFIF.length) return JFIF;
   if (marker === 0xe2 && has(bytes, at + 4, "ICC_PROFILE\0")) return bytes.subarray(at, end);
   // How the colours are stored, which CMYK can't do without. It's always this long, and there could be something after it.
   if (marker === 0xee && has(bytes, at + 4, "Adobe") && end - at >= 16) return Uint8Array.of(0xff, 0xee, 0, 14, ...bytes.subarray(at + 4, at + 16));
@@ -92,7 +93,8 @@ function readJpeg(bytes: Uint8Array, view: DataView): Kept | null {
       parts.push(bytes.subarray(at, end));
     } else {
       const kept = JPEG_TABLES.includes(marker) ? bytes.subarray(at, end) : appSegment(bytes, at, end);
-      if (kept) parts.push(kept);
+      // One JFIF is enough.
+      if (kept && !(kept === JFIF && parts.includes(JFIF))) parts.push(kept);
     }
     at = end;
   }
@@ -133,7 +135,7 @@ function readWebp(bytes: Uint8Array, view: DataView): Kept | null {
   if (!has(bytes, 0, "RIFF") || !has(bytes, 8, "WEBP") || bytes.length < 12) return null;
   const parts: Uint8Array[] = [];
   let picture: { width: number; height: number } | null = null;
-  let canvas = { width: 0, height: 0 };
+  let canvas: { width: number; height: number } | null = null;
   const fileEnd = 8 + view.getUint32(4, true);
   if (fileEnd > bytes.length) return null;
   for (let at = 12; at + 8 <= fileEnd; ) {
@@ -141,7 +143,8 @@ function readWebp(bytes: Uint8Array, view: DataView): Kept | null {
     const end = at + 8 + size + (size % 2);
     if (end > fileEnd) return null;
     if (has(bytes, at, "VP8X")) {
-      if (size !== 10) return null;
+      // A second one would make it unclear which size counts.
+      if (canvas || size !== 10) return null;
       const header = bytes.slice(at, end);
       // Which kinds of chunks there are. Of these, only a colour profile and transparency are kept.
       header[8] &= 0x30;
@@ -159,5 +162,5 @@ function readWebp(bytes: Uint8Array, view: DataView): Kept | null {
   const header = bytes.slice(0, 12);
   new DataView(header.buffer).setUint32(4, 4 + parts.reduce((sum, p) => sum + p.length, 0), true);
   // They should be the same. If they aren't, it's up to the browser which one it makes room for.
-  return { parts: [header, ...parts], width: Math.max(picture.width, canvas.width), height: Math.max(picture.height, canvas.height) };
+  return { parts: [header, ...parts], width: Math.max(picture.width, canvas?.width ?? 0), height: Math.max(picture.height, canvas?.height ?? 0) };
 }

@@ -527,7 +527,7 @@ as $$
 $$;
 
 -- Add a photo, whose file is already stored, to an expense, together with its activity entry. Returns 'added', 'repeated' if the expense
--- has this photo already, 'full' if it has five others, or null if the group doesn't have the expense or it's deleted. Unless it's
+-- has this photo already with another file, 'full' if it has five others, or null if the group doesn't have the expense or it's deleted. Unless it's
 -- 'added', the file isn't used.
 create or replace function add_receipt_photo(p_group_id uuid, p_expense_id uuid, p_id uuid, p_file uuid, p_content_type text, p_actor_name text)
 returns text
@@ -535,6 +535,7 @@ language plpgsql
 as $$
 declare
   v_description text;
+  v_file uuid;
   v_slot int;
 begin
   -- Locked, so that photos added at the same time get a slot one after the other.
@@ -543,8 +544,10 @@ begin
   if v_description is null then
     return null;
   end if;
-  if exists (select 1 from receipt_photos where expense_id = p_expense_id and id = p_id) then
-    return 'repeated';
+  select file into v_file from receipt_photos where expense_id = p_expense_id and id = p_id;
+  if v_file is not null then
+    -- With the same file, it's this very call that got here twice. Then the file is in use.
+    return case when v_file = p_file then 'added' else 'repeated' end;
   end if;
   select min(n) into v_slot from generate_series(1, 5) n
    where not exists (select 1 from receipt_photos where expense_id = p_expense_id and slot = n);

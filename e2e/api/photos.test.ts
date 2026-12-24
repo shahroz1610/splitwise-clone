@@ -286,6 +286,15 @@ describe("sending a photo again, because the answer to the first time got lost",
   });
 });
 
+test("the same call to the database twice says the photo was added both times, because its file is in use", async () => {
+  const { group, id, photos } = await dinner();
+  const [photo, file] = [crypto.randomUUID(), crypto.randomUUID()];
+  const add = async (as: string) => (await sql`select add_receipt_photo(${group.id}, ${id}, ${photo}, ${as}, 'image/png', 'Anna') as done`)[0].done;
+  expect([await add(file), await add(file), await add(crypto.randomUUID())]).toEqual(["added", "added", "repeated"]);
+  expect(await photos()).toEqual([photo]);
+  expect((await group.state()).activity.filter((a) => a.kind === "photo_added")).toHaveLength(1);
+});
+
 describe("five photos per expense", () => {
   test("also when more are added at the same time, and the rest leaves no files behind", async () => {
     const { anna, path, put, add, photos, stored } = await dinner();

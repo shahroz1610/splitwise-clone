@@ -37,6 +37,14 @@ test("a JPEG loses everything that isn't needed for drawing it", () => {
   expect(cleaned(Buffer.concat([JPEG.subarray(0, second), EXIF, JPEG.subarray(second)]))).toEqual(JPEG);
 });
 
+test("cleaning never makes a JPEG bigger, whatever it's padded with", () => {
+  const jfif = (data = "\x01\x01\0\0\x01\0\x01\0\0") => jpegSegment(0xe0, text(`JFIF\0${data}`));
+  expect(cleaned(withSegments(JPEG, jfif(), jfif(), jfif(SECRET)))).toEqual(withSegments(JPEG, jfif()));
+  // Too short to be one: writing it out in full would add bytes.
+  expect(cleaned(withSegments(JPEG, ...Array(1000).fill(jfif(""))))).toEqual(JPEG);
+  expect(cleaned(withSegments(JPEG, jfif("\x01"), jfif()))).toEqual(withSegments(JPEG, jfif()));
+});
+
 test.each(Object.entries(REAL_JPEGS))("a real JPEG (%s) keeps every byte that's needed to decode it, colour profile included", (_kind, jpeg) => {
   const profile = jpegSegment(0xe2, text("ICC_PROFILE\0\x01\x01colours"));
   // After the first segment, because that's what says how to read the colours.
@@ -72,6 +80,8 @@ test("the size comes from the file", () => {
   expect(size(jpeg(jpegFrame(300, 200), jpegFrame(9000, 9000)))).toBeNull();
   expect(size(withChunks(PNG, PNG.subarray(8, 33)))).toBeNull();
   expect(size(webp(["VP8 ", vp8(2, 2)], ["VP8 ", vp8(9000, 9000)]))).toBeNull();
+  expect(size(webp(["VP8X", canvas(2, 2)], ["VP8X", canvas(9000, 9000)], ["VP8 ", vp8(2, 2)]))).toBeNull();
+  expect(size(webp(["VP8X", canvas(9000, 9000)], ["VP8 ", vp8(2, 2)], ["VP8X", canvas(2, 2)]))).toBeNull();
   expect(size(webp(["VP8 ", "not a picture"]))).toBeNull();
 });
 

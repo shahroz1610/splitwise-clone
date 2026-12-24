@@ -2,6 +2,7 @@
 
 import { Activity as ActivityIcon, Banknote, Image as ImageIcon, MessageCircle, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "@/lib/request";
 import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
 import { useGroup } from "../store";
 import { Button, Card, Empty, ErrorText, Segmented, TimeAgo } from "../ui";
@@ -74,6 +75,8 @@ function DeletedItems() {
   const [next, setNext] = useState<number | null | undefined>(undefined);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** Why something couldn't be restored, when its entry was out of date and may be gone from the list by now. */
+  const [outdated, setOutdated] = useState<string | null>(null);
 
   const load = useCallback(
     async (after?: number) => {
@@ -95,12 +98,26 @@ function DeletedItems() {
     load();
   }, [load]);
 
+  function onOutdated(message: string) {
+    setOutdated(message);
+    load();
+  }
+
   return (
     <div className="space-y-4">
+      <ErrorText>{outdated}</ErrorText>
       {items.length > 0 ? (
         <Card className="divide-y divide-border">
           {items.map((a) => (
-            <Entry key={a.id} entry={a} onRestored={() => setItems((list) => list.filter((other) => other.id !== a.id))} />
+            <Entry
+              key={a.id}
+              entry={a}
+              onRestored={() => {
+                setOutdated(null);
+                setItems((list) => list.filter((other) => other.id !== a.id));
+              }}
+              onOutdated={onOutdated}
+            />
           ))}
         </Card>
       ) : (
@@ -122,7 +139,13 @@ function DeletedItems() {
   );
 }
 
-function Entry({ entry: a, onRestored }: { entry: Activity; onRestored?: () => void }) {
+interface Restoring {
+  onRestored?: () => void;
+  /** It has changed since the list was loaded. */
+  onOutdated?: (message: string) => void;
+}
+
+function Entry({ entry: a, ...restoring }: { entry: Activity } & Restoring) {
   const Icon = ICONS[a.kind] ?? ActivityIcon;
   const destructive = a.kind.endsWith("deleted");
   return (
@@ -136,13 +159,13 @@ function Entry({ entry: a, onRestored }: { entry: Activity; onRestored?: () => v
           {a.actor_name ? `by ${a.actor_name} · ` : ""}
           <TimeAgo iso={a.created_at} />
         </p>
-        {a.can_restore && <Restore id={a.id} onRestored={onRestored} />}
+        {a.can_restore && <Restore id={a.id} {...restoring} />}
       </div>
     </div>
   );
 }
 
-function Restore({ id, onRestored }: { id: number; onRestored?: () => void }) {
+function Restore({ id, onRestored, onOutdated }: { id: number } & Restoring) {
   const { api } = useGroup();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -154,7 +177,8 @@ function Restore({ id, onRestored }: { id: number; onRestored?: () => void }) {
       await api("POST", `/activity/${id}/restore`);
       onRestored?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not restore it.");
+      if (onOutdated && err instanceof ApiError && err.status === 409) onOutdated(err.message);
+      else setError(err instanceof Error ? err.message : "Could not restore it.");
     } finally {
       setBusy(false);
     }
