@@ -19,6 +19,7 @@ const expectSignedOut = async (group: Group, [method, path, body]: Request) => e
 /** Every route of a group, called the way one of its members would. */
 const ROUTES: [name: string, (w: World) => Request][] = [
   ["read the group", () => ["GET", "/state"]],
+  ["export the ledger", () => ["GET", "/export"]],
   ["add an expense", ({ target: { people: p } }) => ["POST", "/expenses", expense({ paidBy: p.Olivia, among: [p.Oscar] })]],
   ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],

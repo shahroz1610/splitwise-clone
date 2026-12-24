@@ -10,21 +10,22 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
-export function Button({ variant = "secondary", size = "md", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
-  return (
-    <button
-      {...props}
-      className={cx(
-        "inline-flex touch-manipulation items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg",
-        size === "sm" ? "h-10 px-3 text-[13px] md:h-8 md:px-2.5" : "h-11 px-3.5 text-base md:h-10 md:text-sm",
-        variant === "primary" && "bg-accent text-accent-fg hover:opacity-90",
-        variant === "secondary" && "border border-border bg-surface hover:bg-subtle",
-        variant === "ghost" && "text-muted hover:bg-subtle hover:text-fg",
-        variant === "danger" && "border border-border bg-surface text-danger hover:bg-subtle",
-        className,
-      )}
-    />
+type Size = "sm" | "md";
+
+/** For links that look like a button. */
+export function buttonClass(variant: Variant = "secondary", size: Size = "md") {
+  return cx(
+    "inline-flex touch-manipulation items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg",
+    size === "sm" ? "h-10 px-3 text-[13px] md:h-8 md:px-2.5" : "h-11 px-3.5 text-base md:h-10 md:text-sm",
+    variant === "primary" && "bg-accent text-accent-fg hover:opacity-90",
+    variant === "secondary" && "border border-border bg-surface hover:bg-subtle",
+    variant === "ghost" && "text-muted hover:bg-subtle hover:text-fg",
+    variant === "danger" && "border border-border bg-surface text-danger hover:bg-subtle",
   );
+}
+
+export function Button({ variant, size, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size }) {
+  return <button {...props} className={cx(buttonClass(variant, size), className)} />;
 }
 
 export const inputClass =

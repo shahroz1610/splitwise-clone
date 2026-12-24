@@ -20,6 +20,7 @@ type Dialog =
   | null;
 
 interface Store {
+  groupId: string;
   state: GroupState | null;
   /** Set when the group can't be shown. Not being a member looks the same as the group not existing. */
   blocked: "signed_out" | "not_found" | null;
@@ -107,6 +108,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     );
     const meId = state?.viewer.member_id ?? null;
     return {
+      groupId,
       state,
       blocked,
       loadError,
@@ -122,7 +124,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       dialog,
       setDialog,
     };
-  }, [state, blocked, loadError, reload, api, dialog]);
+  }, [groupId, state, blocked, loadError, reload, api, dialog]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

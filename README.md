@@ -21,6 +21,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
+- **Export** — every expense and payment as a CSV file that opens in Excel, with a column for each person's share.
 - **Settings** — group name, display currency, invite link, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites
@@ -205,6 +206,7 @@ src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
+src/lib/csv.ts               the exported spreadsheet
 src/lib/*.test.ts            unit tests (bun test)
 scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
 e2e/                         API, database and browser tests, and the script that runs them
@@ -215,7 +217,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses, payments, members, settings, invite (active members only)
+src/app/api/groups/[groupId] state, expenses, payments, members, settings, invite, export (active members only)
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```
