@@ -2,7 +2,7 @@
 
 import { Banknote, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { CATEGORIES, getCategory } from "@/lib/categories";
+import { categoryIcon } from "@/lib/categories";
 import type { Expense, Payment } from "@/lib/types";
 import { useGroup } from "../store";
 import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
@@ -12,7 +12,9 @@ type Row = { kind: "expense"; date: string; created: string; item: Expense } | {
 export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
   const { state, member } = useGroup();
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("all");
+  const [chosenCategory, setCategory] = useState("all");
+  // Someone may have removed it in the meantime.
+  const category = state!.categories.some((c) => c.id === chosenCategory) ? chosenCategory : "all";
   const [personId, setPersonId] = useState("all");
 
   const months = useMemo(() => {
@@ -74,7 +76,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
         </div>
         <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by category">
           <option value="all">All categories</option>
-          {CATEGORIES.map((c) => (
+          {state!.categories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.label}
             </option>
@@ -114,9 +116,9 @@ function DateBadge({ date }: { date: string }) {
 }
 
 function ExpenseRow({ e }: { e: Expense }) {
-  const { member, meId, fmt, setDialog } = useGroup();
-  const cat = getCategory(e.category);
-  const Icon = cat.icon;
+  const { member, category, meId, fmt, setDialog } = useGroup();
+  const cat = category(e.category);
+  const Icon = categoryIcon(cat.icon);
   const payer = member(e.paid_by);
 
   // How this expense affects the person we're viewing as.

@@ -1,0 +1,57 @@
+import { expect, openTab, signInAs, test } from "../support/browser";
+import { newGroup, newUser } from "../support/fixtures";
+
+test("add a category, file an expense under it, rename it, and remove it", async ({ page }) => {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
+  await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Bread" });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}#settings`);
+
+  await page.getByRole("button", { name: "Add category" }).click();
+  await page.getByLabel("Category name").fill("food & drink");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("There's already a category called “food & drink”.")).toBeVisible();
+  await page.getByLabel("Category name").fill("Pets");
+  await page.getByRole("button", { name: "pet", exact: true }).click();
+  await page.getByRole("button", { name: "Pink" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Edit Pets" })).toBeVisible();
+  expect((await group.state()).categories.at(-1)).toMatchObject({ label: "Pets", icon: "pet", color: "#ec4899" });
+
+  // Usable straight away.
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Cat food");
+  await form.getByLabel("Amount (EUR)").fill("10");
+  await form.getByLabel("Category").selectOption("Pets");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+
+  await page.getByRole("button", { name: "Edit Pets" }).click();
+  await page.getByLabel("Category name").fill("Animals");
+  await page.getByRole("button", { name: "Save category" }).click();
+  await expect(page.getByRole("button", { name: "Edit Animals" })).toBeVisible();
+
+  // The list's filter, the details and the chart all follow.
+  await openTab(page, "Expenses");
+  await page.getByLabel("Filter by category").selectOption("Animals");
+  await expect(page.getByRole("button", { name: /Bread/ })).toBeHidden();
+  await page.getByRole("button", { name: /Cat food/ }).click();
+  await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Animals ·");
+  await page.getByRole("button", { name: "Close" }).click();
+  await openTab(page, "Insights");
+  await expect(page.getByRole("listitem").filter({ hasText: "Animals" })).toContainText("€10.00");
+
+  await openTab(page, "Settings");
+  await expect(page.getByRole("button", { name: "Remove General" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove Animals" }).click();
+  await expect(page.getByText("1 expense will move to “General”.")).toBeVisible();
+  expect((await group.state()).categories).toHaveLength(12);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Edit Animals" })).toHaveCount(0);
+  expect((await group.state()).expenses.find((e) => e.description === "Cat food")!.category).toBe("general");
+  await openTab(page, "Expenses");
+  await page.getByRole("button", { name: /Cat food/ }).click();
+  await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("General ·");
+});

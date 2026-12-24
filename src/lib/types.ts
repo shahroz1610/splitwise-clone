@@ -18,6 +18,15 @@ export interface Member {
   linked: boolean;
 }
 
+/** What an expense can be filed under. Every group has its own list, and there's always one with the id "general". */
+export interface Category {
+  id: string;
+  label: string;
+  /** A key of CATEGORY_ICONS. */
+  icon: string;
+  color: string;
+}
+
 export interface ExpenseSplit {
   member_id: string;
   share_cents: number;
@@ -60,6 +69,7 @@ export interface Activity {
 export interface GroupState {
   settings: Settings;
   members: Member[];
+  categories: Category[];
   expenses: Expense[];
   payments: Payment[];
   activity: Activity[];

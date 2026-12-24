@@ -2,9 +2,10 @@
 
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
+import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
-import type { Expense, GroupState, Member, Payment } from "@/lib/types";
+import type { Category, Expense, GroupState, Member, Payment } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -34,6 +35,8 @@ interface Store {
   fmt: (cents: number) => string;
   member: (id: string) => Member | undefined;
   activeMembers: Member[];
+  /** The category with this id, or General if the group doesn't have it (any more). */
+  category: (id: string) => Category;
   stats: Map<string, MemberStats>;
   debts: Debt[];
   dialog: Dialog;
@@ -99,6 +102,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const value = useMemo<Store>(() => {
     const members = state?.members ?? [];
     const byId = new Map(members.map((m) => [m.id, m]));
+    const categories = new Map(state?.categories.map((c) => [c.id, c]));
     const currency = state?.settings.currency ?? "USD";
     const { stats, debts } = groupDebts(
       members.map((m) => m.id),
@@ -118,6 +122,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       me: meId ? (byId.get(meId) ?? null) : null,
       fmt: (c: number) => formatMoney(c, currency),
       member: (id: string) => byId.get(id),
+      category: (id: string) => categories.get(id) ?? categories.get(GENERAL)!,
       activeMembers: members.filter((m) => !m.archived),
       stats,
       debts,

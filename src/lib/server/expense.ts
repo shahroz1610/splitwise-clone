@@ -1,9 +1,10 @@
 import "server-only";
-import { CATEGORY_IDS } from "../categories";
+import { GENERAL } from "../categories";
 import { formatMoney } from "../money";
 import { computeSplits } from "../splits";
 import type { SplitType } from "../types";
 import type { Viewer } from "./auth";
+import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, logActivity, str } from "./http";
 import { timed } from "./http-timing";
 import { isUuid } from "./rows";
@@ -17,7 +18,8 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const description = str(body.description, "Description", { max: 120 });
   const amount = cents(body.amount_cents, "Amount");
   const paidBy = str(body.paid_by, "Paid by");
-  const category = typeof body.category === "string" && CATEGORY_IDS.has(body.category) ? body.category : "general";
+  // save_expense falls back to General too, for categories this group doesn't have (any more).
+  const category = isCategoryId(body.category) ? body.category : GENERAL;
   const splitType = body.split_type as SplitType;
   if (!SPLIT_TYPES.includes(splitType)) throw new HttpError(400, "Choose how to split the expense.");
   const expenseDate = date(body.expense_date, "Date");

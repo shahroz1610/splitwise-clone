@@ -28,9 +28,10 @@ const payment = (p: Partial<Payment>): Payment => ({
   ...p,
 });
 const settings = { group_name: "Flat", currency: "EUR", simplify_debts: true };
+const categories = [{ id: "food", label: "Food & drink", icon: "", color: "" }];
 const anna = member("a", "Anna");
 const ben = member("b", "Ben");
-const csv = (members: Member[], expenses: Expense[], payments: Payment[] = []) => ledgerCsv({ settings, members, expenses, payments });
+const csv = (members: Member[], expenses: Expense[], payments: Payment[] = []) => ledgerCsv({ settings, members, categories, expenses, payments });
 const lines = (text: string) => text.replace(/^\uFEFF/, "").split("\r\n");
 
 test("one row per expense and payment, oldest first, with everyone's share", () => {

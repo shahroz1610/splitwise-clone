@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CURRENCIES } from "@/lib/money";
 import { useLatest } from "@/lib/request";
 import type { GroupState, Settings } from "@/lib/types";
+import { CategoriesCard } from "../Categories";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
@@ -85,6 +86,8 @@ export function SettingsTab() {
         </div>
         <Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => api("PATCH", "/settings", { simplify_debts: v }).catch(() => {})} />
       </Card>
+
+      <CategoriesCard />
 
       <Card className="flex items-center gap-4 p-5">
         <div className="flex-1">

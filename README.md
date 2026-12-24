@@ -14,6 +14,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
+- **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
+  Expenses from a removed category move to General, which always stays.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
@@ -22,7 +24,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
 - **Export** — every expense and payment as a CSV file that opens in Excel, with a column for each person's share.
-- **Settings** — group name, display currency, invite link, simplify-debts default, account / sign out.
+- **Settings** — group name, display currency, invite link, categories, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites
 
@@ -56,7 +58,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 ## Setup
 
 1. **Create a Supabase project**, open the SQL editor, and run [`supabase/schema.sql`](supabase/schema.sql).
-   (Already have an older version running? See [Upgrading](#upgrading-from-the-single-group-version) instead.)
+   (Already have an older version running? See [Upgrading](#upgrading) instead.)
 2. **Create Google OAuth credentials** — Google Cloud Console → APIs & Services → Credentials →
    _Create OAuth client ID_ (type: Web application). Add this **Authorized redirect URI**:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
@@ -144,7 +146,17 @@ Don't set `engines.node` in `package.json` or `runtime` in `src/proxy.ts`: Verce
 because the one on Vercel's build machines may be 1.3, which can't read `bun.lock` and doesn't fully support Next.js's Cache Components.
 When you update `packageManager` in `package.json`, update both commands too.
 
-## Upgrading from the single-group version
+## Upgrading
+
+### From a version with multiple groups
+
+Take a backup (step 3 below), run the migrations you haven't run yet in the SQL editor, one file at a time and in this order, and
+then deploy the new version. It needs them; the version you have running keeps working after them, so there's no rush in between.
+
+1. [`005_custom_categories.sql`](supabase/migrations/005_custom_categories.sql) — categories per group. Every group gets the 11 there
+   were. An expense with any other category, which the app has always shown as General, is moved to General.
+
+### From the single-group version
 
 **Before you start:**
 
@@ -180,8 +192,9 @@ Run the migrations you haven't run yet in the SQL editor, one file at a time and
 2. [`003_save_expense_activity.sql`](supabase/migrations/003_save_expense_activity.sql) — if you haven't yet. The single-group
    version needs it to save expenses. Never run it after 004.
 3. [`004_multi_group.sql`](supabase/migrations/004_multi_group.sql) — multiple groups.
+4. The ones [listed above](#from-a-version-with-multiple-groups), from 005 on.
 
-**Run 004 first, then deploy the new version straight away.** The two don't mix:
+**Run them first, then deploy the new version straight away.** The two don't mix:
 
 - Once 004 is applied, the old version can't add expenses, payments or people, or edit expenses. Settings changed there are
   lost. It also ignores group boundaries, so don't keep it running next to the new one or roll back to it.
@@ -217,7 +230,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses, payments, members, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses, payments, members, categories, settings, invite, export (active members only)
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

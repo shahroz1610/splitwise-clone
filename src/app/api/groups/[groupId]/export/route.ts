@@ -1,11 +1,12 @@
 import { csvDisposition, ledgerCsv } from "@/lib/csv";
 import { query } from "@/lib/server/http";
-import { loadLedger } from "@/lib/server/state";
+import { loadCategories, loadLedger } from "@/lib/server/state";
 
 /** Everything in the group as a spreadsheet. */
 export const GET = query(async ({ group }) => {
   const { settings } = group;
-  const csv = ledgerCsv({ settings, members: [...group.members.values()], ...(await loadLedger(group.id)) });
+  const [categories, ledger] = await Promise.all([loadCategories(group.id), loadLedger(group.id)]);
+  const csv = ledgerCsv({ settings, members: [...group.members.values()], categories, ...ledger });
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

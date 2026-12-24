@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, Pencil, Plus, Settings, Trash2, UserCog } from "lucide-react";
+import { Activity as ActivityIcon, Banknote, Pencil, Plus, Settings, Tag, Trash2, UserCog } from "lucide-react";
 import { useGroup } from "../store";
 import { Card, Empty } from "../ui";
 
@@ -15,6 +15,9 @@ const ICONS: Record<string, typeof Plus> = {
   member_added: UserCog,
   member_updated: UserCog,
   member_removed: UserCog,
+  category_added: Tag,
+  category_updated: Tag,
+  category_deleted: Trash2,
   settings_updated: Settings,
 };
 

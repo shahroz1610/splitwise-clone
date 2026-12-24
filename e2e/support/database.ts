@@ -9,6 +9,7 @@ export async function groupRows(groupId: string) {
   const [row] = await sql`
     select (select to_jsonb(g) from groups g where g.id = ${groupId}) as "group",
            (select jsonb_agg(to_jsonb(m) order by m.id) from members m where m.group_id = ${groupId}) as members,
+           (select jsonb_agg(to_jsonb(c) order by c.id) from categories c where c.group_id = ${groupId}) as categories,
            (select jsonb_agg(to_jsonb(e) order by e.id) from expenses e where e.group_id = ${groupId}) as expenses,
            (select jsonb_agg(to_jsonb(s) order by s.expense_id, s.member_id)
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,

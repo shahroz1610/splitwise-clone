@@ -3,7 +3,7 @@
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import { readAmount } from "@/lib/calculator";
-import { CATEGORIES } from "@/lib/categories";
+import { GENERAL } from "@/lib/categories";
 import { centsToInput, parseDecimal } from "@/lib/money";
 import { computeSplits, splitRemaining } from "@/lib/splits";
 import type { Expense, ExpenseInput, SplitType } from "@/lib/types";
@@ -25,7 +25,7 @@ function entryValue(text: string | undefined, type: SplitType) {
 }
 
 export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onClose: () => void }) {
-  const { activeMembers, state, member, meId, api, fmt } = useGroup();
+  const { activeMembers, state, member, category: categoryOf, meId, api, fmt } = useGroup();
   const currency = state?.settings.currency ?? "USD";
 
   // People shown in the form: everyone active, plus archived people already on this expense.
@@ -42,7 +42,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const [description, setDescription] = useState(expense?.description ?? "");
   const [amount, setAmount] = useState(expense ? centsToInput(expense.amount_cents) : "");
   const [paidBy, setPaidBy] = useState(expense?.paid_by ?? meId ?? activeMembers[0]?.id ?? "");
-  const [category, setCategory] = useState(expense?.category ?? "general");
+  const [category, setCategory] = useState(expense?.category ?? GENERAL);
   const [date, setDate] = useState(expense?.expense_date ?? today());
   const [notes, setNotes] = useState(expense?.notes ?? "");
   const [splitType, setSplitType] = useState<SplitType>(expense?.split_type ?? "equal");
@@ -183,8 +183,8 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
           </Field>
           <div className="col-span-2 sm:col-span-1">
             <Field label="Category">
-              <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {CATEGORIES.map((c) => (
+              <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
+                {state!.categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
                   </option>

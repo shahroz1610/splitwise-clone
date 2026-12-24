@@ -3,7 +3,7 @@
 import { ArrowRight, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { readAmount } from "@/lib/calculator";
-import { getCategory } from "@/lib/categories";
+import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import type { Expense, Payment } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -136,11 +136,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 }
 
 function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
-  const { member, fmt, meId, api, setDialog } = useGroup();
+  const { member, category, fmt, meId, api, setDialog } = useGroup();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cat = getCategory(expense.category);
-  const Icon = cat.icon;
+  const cat = category(expense.category);
+  const Icon = categoryIcon(cat.icon);
 
   async function remove() {
     try {
