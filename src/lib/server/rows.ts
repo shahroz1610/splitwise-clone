@@ -3,9 +3,12 @@ import { check } from "./check";
 import { db } from "./supabase";
 
 const PAGE = 1000;
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-/** Ids come from URLs and request bodies; check before they reach Postgres, which errors on anything else. */
+/**
+ * Ids come from URLs and request bodies; check before they reach Postgres, which errors on anything else. Only as Postgres writes them,
+ * in lower case: it takes capitals for the same id, but file names in Storage and comparisons here don't.
+ */
 export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }

@@ -5,7 +5,7 @@ import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { centsToInput } from "@/lib/money";
-import { MAX_PHOTOS } from "@/lib/photos";
+import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
 import { computeSplits, payersError } from "@/lib/splits";
 import type { Expense, ExpenseInput, ExpenseKind } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -47,7 +47,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** Photos to upload once the expense is saved. */
-  const [photos, setPhotos] = useState<Blob[]>([]);
+  const [photos, setPhotos] = useState<NewPhoto[]>([]);
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -135,7 +135,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
       >
         <div className="space-y-4">
           <p className="text-sm">“{description.trim()}” is saved, but not all of its photos are.</p>
-          <PendingPhotos blobs={photos} />
+          <PendingPhotos photos={photos} />
           <ErrorText>{error}</ErrorText>
         </div>
       </Modal>
@@ -238,7 +238,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
 
         <div className="space-y-3">
           <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-          <PendingPhotos blobs={photos} onRemove={saving ? undefined : (blob) => setPhotos((list) => list.filter((b) => b !== blob))} />
+          <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
           <AddPhotos
             room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
             onAdd={(more) => setPhotos((list) => [...list, ...more])}

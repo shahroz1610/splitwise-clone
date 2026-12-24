@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { cleanImage } from "../image-file";
-import { MAX_PHOTO_BYTES, MAX_PHOTOS } from "../photos";
+import { MAX_PHOTO_BYTES, MAX_PHOTO_PIXELS, MAX_PHOTO_SIDE, MAX_PHOTOS } from "../photos";
 import type { Viewer } from "./auth";
 import { requireExpense } from "./expense";
 import { check, HttpError, readBytes } from "./http";
@@ -14,18 +14,24 @@ import { db } from "./supabase";
 
 const files = () => db().storage.from("receipts");
 
-/** Where the file of a photo is. The browser never gets to see this. */
-const filePath = (groupId: string, expenseId: string, id: string) => `${groupId}/${expenseId}/${id}`;
+/** Where a file is. The browser never gets to see this. */
+const filePath = (groupId: string, expenseId: string, file: string) => `${groupId}/${expenseId}/${file}`;
 
-/** Add the photo in the request body to an expense. */
-export async function addPhoto(expenseId: string, req: Request, viewer: Viewer) {
+/** Add the photo in the request body to an expense. Doing it again with the same id, after an answer that got lost, changes nothing. */
+export async function addPhoto(expenseId: string, id: string, req: Request, viewer: Viewer) {
   const { group, member } = viewer;
   await requireExpense(expenseId, viewer);
+  if (!isUuid(id)) throw new HttpError(404, "Photo not found.");
   const image = cleanImage(await readBytes(req, MAX_PHOTO_BYTES, "This photo is too big."));
   if (!image) throw new HttpError(415, "Only JPEG, PNG and WebP photos can be added.");
+  const { width, height } = image;
+  if (Math.max(width, height) > MAX_PHOTO_SIDE || width * height > MAX_PHOTO_PIXELS) {
+    throw new HttpError(413, `This photo has too many pixels (${width} × ${height}). It can have up to 25 megapixels, and 8,000 pixels on its longest side.`);
+  }
 
-  const id = randomUUID();
-  const path = filePath(group.id, expenseId, id);
+  // Never the id it was sent with: a new name can't be in use.
+  const file = randomUUID();
+  const path = filePath(group.id, expenseId, file);
   const stored = await files().upload(path, image.bytes, { contentType: image.type });
   if (stored.error) {
     console.error("storing a photo failed", stored.error);
@@ -33,12 +39,12 @@ export async function addPhoto(expenseId: string, req: Request, viewer: Viewer) 
   }
   after(deleteUnusedFiles);
   // If this fails without an answer, the row may still be there. So the file stays, and is cleaned up later if it isn't.
-  const added = check(await db().rpc("add_receipt_photo", { p_group_id: group.id, p_expense_id: expenseId, p_id: id, p_content_type: image.type, p_actor_name: member.name })) as
-    | "added"
-    | "full"
-    | null;
+  const added = check(
+    await db().rpc("add_receipt_photo", { p_group_id: group.id, p_expense_id: expenseId, p_id: id, p_file: file, p_content_type: image.type, p_actor_name: member.name }),
+  ) as "added" | "repeated" | "full" | null;
   if (added !== "added") {
     await deleteFiles([path]);
+    if (added === "repeated") return { id };
     throw added ? new HttpError(409, `An expense can have up to ${MAX_PHOTOS} photos. Remove one first.`) : new HttpError(404, "Expense not found.");
   }
   return { id };
@@ -51,14 +57,14 @@ export async function readPhoto(expenseId: string, id: string, { group }: Viewer
       ? (check(
           await db()
             .from("receipt_photos")
-            .select("content_type, expenses!inner(id)")
+            .select("file, content_type, expenses!inner(id)")
             .match({ group_id: group.id, expense_id: expenseId, id })
             .is("expenses.deleted_at", null)
             .maybeSingle(),
-        ) as { content_type: string } | null)
+        ) as { file: string; content_type: string } | null)
       : null;
   if (!photo) throw new HttpError(404, "Photo not found.");
-  const { data, error } = await files().download(filePath(group.id, expenseId, id));
+  const { data, error } = await files().download(filePath(group.id, expenseId, photo.file));
   if (error) {
     console.error("reading a photo failed", error);
     throw new HttpError(502, "The photo couldn't be loaded. Try again.");
@@ -75,13 +81,13 @@ export async function readPhoto(expenseId: string, id: string, { group }: Viewer
 }
 
 export async function removePhoto(expenseId: string, id: string, { group, member }: Viewer) {
-  const removed =
-    isUuid(expenseId) &&
-    isUuid(id) &&
-    (check(await db().rpc("remove_receipt_photo", { p_group_id: group.id, p_expense_id: expenseId, p_id: id, p_actor_name: member.name })) as boolean);
-  if (!removed) throw new HttpError(404, "Photo not found.");
+  const file =
+    isUuid(expenseId) && isUuid(id)
+      ? (check(await db().rpc("remove_receipt_photo", { p_group_id: group.id, p_expense_id: expenseId, p_id: id, p_actor_name: member.name })) as string | null)
+      : null;
+  if (!file) throw new HttpError(404, "Photo not found.");
   after(deleteUnusedFiles);
-  await deleteFiles([filePath(group.id, expenseId, id)]);
+  await deleteFiles([filePath(group.id, expenseId, file)]);
 }
 
 /** If it doesn't work, the files are only in the way, and get another chance later. */

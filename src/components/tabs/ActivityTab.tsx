@@ -1,9 +1,10 @@
 "use client";
 
 import { Activity as ActivityIcon, Banknote, Image as ImageIcon, MessageCircle, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
 import { useGroup } from "../store";
-import { Button, Card, Empty, ErrorText, TimeAgo } from "../ui";
+import { Button, Card, Empty, ErrorText, Segmented, TimeAgo } from "../ui";
 
 const ICONS: Record<string, typeof Plus> = {
   group_created: Plus,
@@ -28,6 +29,23 @@ const ICONS: Record<string, typeof Plus> = {
 };
 
 export function ActivityTab() {
+  const [view, setView] = useState("all");
+  return (
+    <div className="space-y-4">
+      <Segmented
+        options={[
+          { id: "all", label: "All changes" },
+          { id: "deleted", label: "Deleted items" },
+        ]}
+        value={view}
+        onChange={setView}
+      />
+      {view === "deleted" ? <DeletedItems /> : <LatestChanges />}
+    </div>
+  );
+}
+
+function LatestChanges() {
   const { state } = useGroup();
   const items = state!.activity;
   if (items.length === 0) {
@@ -41,30 +59,90 @@ export function ActivityTab() {
   }
   return (
     <Card className="divide-y divide-border">
-      {items.map((a) => {
-        const Icon = ICONS[a.kind] ?? ActivityIcon;
-        const destructive = a.kind.endsWith("deleted");
-        return (
-          <div key={a.id} className="flex items-start gap-3 px-4 py-3">
-            <span className={`mt-0.5 rounded-lg p-1.5 ${destructive ? "bg-owe-soft text-owe" : a.kind.startsWith("payment") ? "bg-owed-soft text-owed" : "bg-subtle text-muted"}`}>
-              <Icon size={15} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm">{a.message}</p>
-              <p className="text-xs text-muted">
-                {a.actor_name ? `by ${a.actor_name} · ` : ""}
-                <TimeAgo iso={a.created_at} />
-              </p>
-              {a.can_restore && <Restore id={a.id} />}
-            </div>
-          </div>
-        );
-      })}
+      {items.map((a) => (
+        <Entry key={a.id} entry={a} />
+      ))}
     </Card>
   );
 }
 
-function Restore({ id }: { id: number }) {
+/** Everything that can be restored, however long ago it was deleted. */
+function DeletedItems() {
+  const { api } = useGroup();
+  const [items, setItems] = useState<Activity[]>([]);
+  /** Where to go on; undefined before the first page. */
+  const [next, setNext] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (after?: number) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const page = await api<DeletedPage>("GET", after ? `/deleted?before=${after}` : "/deleted");
+        setItems((list) => (after ? [...list, ...page.items] : page.items));
+        setNext(page.next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load the deleted items.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api],
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <div className="space-y-4">
+      {items.length > 0 ? (
+        <Card className="divide-y divide-border">
+          {items.map((a) => (
+            <Entry key={a.id} entry={a} onRestored={() => setItems((list) => list.filter((other) => other.id !== a.id))} />
+          ))}
+        </Card>
+      ) : (
+        next === null && (
+          <Card>
+            <Empty icon={<Trash2 size={22} />} title="Nothing to restore">
+              Deleted expenses and payments show up here, and stay until you restore them.
+            </Empty>
+          </Card>
+        )
+      )}
+      <ErrorText>{error}</ErrorText>
+      {(busy || error || next) && (
+        <Button onClick={() => load(next ?? undefined)} disabled={busy}>
+          {busy ? "Loading…" : error ? "Try again" : "Show more"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Entry({ entry: a, onRestored }: { entry: Activity; onRestored?: () => void }) {
+  const Icon = ICONS[a.kind] ?? ActivityIcon;
+  const destructive = a.kind.endsWith("deleted");
+  return (
+    <div className="flex items-start gap-3 px-4 py-3">
+      <span className={`mt-0.5 rounded-lg p-1.5 ${destructive ? "bg-owe-soft text-owe" : a.kind.startsWith("payment") ? "bg-owed-soft text-owed" : "bg-subtle text-muted"}`}>
+        <Icon size={15} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">{a.message}</p>
+        <p className="text-xs text-muted">
+          {a.actor_name ? `by ${a.actor_name} · ` : ""}
+          <TimeAgo iso={a.created_at} />
+        </p>
+        {a.can_restore && <Restore id={a.id} onRestored={onRestored} />}
+      </div>
+    </div>
+  );
+}
+
+function Restore({ id, onRestored }: { id: number; onRestored?: () => void }) {
   const { api } = useGroup();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +152,7 @@ function Restore({ id }: { id: number }) {
     setError(null);
     try {
       await api("POST", `/activity/${id}/restore`);
+      onRestored?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not restore it.");
     } finally {

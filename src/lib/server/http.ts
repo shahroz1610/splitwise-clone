@@ -54,13 +54,13 @@ export async function readBytes(req: Request, max: number, tooBig: string): Prom
 type GroupCtx = { params: Promise<{ groupId: string }> };
 
 /** Wrap a route handler that reads group data: require an active member of the group in the URL. Sends JSON, unless it returns a Response. */
-export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) => Promise<unknown>) {
-  return async (_req: Request, ctx: Ctx) => {
+export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx, req: Request) => Promise<unknown>) {
+  return async (req: Request, ctx: Ctx) => {
     // Always run at request time; never prerender group data at build.
     // Must stay outside the try so the prerender bail-out isn't swallowed.
     await connection();
     try {
-      const result = await handler(await requireMember((await ctx.params).groupId), ctx);
+      const result = await handler(await requireMember((await ctx.params).groupId), ctx, req);
       return result instanceof Response ? result : json(result);
     } catch (err) {
       return errorResponse(err);

@@ -131,10 +131,29 @@ test("add photos to an expense that's already there, up to five", async ({ page 
   await expect(details.getByText("That's the most photos an expense can have.")).toBeVisible();
 });
 
+test("the details of an expense say which photos were left out, until the next try", async ({ page }) => {
+  const { group } = await flat(page);
+  await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Lamp" });
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: /Lamp/ }).click();
+  const photos = page.getByRole("region", { name: "Photos" });
+  const heic = { name: "IMG_2.HEIC", mimeType: "image/heic", buffer: Buffer.from("not decodable here") };
+  await photos.getByLabel("Choose photos").setInputFiles([heic, screenshot(), screenshot(), screenshot(), screenshot(), screenshot()]);
+  await expect(photos.getByRole("button", { name: "Open photo 4 of 4" })).toBeVisible();
+  await expect(photos.getByRole("button", { name: "Add photos" })).toBeVisible();
+  const tooMany = photos.getByText("An expense can have up to 5 photos, so 1 photo had to be left out.");
+  await expect(tooMany).toBeVisible();
+  await expect(photos.getByText("This browser can't open “IMG_2.HEIC”, because it's in Apple's HEIC format.")).toBeVisible();
+  await photos.getByLabel("Choose photos").setInputFiles(screenshot());
+  await expect(photos.getByRole("button", { name: "Open photo 5 of 5" })).toBeVisible();
+  await expect(tooMany).toHaveCount(0);
+});
+
 test("photos aren't left behind in the browser", async ({ page }) => {
   const { anna, group } = await flat(page);
   const id = await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Lamp" });
-  const { id: photo } = await anna.must("POST", group.path(`/expenses/${id}/photos`), new Blob([Buffer.from(receiptImage())]));
+  const photo = crypto.randomUUID();
+  await anna.must("PUT", group.path(`/expenses/${id}/photos/${photo}`), new Blob([Buffer.from(receiptImage())]));
   // The second time, the service worker is in charge.
   await page.goto(`/groups/${group.id}`);
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -171,7 +190,7 @@ test.describe("when an upload fails", () => {
     await expect(form.getByRole("img", { name: "New photo 3" })).toBeVisible();
     let uploads = 0;
     // Only the second one gets through, and none at first of the second try.
-    await page.route("**/photos", (route) => (++uploads === 2 ? route.continue() : route.abort()));
+    await page.route("**/photos/*", (route) => (route.request().method() !== "PUT" || ++uploads === 2 ? route.continue() : route.abort()));
     await form.getByRole("button", { name: "Save" }).click();
     const failed = page.getByRole("dialog", { name: "Photos not added" });
     await expect(failed.getByText("“Lamp” is saved, but not all of its photos are.")).toBeVisible();
@@ -182,7 +201,7 @@ test.describe("when an upload fails", () => {
     await failed.getByRole("button", { name: "Try again" }).click();
     await expect.poll(() => uploads).toBe(5);
     await expect(failed.getByText(/^2 photos couldn't be added\./)).toBeVisible();
-    await page.unroute("**/photos");
+    await page.unroute("**/photos/*");
     await failed.getByRole("button", { name: "Try again" }).click();
     await expect(failed).toBeHidden();
     expect((await savedPhotos(group)).ids).toHaveLength(3);
@@ -196,12 +215,32 @@ test.describe("when an upload fails", () => {
     await page.goto(`/groups/${group.id}`);
     await page.getByRole("button", { name: /Lamp/ }).click();
     const photos = page.getByRole("region", { name: "Photos" });
-    await page.route("**/photos", (route) => route.abort());
+    await page.route("**/photos/*", (route) => route.abort());
     await photos.getByLabel("Choose photos").setInputFiles(screenshot());
     await expect(photos.getByText(/^1 photo couldn't be added\./)).toBeVisible();
-    await page.unroute("**/photos");
+    await page.unroute("**/photos/*");
     await photos.getByRole("button", { name: "Try again" }).click();
     await expect(photos.getByRole("button", { name: "Open photo 1 of 1" })).toBeVisible();
     await expect(photos.getByText(/couldn't be added/)).toHaveCount(0);
+  });
+
+  test("one whose answer got lost isn't there twice after trying again", async ({ page }) => {
+    const { group } = await flat(page);
+    await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Lamp" });
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: /Lamp/ }).click();
+    const photos = page.getByRole("region", { name: "Photos" });
+    await page.route("**/photos/*", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await photos.getByLabel("Choose photos").setInputFiles(screenshot());
+    await expect(photos.getByText(/^1 photo couldn't be added\./)).toBeVisible();
+    expect((await savedPhotos(group)).ids).toHaveLength(1);
+    await page.unroute("**/photos/*");
+    await photos.getByRole("button", { name: "Try again" }).click();
+    await expect(photos.getByRole("button", { name: "Open photo 1 of 1" })).toBeVisible();
+    await expect(photos.getByText(/couldn't be added/)).toHaveCount(0);
+    expect((await savedPhotos(group)).ids).toHaveLength(1);
   });
 });

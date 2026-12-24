@@ -111,13 +111,13 @@ describe("rows that mix two groups are refused", () => {
     const { a, b } = await twoGroups();
     const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
     const id = crypto.randomUUID();
-    await sql`select add_receipt_photo(${b.id}, ${theirs}, ${id}, 'image/png', 'x')`;
+    await sql`select add_receipt_photo(${b.id}, ${theirs}, ${id}, gen_random_uuid(), 'image/png', 'x')`;
     const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
-    const insert = sql`insert into receipt_photos (id, group_id, expense_id, slot, content_type) values (gen_random_uuid(), ${a.id}, ${theirs}, 2, 'image/png')`;
+    const insert = sql`insert into receipt_photos (id, group_id, expense_id, slot, file, content_type) values (gen_random_uuid(), ${a.id}, ${theirs}, 2, gen_random_uuid(), 'image/png')`;
     expect(await refusal(insert)).toContain("receipt_photos_expense_fkey");
-    expect([...(await sql`select add_receipt_photo(${a.id}, ${theirs}, gen_random_uuid(), 'image/png', 'x') as done`)]).toEqual([{ done: null }]);
+    expect([...(await sql`select add_receipt_photo(${a.id}, ${theirs}, gen_random_uuid(), gen_random_uuid(), 'image/png', 'x') as done`)]).toEqual([{ done: null }]);
     for (const expense of [mine, theirs]) {
-      expect([...(await sql`select remove_receipt_photo(${a.id}, ${expense}, ${id}, 'x') as done`)]).toEqual([{ done: false }]);
+      expect([...(await sql`select remove_receipt_photo(${a.id}, ${expense}, ${id}, 'x') as done`)]).toEqual([{ done: null }]);
     }
     expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
   });
@@ -264,6 +264,7 @@ describe("only the server's role gets in", () => {
       "add_receipt_photo",
       "comment_counts",
       "create_group",
+      "deleted_items",
       "expense_sign",
       "group_by_invite",
       "members_with_history",

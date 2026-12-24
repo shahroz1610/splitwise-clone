@@ -1,5 +1,6 @@
+import { createClient } from "@supabase/supabase-js";
 import { expect, openTab, signInAs, stat, test } from "../support/browser";
-import { newGroup, newUser } from "../support/fixtures";
+import { newGroup, newUser, stack } from "../support/fixtures";
 
 test("delete an expense and a payment, and restore both from the activity log", async ({ page }) => {
   const anna = await newUser("Anna");
@@ -42,4 +43,43 @@ test("delete an expense and a payment, and restore both from the activity log", 
   await expect(stat(page, "Your balance")).toHaveText("+€11.00");
   const after = await group.state();
   expect([after.expenses, after.payments]).toEqual([before.expenses, before.payments]);
+});
+
+test("restore something deleted so long ago that it's no longer in the list of changes", async ({ page }) => {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "Flat", people: ["Ben"] });
+  const { Anna, Ben } = group.people;
+  await anna.must("DELETE", group.path(`/expenses/${await group.addExpense({ paidBy: Anna, among: [Ben], description: "Old lamp" })}`));
+  // Straight into the database, because one by one it would take a while.
+  const db = createClient(stack.apiUrl, stack.serviceRoleKey, { auth: { persistSession: false } });
+  const later = Array.from({ length: 200 }, (_, i) => ({ id: crypto.randomUUID(), at: new Date(Date.now() + i).toISOString() }));
+  await db
+    .from("payments")
+    .insert(later.map(({ id, at }) => ({ id, group_id: group.id, from_member: Ben, to_member: Anna, amount_cents: 1, payment_date: "2024-01-01", deleted_at: at })))
+    .throwOnError();
+  await db
+    .from("activity")
+    .insert(later.map(({ id, at }) => ({ group_id: group.id, kind: "payment_deleted", message: "Deleted payment", payment_id: id, created_at: at })))
+    .throwOnError();
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await openTab(page, "Activity");
+  const restore = page.getByRole("button", { name: "Restore" });
+  await expect(restore).toHaveCount(200);
+  await expect(page.getByText(/Old lamp/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Deleted items" }).click();
+  await expect(restore).toHaveCount(100);
+  const more = page.getByRole("button", { name: "Show more" });
+  await more.click();
+  await expect(restore).toHaveCount(200);
+  await more.click();
+  await expect(restore).toHaveCount(201);
+  await expect(more).toHaveCount(0);
+  await restore.last().click();
+  await expect(restore).toHaveCount(200);
+  await expect(page.getByText(/Old lamp/)).toHaveCount(0);
+  await expect(stat(page, "Your balance")).toHaveText("+$10.00");
+  await page.getByRole("button", { name: "All changes" }).click();
+  await expect(page.getByText("Restored “Old lamp” — $10.00")).toBeVisible();
 });

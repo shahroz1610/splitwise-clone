@@ -95,6 +95,14 @@ export interface Activity {
   can_restore: boolean;
 }
 
+/** One page of what can be restored. */
+export interface DeletedItems {
+  /** The entries about the deletions, the latest first. */
+  items: Activity[];
+  /** Where the next page starts, or null if this is the last one. */
+  next: number | null;
+}
+
 export interface GroupState {
   settings: Settings;
   default_split: DefaultSplit | null;

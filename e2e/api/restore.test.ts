@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GroupSummary } from "../../src/lib/types";
+import type { Activity, DeletedItems, GroupSummary } from "../../src/lib/types";
 import { groupRows, sql, untilWaitingFor } from "../support/database";
 import { expense, type Group, newGroup, newUser, payment } from "../support/fixtures";
 
@@ -219,6 +219,58 @@ describe("restoring", () => {
       expect((await restore(id)).status, String(id)).toBe(404);
     }
     expect(await groupRows(group.id)).toEqual(before);
+  });
+});
+
+describe("the list of what's deleted", () => {
+  async function listed(group: Group, client: Awaited<ReturnType<typeof newUser>>) {
+    const pages: Activity[][] = [];
+    for (let next: number | null = 0; next !== null; ) {
+      const page: DeletedItems = await client.must("GET", group.path(next ? `/deleted?before=${next}` : "/deleted"));
+      pages.push(page.items);
+      next = page.next;
+    }
+    return pages;
+  }
+
+  test("has each thing once, with its latest deletion, until it's restored", async () => {
+    const { anna, group, p, deletion, restore, remove } = await flat();
+    expect(await listed(group, anna)).toEqual([[]]);
+    const e = `/expenses/${await group.addExpense({ paidBy: p.Anna, among: [p.Ben] })}`;
+    await remove(e);
+    await restore((await deletion()).id);
+    expect(await listed(group, anna)).toEqual([[]]);
+    await remove(e);
+    await remove(`/payments/${await group.addPayment(p.Ben, p.Anna, 100)}`);
+    // The same entries as in the log.
+    const offered = (await group.state()).activity.filter((a) => a.can_restore);
+    expect(offered.map((a) => a.kind)).toEqual(["payment_deleted", "expense_deleted"]);
+    expect(await listed(group, anna)).toEqual([offered]);
+    for (const { id } of offered) await restore(id);
+    expect(await listed(group, anna)).toEqual([[]]);
+    for (const before of ["", "x", "-1", "1.5", "9".repeat(30)]) expect((await anna.send("GET", group.path(`/deleted?before=${before}`))).status, before).toBe(400);
+  });
+
+  test("goes back to the very first of 1,205, long after they left the log", async () => {
+    const { anna, group, p, restore } = await flat();
+    await sql.begin(async (tx) => {
+      // Two at a time were deleted together, so times alone couldn't tell where a page ends.
+      await tx`
+        with gone as (
+          insert into payments (group_id, from_member, to_member, amount_cents, payment_date, deleted_at)
+          select ${group.id}, ${p.Ben}, ${p.Anna}, n, '2024-01-01', timestamptz '2024-01-01' + n / 2 * interval '1 minute' from generate_series(1, 1205) n returning *)
+        insert into activity (group_id, kind, message, payment_id, amount_cents, created_at)
+        select group_id, 'payment_deleted', 'Deleted ' || amount_cents, id, amount_cents, deleted_at from gone order by amount_cents`;
+      await tx`insert into activity (group_id, kind, message) select ${group.id}, 'member_updated', 'Filler' from generate_series(1, 200)`;
+    });
+    expect((await group.state()).activity.some((a) => a.can_restore)).toBe(false);
+    const pages = await listed(group, anna);
+    expect(pages.map((page) => page.length)).toEqual([...Array(12).fill(100), 5]);
+    const all = pages.flat();
+    expect(all.map((a) => a.amount_cents)).toEqual(Array.from({ length: 1205 }, (_, i) => 1205 - i));
+    expect((await restore(all.at(-1)!.id)).data).toEqual({ restored: true });
+    expect((await group.state()).payments.map((m) => m.amount_cents)).toEqual([1]);
+    expect((await listed(group, anna)).flat()).toEqual(all.slice(0, -1));
   });
 });
 

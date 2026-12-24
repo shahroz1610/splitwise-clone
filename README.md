@@ -19,6 +19,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
+  The server takes files of up to 4 MB, 25 megapixels and 8,000 pixels on the longest side, which is more than the app sends.
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
 - **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
@@ -29,7 +30,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it. Deleted expenses and payments can be **restored** from here, exactly as they
   were, except that one from a category removed since goes to General. They're kept indefinitely, so nothing is ever erased by deleting it.
-  The list shows the latest 200 changes; older deletions are still in the database, but can't be reached from the app.
+  The list shows the latest 200 changes; **Deleted items** next to it has everything that can be restored, however old.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share. Money back is
   taken off its category and month.
 - **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"

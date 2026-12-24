@@ -3,7 +3,7 @@
 import { Camera, ChevronLeft, ChevronRight, ImagePlus, Trash2, X } from "lucide-react";
 import { type ChangeEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { MAX_PHOTOS } from "@/lib/photos";
+import { MAX_PHOTOS, type NewPhoto, newPhoto } from "@/lib/photos";
 import { scalePhoto } from "@/lib/scale-photo";
 import { useGroup } from "./store";
 import { Button, ErrorText } from "./ui";
@@ -11,17 +11,17 @@ import { Button, ErrorText } from "./ui";
 type Api = ReturnType<typeof useGroup>["api"];
 
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
-const photos = (n: number) => (n === 1 ? "1 photo" : `${n} photos`);
+const count = (n: number) => (n === 1 ? "1 photo" : `${n} photos`);
 
 /** Upload photos one after the other. Returns the ones that didn't make it, and why. */
-export async function uploadPhotos(api: Api, expenseId: string, blobs: Blob[]) {
-  const failed: Blob[] = [];
+export async function uploadPhotos(api: Api, expenseId: string, photos: NewPhoto[]) {
+  const failed: NewPhoto[] = [];
   let reason = "";
-  for (const blob of blobs) {
+  for (const photo of photos) {
     try {
-      await api("POST", `/expenses/${expenseId}/photos`, blob);
+      await api("PUT", `/expenses/${expenseId}/photos/${photo.id}`, photo.blob);
     } catch (err) {
-      failed.push(blob);
+      failed.push(photo);
       reason = message(err);
     }
   }
@@ -29,19 +29,24 @@ export async function uploadPhotos(api: Api, expenseId: string, blobs: Blob[]) {
 }
 
 /** Says what didn't upload, or nothing. */
-export const uploadError = (failed: Blob[], reason: string) => (failed.length ? `${photos(failed.length)} couldn't be added. ${reason}` : null);
+export const uploadError = (failed: NewPhoto[], reason: string) => (failed.length ? `${count(failed.length)} couldn't be added. ${reason}` : null);
 
-/** Buttons to take or choose photos. `onAdd` gets them made smaller, ready to upload, and at most `room` of them. */
+/**
+ * Buttons to take or choose photos. `onAdd` gets them made smaller, ready to upload, and at most `room` of them. What couldn't be added is
+ * said here until the next try, so keep this mounted while they're uploading, with `paused` to leave out the buttons.
+ */
 export function AddPhotos({
   room,
   onAdd,
   onPreparing,
   disabled,
+  paused,
 }: {
   room: number;
-  onAdd: (blobs: Blob[]) => void;
+  onAdd: (photos: NewPhoto[]) => void;
   onPreparing?: (preparing: boolean) => void;
   disabled?: boolean;
+  paused?: boolean;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const library = useRef<HTMLInputElement>(null);
@@ -53,14 +58,15 @@ export function AddPhotos({
     // So that choosing the same one again counts as a change.
     e.target.value = "";
     if (!chosen.length) return;
+    setError(null);
     setPreparing(true);
     onPreparing?.(true);
-    const problems = chosen.length > room ? [`An expense can have up to ${MAX_PHOTOS} photos, so ${photos(chosen.length - room)} had to be left out.`] : [];
-    const ready: Blob[] = [];
+    const problems = chosen.length > room ? [`An expense can have up to ${MAX_PHOTOS} photos, so ${count(chosen.length - room)} had to be left out.`] : [];
+    const ready: NewPhoto[] = [];
     // One at a time: a few big photos at once can be too much for a phone.
     for (const file of chosen.slice(0, room)) {
       try {
-        ready.push(await scalePhoto(file));
+        ready.push(newPhoto(await scalePhoto(file)));
       } catch (err) {
         problems.push(message(err));
       }
@@ -76,7 +82,7 @@ export function AddPhotos({
     <div className="space-y-2">
       <input ref={camera} type="file" accept="image/*" capture="environment" onChange={pick} hidden aria-label="Take a photo" />
       <input ref={library} type="file" accept="image/*,.heic,.heif" multiple onChange={pick} hidden aria-label="Choose photos" />
-      {room > 0 ? (
+      {paused ? null : room > 0 ? (
         <div className="flex flex-wrap gap-2">
           {/* Without a touch screen there's hardly ever a camera behind this, only the same list of files. */}
           <Button size="sm" type="button" className="hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()} disabled={off}>
@@ -97,18 +103,17 @@ export function AddPhotos({
 const thumbnail = "h-16 w-16 rounded-lg border border-border bg-subtle object-cover";
 
 /** Photos that are still only in this browser. */
-export function PendingPhotos({ blobs, onRemove }: { blobs: Blob[]; onRemove?: (blob: Blob) => void }) {
-  if (!blobs.length) return null;
+export function PendingPhotos({ photos, onRemove }: { photos: NewPhoto[]; onRemove?: (photo: NewPhoto) => void }) {
+  if (!photos.length) return null;
   return (
     <ul className="flex flex-wrap gap-2">
-      {blobs.map((blob, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: these have nothing else to tell them apart, and LocalImage follows its blob
-        <li key={i} className="relative">
-          <LocalImage blob={blob} alt={`New photo ${i + 1}`} />
+      {photos.map((photo, i) => (
+        <li key={photo.id} className="relative">
+          <LocalImage blob={photo.blob} alt={`New photo ${i + 1}`} />
           {onRemove && (
             <button
               type="button"
-              onClick={() => onRemove(blob)}
+              onClick={() => onRemove(photo)}
               className="absolute -top-2 -right-2 rounded-full border border-border bg-surface p-1 text-muted hover:text-danger"
               aria-label={`Leave out new photo ${i + 1}`}
             >
@@ -137,15 +142,15 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
   const { groupId, state, api } = useGroup();
   const ids = state!.photos[expenseId] ?? [];
   const [uploading, setUploading] = useState(0);
-  const [result, setResult] = useState<{ failed: Blob[]; reason: string }>({ failed: [], reason: "" });
+  const [result, setResult] = useState<{ failed: NewPhoto[]; reason: string }>({ failed: [], reason: "" });
   const [open, setOpen] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
   const { failed, reason } = result;
 
-  async function upload(blobs: Blob[]) {
-    setUploading(blobs.length);
+  async function upload(photos: NewPhoto[]) {
+    setUploading(photos.length);
     setResult({ failed: [], reason: "" });
-    setResult(await uploadPhotos(api, expenseId, blobs));
+    setResult(await uploadPhotos(api, expenseId, photos));
     setUploading(0);
   }
 
@@ -177,13 +182,14 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
           ))}
         </ul>
       )}
-      {uploading > 0 ? (
+      {uploading > 0 && (
         <p className="text-sm text-muted" role="status">
-          Adding {photos(uploading)}…
+          Adding {count(uploading)}…
         </p>
-      ) : failed.length > 0 ? (
+      )}
+      {failed.length > 0 && (
         <div className="space-y-2">
-          <PendingPhotos blobs={failed} />
+          <PendingPhotos photos={failed} />
           <ErrorText>{uploadError(failed, reason)}</ErrorText>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => upload(failed)}>
@@ -194,9 +200,8 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
             </Button>
           </div>
         </div>
-      ) : (
-        <AddPhotos room={MAX_PHOTOS - ids.length} onAdd={upload} />
       )}
+      <AddPhotos room={MAX_PHOTOS - ids.length} onAdd={upload} paused={uploading > 0 || failed.length > 0} />
       {open && (
         <PhotoViewer
           ids={ids}

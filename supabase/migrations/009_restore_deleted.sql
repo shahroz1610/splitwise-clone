@@ -230,6 +230,25 @@ begin
 end;
 $$;
 
+-- What can be restored: the activity entry about the deletion of each deleted expense and payment in a group, the latest first. At most
+-- p_limit of them, starting after p_before, the last id already seen.
+create or replace function deleted_items(p_group_id uuid, p_before bigint, p_limit int)
+returns table (id bigint, kind text, message text, actor_name text, amount_cents bigint, created_at timestamptz)
+language sql
+stable
+as $$
+  select a.id, a.kind, a.message, a.actor_name, a.amount_cents, a.created_at
+    from (select e.id as expense_id, null::uuid as payment_id, e.deleted_at from expenses e where e.group_id = p_group_id and e.deleted_at is not null
+          union all
+          select null, p.id, p.deleted_at from payments p where p.group_id = p_group_id and p.deleted_at is not null) as d
+    -- Both are the time of the same transaction, see set_deleted.
+    join activity a on a.group_id = p_group_id and a.created_at = d.deleted_at
+                   and a.kind in ('expense_deleted', 'payment_deleted') and (a.expense_id = d.expense_id or a.payment_id = d.payment_id)
+   where p_before is null or a.id < p_before
+   order by a.id desc
+   limit p_limit;
+$$;
+
 -- Everyone in a group who is on an expense or payment. Deleted ones count: restoring them needs the people on them.
 create or replace function members_with_history(p_group_id uuid)
 returns uuid[]
@@ -243,10 +262,12 @@ as $$
           union select to_member from payments where group_id = p_group_id) as involved;
 $$;
 
--- Only the server (service role) may call the two new ones. The others keep the permissions they had.
+-- Only the server (service role) may call the three new ones. The others keep the permissions they had.
 revoke execute on function set_deleted(uuid, uuid, uuid, boolean, text, text, jsonb, timestamptz) from public, anon, authenticated;
 revoke execute on function members_with_history(uuid) from public, anon, authenticated;
+revoke execute on function deleted_items(uuid, bigint, int) from public, anon, authenticated;
 grant execute on function set_deleted(uuid, uuid, uuid, boolean, text, text, jsonb, timestamptz) to service_role;
 grant execute on function members_with_history(uuid) to service_role;
+grant execute on function deleted_items(uuid, bigint, int) to service_role;
 
 commit;

@@ -185,7 +185,7 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
       const files = createClient(stack.apiUrl, stack.serviceRoleKey).storage.from("receipts");
       const { error } = await files.upload(`${group.id}/${id}/${e.photoId}`, receiptImage(), { contentType: "image/png" });
       if (error) throw error;
-      await tx`insert into receipt_photos (id, group_id, expense_id, slot, content_type) values (${e.photoId}, ${group.id}, ${id}, 1, 'image/png')`;
+      await tx`insert into receipt_photos (id, group_id, expense_id, slot, file, content_type) values (${e.photoId}, ${group.id}, ${id}, 1, ${e.photoId}, 'image/png')`;
     }
     for (const [i, c] of (e.comments ?? []).entries()) {
       await tx`

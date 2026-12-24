@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SQL } from "bun";
 import { ROOT } from "../../scripts/local-stack";
+import { sql } from "../support/database";
 import { withEmptyProjects } from "../support/throwaway";
 
 const MIGRATIONS = join(ROOT, "supabase/migrations");
@@ -48,6 +49,9 @@ async function fillSingleGroup(db: SQL) {
       from people, generate_series(1, 600) n`;
 }
 
+/** The ones every group starts with. Expenses with any other category are moved to General, as the README says. */
+const CATEGORIES = ["general", "food", "groceries", "rent", "utilities", "transport", "travel", "entertainment", "shopping", "health", "gifts"];
+
 /** Everything someone would miss, in a form that reads the same before and after. */
 async function contents(db: SQL) {
   const [row] = await db`
@@ -75,11 +79,21 @@ async function schemaOf(db: SQL): Promise<Record<string, string>> {
       from objects o join pg_attribute a on a.attrelid = o.oid and a.attnum > 0 and not a.attisdropped
       left join pg_attrdef d on d.adrelid = o.oid and d.adnum = a.attnum
     union all
-    select 'constraint ' || conrelid::regclass || '.' || conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'public'::regnamespace
+    select 'constraint ' || conrelid::regclass || '.' || conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'public'::regnamespace and conrelid <> 0
     union all select 'index ' || indexname, indexdef from pg_indexes where schemaname = 'public'
     union all select 'trigger ' || tgrelid::regclass || '.' || tgname, pg_get_triggerdef(oid) from pg_trigger where not tgisinternal and tgrelid in (select oid from objects)
     union all select 'policy ' || schemaname || '.' || tablename || '.' || policyname, concat_ws(' ', permissive, roles, cmd, qual, with_check) from pg_policies
     union all select 'function ' || oid::regprocedure, pg_get_functiondef(oid) from functions
+    union all select 'view ' || relname, pg_get_viewdef(oid) from objects where relkind in ('v', 'm')
+    union all
+    -- Not the ones that come with each table, nor arrays.
+    select 'type ' || t.typname,
+           concat_ws(' ', t.typtype, (select string_agg(enumlabel, ', ' order by enumsortorder) from pg_enum where enumtypid = t.oid),
+                     case when t.typbasetype <> 0 then format_type(t.typbasetype, t.typtypmod) end, case when t.typnotnull then 'not null' end, t.typdefault,
+                     (select string_agg(pg_get_constraintdef(c.oid), ' ' order by c.conname) from pg_constraint c where c.contypid = t.oid),
+                     (select format_type(r.rngsubtype, null) from pg_range r where r.rngtypid = t.oid))
+      from pg_type t
+     where t.typnamespace = 'public'::regnamespace and t.typcategory <> 'A' and not exists (select 1 from objects o where o.oid = t.typrelid and o.relkind <> 'c')
     union all
     select 'grants on ' || name, string_agg(grantee, ' | ' order by grantee)
       from (select g.name, coalesce(nullif(x.grantee, 0)::regrole::text, 'public') || ': ' || string_agg(x.privilege_type, ', ' order by x.privilege_type) as grantee
@@ -96,6 +110,9 @@ test("upgrading an old database changes nobody's balance, and ends with the same
     await migrate(upgraded, files.slice(0, start));
     await fillSingleGroup(upgraded);
     const before = await contents(upgraded);
+    // One person paid all of it then.
+    const paid: { id: string; category: string; payers: [string, number][] }[] =
+      await upgraded`select id, category, jsonb_build_array(jsonb_build_array(paid_by, amount_cents)) as payers from expenses order by id`;
     expect(["members", "expenses", "payments", "activity"].map((key) => before[key].length)).toEqual([8, 1500, 600, 1500]);
     // How the app worked it out back then.
     const balances: { id: string; auth_user_id: string; net: string }[] = await upgraded`
@@ -109,13 +126,12 @@ test("upgrading an old database changes nobody's balance, and ends with the same
     await migrate(upgraded, files.slice(start));
     expect(await contents(upgraded)).toEqual(before);
     expect([...(await upgraded`select name, currency, simplify_debts from groups`)]).toEqual([{ name: "Old flat", currency: "EUR", simplify_debts: false }]);
-    const categories = await upgraded`select category, count(*)::int as count from expenses group by 1 order by 1`;
-    expect(Object.fromEntries(categories.map((c: { category: string; count: number }) => [c.category, c.count]))).toEqual({
-      food: 214,
-      rent: 215,
-      gifts: 214,
-      general: 857,
-    });
+    expect(new Set(paid.map((e) => e.category))).toEqual(new Set(["food", "rent", "general", "pets", "Food", "", "gifts"]));
+    expect([
+      ...(await upgraded`
+        select e.id, e.category, (select jsonb_agg(jsonb_build_array(p.member_id, p.paid_cents)) from expense_payers p where p.expense_id = e.id) as payers
+          from expenses e order by e.id`),
+    ]).toEqual(paid.map((e) => ({ ...e, category: CATEGORIES.includes(e.category) ? e.category : "general" })));
     // The group list only shows balances to people who are still there.
     await upgraded`update members set archived = false`;
     for (const { auth_user_id, net } of balances) {
@@ -126,5 +142,36 @@ test("upgrading an old database changes nobody's balance, and ends with the same
     const expected = await schemaOf(fresh);
     expect(Object.keys(expected).length).toBeGreaterThan(100);
     expect(await schemaOf(upgraded)).toEqual(expected);
+  });
+});
+
+test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
+  const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
+  const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;
+  await sql`create database ${sql(leftover)}`;
+  await withEmptyProjects(async (create) => {
+    expect(await exists()).toBe(false);
+    // Nothing is connected to what this run has so far, which is when another one could take it for a leftover.
+    await withEmptyProjects(async (createOther) => {
+      expect([...(await (await createOther())`select 1 as works`)]).toEqual([{ works: 1 }]);
+    });
+    expect([...(await (await create())`select 1 as works`)]).toEqual([{ works: 1 }]);
+  });
+});
+
+test("the comparison sees views and types", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const added = async (statement: string) => {
+      const before = await schemaOf(db);
+      await db.unsafe(statement);
+      return Object.entries(await schemaOf(db)).filter(([name, definition]) => !name.startsWith("grants") && before[name] !== definition);
+    };
+    expect(await added("create type mood as enum ('good', 'bad')")).toEqual([["type mood", "e good, bad"]]);
+    expect(await added("alter type mood add value 'fine' before 'bad'")).toEqual([["type mood", "e good, fine, bad"]]);
+    expect(await added("create domain cents as bigint not null check (value > 0)")).toEqual([["type cents", expect.stringContaining("bigint not null CHECK ((VALUE > 0))")]]);
+    expect(Object.fromEntries(await added("create view answers as select 42 as answer"))).toMatchObject({ "view answers": expect.stringContaining("42 AS answer") });
+    expect(await added("create or replace view answers as select 43 as answer")).toEqual([["view answers", expect.stringContaining("43 AS answer")]]);
+    expect(Object.fromEntries(await added("create type pair as (a int, b text)"))).toMatchObject({ "type pair": "c", "column pair.b": "#2 text" });
   });
 });

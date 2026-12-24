@@ -16,7 +16,8 @@ async function twoGroups() {
   await olivia.must("DELETE", target.path(`/expenses/${await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Oscar] })}`));
   const deletionId = (await target.state()).activity[0].id;
   const commentId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/comments`), { body: "Their comment" })).id;
-  const photoId: string = (await olivia.must("POST", target.path(`/expenses/${expenseId}/photos`), photo())).id;
+  const photoId = crypto.randomUUID();
+  await olivia.must("PUT", target.path(`/expenses/${expenseId}/photos/${photoId}`), photo());
   return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId };
 }
 type World = Awaited<ReturnType<typeof twoGroups>>;
@@ -35,11 +36,12 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
   ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
   ["see a photo", ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
-  ["add a photo", ({ expenseId }) => ["POST", `/expenses/${expenseId}/photos`, photo()]],
+  ["add a photo", ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
   ["remove a photo", ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+  ["list what was deleted", () => ["GET", "/deleted"]],
   ["restore an expense", ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
   ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
   ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
@@ -109,7 +111,7 @@ describe("someone else's ids, sent through my own group", () => {
     ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
     ["see their photo", 404, ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
     ["see their photo through my expense", 404, ({ photoId }, id) => ["GET", `/expenses/${id}/photos/${photoId}`]],
-    ["add a photo to their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/photos`, photo()]],
+    ["add a photo to their expense", 404, ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
     ["remove their photo", 404, ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
     ["remove their photo through my expense", 404, ({ photoId }, id) => ["DELETE", `/expenses/${id}/photos/${photoId}`]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],

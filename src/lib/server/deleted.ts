@@ -1,11 +1,13 @@
 import "server-only";
 import { formatMoney } from "../money";
-import type { Expense, Payment } from "../types";
+import type { Activity, DeletedItems, Expense, Payment } from "../types";
 import type { Viewer } from "./auth";
 import { describeExpense } from "./expense";
 import { check, HttpError } from "./http";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
+
+const ACTIVITY_ID = /^\d{1,18}$/;
 
 type Item = { expense_id: string; payment_id: null } | { expense_id: null; payment_id: string };
 type Deleted = { deleted_at: string | null } | null;
@@ -56,9 +58,18 @@ export async function deletePayment(id: string, viewer: Viewer) {
   if (!isUuid(id) || !(await setDeleted({ expense_id: null, payment_id: id }, null, viewer))) throw new HttpError(404, "Payment not found.");
 }
 
+const PAGE = 100;
+
+/** What was deleted from the group and still is, the latest first. One page of it, after the entry with the id `before` if that's given. */
+export async function loadDeleted(before: string | null, { group }: Viewer): Promise<DeletedItems> {
+  if (before !== null && !ACTIVITY_ID.test(before)) throw new HttpError(400, "This list can't be continued. Open it again.");
+  const rows = check(await db().rpc("deleted_items", { p_group_id: group.id, p_before: before, p_limit: PAGE })) as Omit<Activity, "can_restore">[];
+  return { items: rows.map((a) => ({ ...a, can_restore: true })), next: rows.length === PAGE ? rows[PAGE - 1].id : null };
+}
+
 /** Undo the deletion an activity entry is about. Nothing happens if that's already done, for example after pressing twice. */
 export async function restoreFrom(activityId: string, viewer: Viewer) {
-  const entry = /^\d{1,18}$/.test(activityId)
+  const entry = ACTIVITY_ID.test(activityId)
     ? (check(
         await db()
           .from("activity")

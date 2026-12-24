@@ -12,21 +12,30 @@ async function docker(args: string[], stdin?: string) {
   return out;
 }
 
+/** Drop what runs that were cut short left behind. Runs that are still going have their lock, whether their databases are in use or not. */
+async function dropLeftovers(owner: SQL) {
+  const found = await owner`select datname, split_part(datname, '_', 3) as run from pg_database where starts_with(datname, ${PREFIX})`;
+  for (const { datname, run } of found) {
+    const [{ mine }] = await owner`select pg_try_advisory_lock(hashtext(${PREFIX + run})) as mine`;
+    if (!mine) continue;
+    await owner`drop database if exists ${owner(datname)} with (force)`;
+    await owner`select pg_advisory_unlock(hashtext(${PREFIX + run}))`;
+  }
+}
+
 /**
  * Make databases that look like a new Supabase project, next to the one the app uses: the parts Supabase provides are copied from that one,
  * and `public` is empty. `run` gets a function that makes one. They're all gone when it's done.
  */
 export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => Promise<T>): Promise<T> {
-  // Left behind if a run was cut short. One that's in use belongs to another run.
-  const leftovers = await sql`
-    select datname from pg_database d where starts_with(datname, ${PREFIX}) and not exists (select 1 from pg_stat_activity a where a.datname = d.datname)`;
-  for (const { datname } of leftovers) await sql`drop database if exists ${sql(datname)}`;
-
   const url = new URL(assertLocal(stack.dbUrl, "database URL"));
   const container = (await docker(["ps", "--quiet", "--filter", `publish=${url.port}`])).trim();
   if (!/^\w+$/.test(container)) throw new SetupError(`Could not find the container of the local database on port ${url.port}.`);
 
   const id = crypto.randomUUID().slice(0, 8);
+  // Held for as long as this runs, and let go of by Postgres if it's cut short: the databases of a run belong to whoever has its lock.
+  const owner = new SQL(url.href, { max: 1 });
+  await owner`select pg_advisory_lock(hashtext(${PREFIX + id}))`;
   const names: string[] = [];
   const connections: SQL[] = [];
   /** Same as the one the app uses, but for the name of the database. */
@@ -39,6 +48,7 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => 
     return name;
   };
   try {
+    await dropLeftovers(owner);
     const base = await createFrom("template0");
     const provided = await docker([
       "exec",
@@ -73,5 +83,6 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => 
   } finally {
     for (const db of connections) await db.close();
     for (const name of names) await sql`drop database if exists ${sql(name)} with (force)`;
+    await owner.close();
   }
 }

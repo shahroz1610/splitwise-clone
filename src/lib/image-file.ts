@@ -6,17 +6,29 @@
 export interface ImageFile {
   type: "image/jpeg" | "image/png" | "image/webp";
   bytes: Uint8Array;
+  /** What a browser will make room for, as the file says it. */
+  width: number;
+  height: number;
+}
+
+/** The parts of a file to keep, and the size of the picture. */
+interface Kept {
+  parts: Uint8Array[];
+  width: number;
+  height: number;
 }
 
 /** The picture without its metadata, or null if it's not a complete JPEG, PNG or (still) WebP file. */
 export function cleanImage(bytes: Uint8Array): ImageFile | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const parts = jpegParts(bytes, view);
-  if (parts) return { type: "image/jpeg", bytes: join(parts) };
-  const chunks = pngParts(bytes, view);
-  if (chunks) return { type: "image/png", bytes: join(chunks) };
-  const webp = webpParts(bytes, view);
-  if (webp) return { type: "image/webp", bytes: join(webp) };
+  for (const [type, read] of [
+    ["image/jpeg", readJpeg],
+    ["image/png", readPng],
+    ["image/webp", readWebp],
+  ] as const) {
+    const kept = read(bytes, view);
+    if (kept && kept.width > 0 && kept.height > 0) return { type, bytes: join(kept.parts), width: kept.width, height: kept.height };
+  }
   return null;
 }
 
@@ -35,10 +47,28 @@ function has(bytes: Uint8Array, at: number, text: string) {
   return at + text.length <= bytes.length && [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
 }
 
-function jpegParts(bytes: Uint8Array, view: DataView): Uint8Array[] | null {
+/** Frames browsers can show: baseline, extended and progressive, and the last two with arithmetic coding. */
+const JPEG_FRAMES = [0xc0, 0xc1, 0xc2, 0xc9, 0xca];
+/** Huffman and arithmetic coding tables, quantization tables, and how often there's a restart marker. */
+const JPEG_TABLES = [0xc4, 0xcc, 0xdb, 0xdd];
+/** The one every JPEG file can start with, without a thumbnail. That it's there says how to read the colours. */
+const JFIF = Uint8Array.from("\xff\xe0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0", (c) => c.charCodeAt(0));
+
+/** What to keep of a segment that belongs to an app or standard, as opposed to the picture. */
+function appSegment(bytes: Uint8Array, at: number, end: number): Uint8Array | null {
+  const marker = bytes[at + 1];
+  if (marker === 0xe0 && has(bytes, at + 4, "JFIF\0")) return JFIF;
+  if (marker === 0xe2 && has(bytes, at + 4, "ICC_PROFILE\0")) return bytes.subarray(at, end);
+  // How the colours are stored, which CMYK can't do without. It's always this long, and there could be something after it.
+  if (marker === 0xee && has(bytes, at + 4, "Adobe") && end - at >= 16) return Uint8Array.of(0xff, 0xee, 0, 14, ...bytes.subarray(at + 4, at + 16));
+  return null;
+}
+
+function readJpeg(bytes: Uint8Array, view: DataView): Kept | null {
   if (!has(bytes, 0, "\xff\xd8\xff")) return null;
-  const kept = [bytes.subarray(0, 2)];
-  let [frame, scan] = [false, false];
+  const parts = [bytes.subarray(0, 2)];
+  let size: { width: number; height: number } | null = null;
+  let scan = false;
   let at = 2;
   while (at + 2 <= bytes.length && bytes[at] === 0xff) {
     const marker = bytes[at + 1];
@@ -46,20 +76,24 @@ function jpegParts(bytes: Uint8Array, view: DataView): Uint8Array[] | null {
       at++; // padding
       continue;
     }
-    if (marker === 0xd9) return frame && scan ? [...kept, bytes.subarray(at, at + 2)] : null;
+    if (marker === 0xd9) return size && scan ? { parts: [...parts, bytes.subarray(at, at + 2)], ...size } : null;
     if (at + 4 > bytes.length || view.getUint16(at + 2) < 2) return null;
     let end = at + 2 + view.getUint16(at + 2);
     if (end > bytes.length) return null;
-    // C0 to CF start a frame, except for three of them.
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) frame = true;
-    if (marker === 0xda) {
+    if (JPEG_FRAMES.includes(marker)) {
+      // There can only be one, so that it's sure which size counts.
+      if (size || end - at < 9) return null;
+      size = { height: view.getUint16(at + 5), width: view.getUint16(at + 7) };
+      parts.push(bytes.subarray(at, end));
+    } else if (marker === 0xda) {
       scan = true;
       // The picture itself follows, up to the next marker. FF 00 is a plain FF in it, and D0 to D7 are part of it.
       while (end < bytes.length && !(bytes[end] === 0xff && bytes[end + 1] !== 0 && !(bytes[end + 1] >= 0xd0 && bytes[end + 1] <= 0xd7))) end++;
+      parts.push(bytes.subarray(at, end));
+    } else {
+      const kept = JPEG_TABLES.includes(marker) ? bytes.subarray(at, end) : appSegment(bytes, at, end);
+      if (kept) parts.push(kept);
     }
-    // Apps put what they like in E0 to EF, and FE is a comment. Only colour profiles and how colours are stored matter for drawing.
-    const extra = (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
-    if (!extra || (marker === 0xe2 && has(bytes, at + 4, "ICC_PROFILE\0")) || (marker === 0xee && has(bytes, at + 4, "Adobe"))) kept.push(bytes.subarray(at, end));
     at = end;
   }
   return null;
@@ -67,46 +101,63 @@ function jpegParts(bytes: Uint8Array, view: DataView): Uint8Array[] | null {
 
 const PNG_CHUNKS = ["IHDR", "PLTE", "tRNS", "IDAT", "IEND", "gAMA", "cHRM", "sRGB", "iCCP", "cICP", "sBIT", "pHYs"];
 
-function pngParts(bytes: Uint8Array, view: DataView): Uint8Array[] | null {
-  if (!has(bytes, 0, "\x89PNG\r\n\x1a\n") || !has(bytes, 12, "IHDR")) return null;
-  const kept = [bytes.subarray(0, 8)];
+function readPng(bytes: Uint8Array, view: DataView): Kept | null {
+  if (!has(bytes, 0, "\x89PNG\r\n\x1a\n") || !has(bytes, 12, "IHDR") || bytes.length < 33) return null;
+  const parts = [bytes.subarray(0, 8)];
   let data = false;
   for (let at = 8; at + 12 <= bytes.length; ) {
     const end = at + 12 + view.getUint32(at);
     if (end > bytes.length) return null;
-    if (PNG_CHUNKS.some((name) => has(bytes, at + 4, name))) kept.push(bytes.subarray(at, end));
+    // A second size would make it unclear which one counts.
+    if (at > 8 && has(bytes, at + 4, "IHDR")) return null;
+    if (PNG_CHUNKS.some((name) => has(bytes, at + 4, name))) parts.push(bytes.subarray(at, end));
     if (has(bytes, at + 4, "IDAT")) data = true;
-    if (has(bytes, at + 4, "IEND")) return data ? kept : null;
+    if (has(bytes, at + 4, "IEND")) return data ? { parts, width: view.getUint32(16), height: view.getUint32(20) } : null;
     at = end;
   }
   return null;
 }
 
-const WEBP_CHUNKS = ["VP8 ", "VP8L", "ALPH", "ICCP"];
+/** The size of the picture in a "VP8 " (lossy) or "VP8L" (lossless) chunk, whose data starts at `at`. */
+function webpSize(bytes: Uint8Array, view: DataView, at: number, end: number) {
+  if (has(bytes, at - 8, "VP8 ") && at + 10 <= end && has(bytes, at + 3, "\x9d\x01\x2a"))
+    return { width: view.getUint16(at + 6, true) & 0x3fff, height: view.getUint16(at + 8, true) & 0x3fff };
+  if (has(bytes, at - 8, "VP8L") && at + 5 <= end && bytes[at] === 0x2f) {
+    const bits = view.getUint32(at + 1, true);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+  }
+  return null;
+}
 
-function webpParts(bytes: Uint8Array, view: DataView): Uint8Array[] | null {
-  if (!has(bytes, 0, "RIFF") || !has(bytes, 8, "WEBP")) return null;
-  const kept: Uint8Array[] = [];
-  let data = false;
+function readWebp(bytes: Uint8Array, view: DataView): Kept | null {
+  if (!has(bytes, 0, "RIFF") || !has(bytes, 8, "WEBP") || bytes.length < 12) return null;
+  const parts: Uint8Array[] = [];
+  let picture: { width: number; height: number } | null = null;
+  let canvas = { width: 0, height: 0 };
   const fileEnd = 8 + view.getUint32(4, true);
   if (fileEnd > bytes.length) return null;
   for (let at = 12; at + 8 <= fileEnd; ) {
     const size = view.getUint32(at + 4, true);
     const end = at + 8 + size + (size % 2);
     if (end > fileEnd) return null;
-    if (has(bytes, at, "VP8X") && size >= 10) {
+    if (has(bytes, at, "VP8X")) {
+      if (size !== 10) return null;
       const header = bytes.slice(at, end);
       // Which kinds of chunks there are. Of these, only a colour profile and transparency are kept.
       header[8] &= 0x30;
-      kept.push(header);
-    } else if (WEBP_CHUNKS.some((name) => has(bytes, at, name))) {
-      kept.push(bytes.subarray(at, end));
-      if (has(bytes, at, "VP8")) data = true;
-    }
+      parts.push(header);
+      canvas = { width: (view.getUint32(at + 12, true) & 0xffffff) + 1, height: (view.getUint32(at + 14, true) >>> 8) + 1 };
+    } else if (has(bytes, at, "VP8 ") || has(bytes, at, "VP8L")) {
+      if (picture) return null;
+      picture = webpSize(bytes, view, at + 8, at + 8 + size);
+      if (!picture) return null;
+      parts.push(bytes.subarray(at, end));
+    } else if (has(bytes, at, "ALPH") || has(bytes, at, "ICCP")) parts.push(bytes.subarray(at, end));
     at = end;
   }
-  if (!data) return null;
+  if (!picture) return null;
   const header = bytes.slice(0, 12);
-  new DataView(header.buffer).setUint32(4, 4 + kept.reduce((sum, p) => sum + p.length, 0), true);
-  return [header, ...kept];
+  new DataView(header.buffer).setUint32(4, 4 + parts.reduce((sum, p) => sum + p.length, 0), true);
+  // They should be the same. If they aren't, it's up to the browser which one it makes room for.
+  return { parts: [header, ...parts], width: Math.max(picture.width, canvas.width), height: Math.max(picture.height, canvas.height) };
 }
