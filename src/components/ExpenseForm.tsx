@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { billError, billTotal, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
@@ -11,7 +11,7 @@ import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { readBill, unclearBill } from "./BillEditor";
+import { readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
@@ -73,6 +73,24 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
       mounted.current = false;
     };
   }, []);
+
+  // What closing this would lose. The items count whatever split is chosen, because they're kept.
+  const { items, ...extras } = split.bill;
+  const entered = {
+    fields: [kind, description, amount, paidBy, several && paid, category, date, repeat, endDate, notes],
+    split: [split.type, split.selected, split.type !== "equal" && split.type !== "itemized" && split.values],
+    bill: [usedItems(split.bill).map(({ name, amount, people }) => [name, amount, people]), extras],
+    photos: photos.length,
+  };
+  const [initial] = useState(entered);
+  const isUnsaved = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    // While it's being saved that goes on without the form.
+    isUnsaved.current = () => !saving && (preparing || asText(entered) !== asText(initial));
+  });
+  const close = useCallback(() => {
+    if (!isUnsaved.current() || window.confirm("Close this without saving? What you entered will be lost.")) onClose();
+  }, [onClose]);
 
   const typed = readAmount(amount);
   const bill = split.type === "itemized" ? readBill(split.bill) : null;
@@ -201,11 +219,11 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     <Modal
       open
       wide
-      onClose={onClose}
+      onClose={close}
       title={schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
       footer={
         <>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing}>
@@ -371,6 +389,9 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     </Modal>
   );
 }
+
+/** To compare what's in the form: what's blank is the same as what isn't there, and the order people were chosen in doesn't matter. */
+const asText = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Set ? [...v].sort() : typeof v === "string" ? v.trim() || undefined : v));
 
 function daysAgo(days: number) {
   const d = new Date();

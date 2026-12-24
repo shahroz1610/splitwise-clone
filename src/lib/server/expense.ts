@@ -4,6 +4,7 @@ import { GENERAL } from "../categories";
 import { formatMoney } from "../money";
 import { joinNames } from "../names";
 import { computeSplits, payersError } from "../splits";
+import { oneLine } from "../text";
 import type { Bill, Expense, ExpenseKind, ExpensePayer, Member, SavedBill, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
@@ -42,7 +43,7 @@ function readBill(body: unknown): Bill {
   return {
     items: items.map((i: { id?: unknown; name?: unknown; amount_cents?: unknown; member_ids?: unknown } | null) => ({
       id: isUuid(i?.id) ? i.id : null,
-      name: typeof i?.name === "string" ? i.name.trim() : "",
+      name: typeof i?.name === "string" ? oneLine(i.name) : "",
       amount_cents: sentCents(i?.amount_cents),
       member_ids: Array.isArray(i?.member_ids) ? i.member_ids.map(String) : [],
     })),
@@ -69,7 +70,7 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
   const splitType = body.split_type as SplitType;
   if (!SPLIT_TYPES.includes(splitType)) throw new HttpError(400, "Choose how to split the expense.");
   if (splitType === "itemized" && kind === "income") throw new HttpError(400, "Money back can't be split by item.");
-  const notes = str(body.notes, "Notes", { max: 1000, optional: true }) || null;
+  const notes = str(body.notes, "Notes", { max: 1000, optional: true, lines: true }) || null;
 
   const bill = splitType === "itemized" ? readBill(body.bill) : null;
   const entries = bill ? bill.items.flatMap((i) => i.member_ids).map((member_id) => ({ member_id, value: 0 })) : readEntries(body.entries);

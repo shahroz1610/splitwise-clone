@@ -1,11 +1,12 @@
 "use client";
 
 import { Check, Plus, Trash2, Users } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import { type KeyboardEvent, memo, type ReactNode, useCallback, useRef } from "react";
 import { flushSync } from "react-dom";
 import { billTotal, itemLabel, MAX_ITEM_NAME, MAX_ITEMS, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { centsToInput } from "@/lib/money";
+import { isVisible } from "@/lib/text";
 import type { Bill, Member } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { personName, useGroup } from "./store";
@@ -35,13 +36,14 @@ const EXTRAS = [
 ] as const;
 
 let made = 0;
-const blankItem = (): ItemDraft => ({ key: `new-${made++}`, id: null, name: "", amount: "", people: new Set() });
+const newKey = () => `item-${made++}`;
+const blankItem = (): ItemDraft => ({ key: newKey(), id: null, name: "", amount: "", people: new Set() });
 
 /** Open a bill that was saved earlier, or start a new one. */
 export function draftBill(bill?: Bill): BillDraft {
   const typed = (cents = 0) => (cents ? centsToInput(cents) : "");
   return {
-    items: bill?.items.map((i) => ({ key: i.id!, id: i.id, name: i.name, amount: centsToInput(i.amount_cents), people: new Set(i.member_ids) })) ?? [blankItem()],
+    items: bill?.items.map((i) => ({ key: newKey(), id: i.id, name: i.name, amount: centsToInput(i.amount_cents), people: new Set(i.member_ids) })) ?? [blankItem()],
     tax: typed(bill?.tax_cents),
     tip: typed(bill?.tip_cents),
     discount: typed(bill?.discount_cents),
@@ -51,6 +53,12 @@ export function draftBill(bill?: Bill): BillDraft {
 /** The items without the empty ones at the end, which are only there to be filled in. */
 export function usedItems({ items }: BillDraft): ItemDraft[] {
   return items.slice(0, items.findLastIndex((i) => i.name.trim() || i.amount.trim() || i.people.size) + 1);
+}
+
+/** What's filled in, in words: "2 items", "tip". */
+export function onBill(draft: BillDraft): string[] {
+  const items = usedItems(draft).length;
+  return [...(items ? [items === 1 ? "item" : `${items} items`] : []), ...EXTRAS.filter(({ id }) => centsOf(draft[id]) !== 0).map(({ id }) => id)];
 }
 
 const centsOf = (text: string) => (text.trim() ? readAmount(text).cents : 0);
@@ -81,6 +89,7 @@ export function BillEditor({
 }: {
   people: Member[];
   draft: BillDraft;
+  /** Has to stay the same function, or every item is drawn again with each key. */
   onChange: (change: (d: BillDraft) => BillDraft) => void;
   /** Shown next to the total. */
   notice?: ReactNode;
@@ -94,78 +103,40 @@ export function BillEditor({
   const bill = readBill(draft);
   const total = billTotal(bill);
   // Names don't matter for the preview, and may well come last.
-  const preview = splitBill({ ...bill, items: bill.items.map((i, n) => ({ ...i, name: i.name || `Item ${n + 1}` })) });
+  const preview = splitBill({ ...bill, items: bill.items.map((i, n) => ({ ...i, name: isVisible(i.name) ? i.name : `Item ${n + 1}` })) });
   const shareOf = new Map(preview.ok ? preview.shares.map((s) => [s.member_id, s.share_cents]) : []);
   const former = people.filter((p) => p.archived && items.some((i) => i.people.has(p.id)));
 
-  const change = (key: string, changes: Partial<ItemDraft>) => onChange((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, ...changes } : i)) }));
+  const change = useCallback(
+    (key: string, changes: Partial<ItemDraft>) => onChange((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, ...changes } : i)) })),
+    [onChange],
+  );
 
   /** Its name, or what's typed for it. */
-  const focusItem = (index: number, field: 0 | 1 = 0) => list.current?.children[index]?.querySelectorAll("input")[field]?.focus();
+  const focusItem = useCallback((index: number, field: 0 | 1 = 0) => list.current?.children[index]?.querySelectorAll("input")[field]?.focus(), []);
 
   // Both change the page before moving the focus: phones only keep the keyboard open if that happens during the tap.
-  function add() {
+  const add = useCallback(() => {
     if (full) return;
     flushSync(() => onChange((d) => ({ ...d, items: [...d.items, blankItem()] })));
-    focusItem(items.length);
-  }
+    focusItem(list.current!.children.length - 1);
+  }, [full, onChange, focusItem]);
 
-  function remove(index: number) {
-    flushSync(() => onChange((d) => ({ ...d, items: d.items.filter((i) => i.key !== items[index].key) })));
-    if (index < items.length - 1) focusItem(index);
-    else addButton.current?.focus();
-  }
-
-  /** Enter goes to the next field, and after the last one there's a new item. It would send the form otherwise. */
-  function onEnter(e: KeyboardEvent, next: () => void) {
-    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-    e.preventDefault();
-    next();
-  }
+  const remove = useCallback(
+    (key: string, index: number) => {
+      flushSync(() => onChange((d) => ({ ...d, items: d.items.filter((i) => i.key !== key) })));
+      if (index < list.current!.children.length) focusItem(index);
+      else addButton.current?.focus();
+    },
+    [onChange, focusItem],
+  );
 
   return (
     <div className="space-y-3">
       <ul ref={list} aria-label="Items" className={cx("divide-y divide-border rounded-lg border border-border", items.length === 0 && "hidden")}>
-        {items.map((item, n) => {
-          const unclear = Number.isNaN(centsOf(item.amount));
-          return (
-            <li key={item.key} className="space-y-2 px-3 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  value={item.name}
-                  onChange={(e) => change(item.key, { name: e.target.value })}
-                  onKeyDown={(e) => onEnter(e, () => focusItem(n, 1))}
-                  enterKeyHint="next"
-                  maxLength={MAX_ITEM_NAME}
-                  aria-label={`Item ${n + 1} name`}
-                  placeholder={`Item ${n + 1}`}
-                  className="min-w-0 flex-1"
-                />
-                <AmountInput
-                  label={`Item ${n + 1} amount`}
-                  value={item.amount}
-                  onChange={(amount) => change(item.key, { amount })}
-                  onKeyDown={(e) => onEnter(e, () => (n === items.length - 1 ? add() : focusItem(n + 1)))}
-                  enterKeyHint="next"
-                  fmt={fmt}
-                  placeholder="0.00"
-                  className={cx("text-right tabular", unclear && "border-owe text-owe")}
-                  wrapperClassName="w-24 shrink-0"
-                  aria-invalid={unclear}
-                />
-                <button
-                  type="button"
-                  onClick={() => remove(n)}
-                  aria-label={`Remove ${itemLabel(item.name, n)}`}
-                  className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-              <Faces label={`Who had ${itemLabel(item.name, n)}`} people={people} chosen={item.people} onChange={(chosen) => change(item.key, { people: chosen })} />
-            </li>
-          );
-        })}
+        {items.map((item, n) => (
+          <ItemRow key={item.key} item={item} index={n} isLast={n === items.length - 1} people={people} fmt={fmt} change={change} focusItem={focusItem} add={add} remove={remove} />
+        ))}
       </ul>
       <Button ref={addButton} type="button" onClick={add} disabled={full} className="w-full">
         <Plus size={16} /> {full ? `${MAX_ITEMS} items is the most there can be` : "Add item"}
@@ -184,6 +155,8 @@ export function BillEditor({
                 label={label}
                 value={draft[id]}
                 onChange={(value) => onChange((d) => ({ ...d, [id]: value }))}
+                onKeyDown={(e) => onEnter(e, () => focusNext(e.currentTarget))}
+                enterKeyHint="next"
                 fmt={fmt}
                 suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{currency}</span>}
                 placeholder="0"
@@ -223,6 +196,81 @@ export function BillEditor({
     </div>
   );
 }
+
+/** Enter goes to the next field, and after the last item there's a new one. It would send the form otherwise. */
+function onEnter(e: KeyboardEvent, next: () => void) {
+  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  next();
+}
+
+/** Go to the next field of the form, past any buttons. */
+function focusNext(field: HTMLInputElement) {
+  const fields = [...field.form!.elements].filter((el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
+  fields[fields.indexOf(field) + 1]?.focus();
+}
+
+/** One item. With many of them and many people there's a lot to draw, so it only happens for the ones that change. */
+const ItemRow = memo(function ItemRow({
+  item,
+  index,
+  isLast,
+  people,
+  fmt,
+  change,
+  focusItem,
+  add,
+  remove,
+}: {
+  item: ItemDraft;
+  index: number;
+  isLast: boolean;
+  people: Member[];
+  fmt: (cents: number) => string;
+  change: (key: string, changes: Partial<ItemDraft>) => void;
+  focusItem: (index: number, field?: 0 | 1) => void;
+  add: () => void;
+  remove: (key: string, index: number) => void;
+}) {
+  const unclear = Number.isNaN(centsOf(item.amount));
+  return (
+    <li className="space-y-2 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={item.name}
+          onChange={(e) => change(item.key, { name: e.target.value })}
+          onKeyDown={(e) => onEnter(e, () => focusItem(index, 1))}
+          enterKeyHint="next"
+          maxLength={MAX_ITEM_NAME}
+          aria-label={`Item ${index + 1} name`}
+          placeholder={`Item ${index + 1}`}
+          className="min-w-0 flex-1"
+        />
+        <AmountInput
+          label={`Item ${index + 1} amount`}
+          value={item.amount}
+          onChange={(amount) => change(item.key, { amount })}
+          onKeyDown={(e) => onEnter(e, () => (isLast ? add() : focusItem(index + 1)))}
+          enterKeyHint="next"
+          fmt={fmt}
+          placeholder="0.00"
+          className={cx("text-right tabular", unclear && "border-owe text-owe")}
+          wrapperClassName="w-24 shrink-0"
+          aria-invalid={unclear}
+        />
+        <button
+          type="button"
+          onClick={() => remove(item.key, index)}
+          aria-label={`Remove ${itemLabel(item.name, index)}`}
+          className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
+        >
+          <Trash2 size={16} />
+        </button>
+      </div>
+      <Faces label={`Who had ${itemLabel(item.name, index)}`} people={people} chosen={item.people} onChange={(chosen) => change(item.key, { people: chosen })} />
+    </li>
+  );
+});
 
 /** People to tap, and everyone at once. */
 function Faces({ label, people, chosen, onChange }: { label: string; people: Member[]; chosen: ReadonlySet<string>; onChange: (chosen: ReadonlySet<string>) => void }) {

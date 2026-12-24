@@ -1,13 +1,14 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { type Dispatch, type ReactNode, type SetStateAction, useRef } from "react";
+import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useRef } from "react";
 import { readAmount } from "@/lib/calculator";
 import { parseDecimal } from "@/lib/money";
+import { joinNames } from "@/lib/names";
 import { computeSplits, splitRemaining } from "@/lib/splits";
 import type { Bill, Member, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { type BillDraft, BillEditor, draftBill, usedItems } from "./BillEditor";
+import { type BillDraft, BillEditor, draftBill, onBill, usedItems } from "./BillEditor";
 import { personName, useGroup } from "./store";
 import { Avatar, Button, cx, ErrorText, Input } from "./ui";
 
@@ -98,10 +99,12 @@ export function SplitEditor({
   const tabs = SPLIT_TABS.filter((t) => (t.id === "itemized" ? byItem && !byItem.refused : t.id !== "exact" || amountCents !== undefined));
   const { type: splitType, selected, values } = draft;
   const total = amountCents ?? NaN;
-  const unused = usedItems(draft.bill).length;
+  const unused = splitType === "itemized" ? [] : onBill(draft.bill);
   const entries = draftEntries(draft, people);
   const preview = total > 0 ? computeSplits(total, splitType, entries) : null;
   const shareOf = (id: string) => (preview?.ok ? preview.shares.find((s) => s.member_id === id)?.share_cents : undefined);
+
+  const changeBill = useCallback((change: (d: BillDraft) => BillDraft) => onChange((d) => ({ ...d, bill: change(d.bill) })), [onChange]);
 
   function changeType(type: SplitType) {
     // Tapping the current one must not reset what's typed.
@@ -228,9 +231,9 @@ export function SplitEditor({
               onShare={(shared) => onChange((d) => ({ ...d, values: { ...d.values, ...shared } }))}
             />
           )}
-          {byItem && unused > 0 && (
+          {byItem && unused.length > 0 && (
             <p className="mt-2 text-xs text-muted">
-              This way of splitting leaves out your {unused === 1 ? "item" : `${unused} items`}: {unused === 1 ? "it isn't" : "they aren't"} saved.
+              This way of splitting leaves out your {joinNames(unused)}: {unused.length === 1 && !usedItems(draft.bill)[1] ? "it isn't" : "they aren't"} saved.
               {!byItem.refused && " Choose By item to go back."}
             </p>
           )}
@@ -238,7 +241,7 @@ export function SplitEditor({
       ) : byItem?.refused ? (
         <ErrorText>{byItem.refused} Choose another way to split it. Until you close this, what you entered stays here in case you change it back.</ErrorText>
       ) : (
-        <BillEditor people={people} draft={draft.bill} onChange={(change) => onChange((d) => ({ ...d, bill: change(d.bill) }))} notice={byItem?.notice} />
+        <BillEditor people={people} draft={draft.bill} onChange={changeBill} notice={byItem?.notice} />
       )}
     </div>
   );

@@ -90,7 +90,7 @@ test("split a bill by item, look at it, change it, and split it another way", as
   await details.getByRole("button", { name: "Edit" }).click();
   await splitBy(form, "Equally");
   await expect(field(form, "Amount (EUR)")).toHaveValue("19.50");
-  await expect(form.getByText("This way of splitting leaves out your item: it isn't saved. Choose By item to go back.")).toBeVisible();
+  await expect(form.getByText("This way of splitting leaves out your item, tip and discount: they aren't saved. Choose By item to go back.")).toBeVisible();
   await save(form);
   await expect(form).toBeHidden();
   expect((await saved()).split_type).toBe("equal");
@@ -199,6 +199,40 @@ test("not for money back or what repeats, but the items are kept until that's de
   expect(await saved()).toMatchObject({ kind: "income", split_type: "equal", amount_cents: 3000 });
 });
 
+test("tax, tip and a discount are mentioned too when another split leaves them out", async ({ page }) => {
+  const { group } = await flat(page);
+  const form = await openForm(page, group.id);
+  const leftOut = form.getByText(/^This way of splitting leaves out/);
+  await splitBy(form, "By item");
+  await splitBy(form, "Equally");
+  await expect(leftOut).toHaveCount(0);
+  for (const [name, amount, message] of [
+    ["Tip", "3", "your tip: it isn't saved."],
+    ["Tax", "oops", "your tax and tip: they aren't saved."],
+    ["Item 1 name", "Soup", "your item, tax and tip: they aren't saved."],
+    ["Discount", "1", "your item, tax, tip and discount: they aren't saved."],
+    ["Item 1 name", "", "your tax, tip and discount: they aren't saved."],
+  ]) {
+    await splitBy(form, "By item");
+    await field(form, name).fill(amount);
+    await splitBy(form, "Shares");
+    await expect(leftOut).toHaveText(`This way of splitting leaves out ${message} Choose By item to go back.`);
+  }
+});
+
+test("Enter goes on from tax, tip and discount too, and doesn't save", async ({ page }) => {
+  const { group } = await flat(page);
+  const form = await openForm(page, group.id);
+  await field(form, "Description").fill("Dinner");
+  await splitBy(form, "By item");
+  await field(form, "Tax").focus();
+  for (const next of ["Tip", "Discount", "Notes (optional)"]) {
+    await page.keyboard.press("Enter");
+    await expect(field(form, next)).toBeFocused();
+  }
+  await expect(form.getByText("Add at least one item.", { exact: true })).toHaveCount(0);
+});
+
 test("people who left stay on what they had, and someone deleted has to be taken off", async ({ page }) => {
   const { anna, group, saved } = await flat(page, ["Ben", "Cleo", "Dan"]);
   const { Anna, Ben, Dan } = group.people;
@@ -303,6 +337,44 @@ test.describe("when loading the items", () => {
     await details.getByRole("button", { name: "Try again" }).click();
     await expect(details.getByText("Soup")).toBeVisible();
     await expect(details.getByRole("button", { name: "Edit" })).toBeEnabled();
+  });
+
+  test("turns up another version that can't be loaded, it can be tried again", async ({ page }) => {
+    const { anna, group } = await flat(page);
+    const { Anna, Ben, Cleo } = group.people;
+    const id = await group.addItemized({ paidBy: Anna, items: [["Soup", 1000, [Ben]]] });
+    await page.goto(`/groups/${group.id}`);
+    const letGo = await holdNext(page, "GET", "/bill");
+    await page.getByRole("button", { name: /Dinner/ }).click();
+    const details = page.getByRole("dialog", { name: "Expense details" });
+    await anna.must("PUT", group.path(`/expenses/${id}`), itemized({ paidBy: Anna, items: [["Cake", 700, [Cleo]]] }));
+    await page.route("**/state", (route) => route.abort());
+    await letGo();
+    await expect(details.getByText("Couldn't load the items.")).toBeVisible();
+    await expect(details.getByRole("button", { name: "Edit" })).toBeDisabled();
+    await page.unroute("**/state");
+    await details.getByRole("button", { name: "Try again" }).click();
+    await expect(details.getByText("Cake")).toBeVisible();
+    await expect(details).toContainText("Cleo owes €7.00");
+    await expect(details.getByRole("button", { name: "Edit" })).toBeEnabled();
+  });
+
+  test("turns up another version of what's deleted by then, it says so", async ({ page }) => {
+    const { anna, group } = await flat(page);
+    const { Anna, Ben, Cleo } = group.people;
+    const id = await group.addItemized({ paidBy: Anna, items: [["Soup", 1000, [Ben]]] });
+    await page.goto(`/groups/${group.id}`);
+    const letGoOfBill = await holdNext(page, "GET", "/bill");
+    await page.getByRole("button", { name: /Dinner/ }).click();
+    const details = page.getByRole("dialog", { name: "Expense details" });
+    await anna.must("PUT", group.path(`/expenses/${id}`), itemized({ paidBy: Anna, items: [["Cake", 700, [Cleo]]] }));
+    const letGoOfState = await holdNext(page, "GET", "/state");
+    await letGoOfBill();
+    await anna.must("DELETE", group.path(`/expenses/${id}`));
+    await letGoOfState();
+    // The comments say so as well.
+    await expect(details.getByRole("region", { name: "Items" }).getByText("This was deleted in the meantime.")).toBeVisible();
+    await expect(details.getByRole("button", { name: "Edit" })).toBeDisabled();
   });
 
   test("turns up another version, that's the one that's shown", async ({ page }) => {

@@ -1,11 +1,13 @@
+import { MAX_CENTS } from "./money";
 import { allocateExactly, type SplitResult } from "./splits";
+import { isVisible } from "./text";
 import type { Bill, BillItem } from "./types";
 
 export const MAX_ITEMS = 100;
 export const MAX_ITEM_NAME = 100;
 
 /** How messages refer to an item: by where it is, because several can have the same name. */
-export const itemLabel = (name: string, index: number) => `Item ${index + 1}${name.trim() ? ` (“${name.trim()}”)` : ""}`;
+export const itemLabel = (name: string, index: number) => `Item ${index + 1}${isVisible(name) ? ` (“${name.trim()}”)` : ""}`;
 
 /** Items, tax and tip, less the discount. NaN if one of them is. */
 export function billTotal({ items, tax_cents, tip_cents, discount_cents }: Bill): number {
@@ -13,9 +15,10 @@ export function billTotal({ items, tax_cents, tip_cents, discount_cents }: Bill)
 }
 
 function itemError({ name, amount_cents, member_ids }: BillItem): string | null {
-  if (!name.trim()) return "say what it is.";
+  if (!isVisible(name)) return "say what it is.";
   if (name.trim().length > MAX_ITEM_NAME) return "the name is too long.";
-  if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0) return "enter an amount greater than zero.";
+  if (!Number.isInteger(amount_cents) || amount_cents <= 0) return "enter an amount greater than zero.";
+  if (amount_cents > MAX_CENTS) return "the amount is too large.";
   if (member_ids.length === 0) return "choose who had it.";
   if (new Set(member_ids).size !== member_ids.length) return "someone is on it twice.";
   return null;
@@ -35,8 +38,9 @@ export function billError(bill: Bill): string | null {
     ["tip", bill.tip_cents],
     ["discount", bill.discount_cents],
   ] as const) {
-    if (!Number.isSafeInteger(cents)) return `Enter a valid amount for the ${what}, or leave it empty.`;
+    if (!Number.isInteger(cents)) return `Enter a valid amount for the ${what}, or leave it empty.`;
     if (cents < 0) return `The ${what} can't be negative.`;
+    if (cents > MAX_CENTS) return `The ${what} is too large.`;
   }
   if (billTotal(bill) <= 0) return "The discount has to be less than everything else together.";
   return null;

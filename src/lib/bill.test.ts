@@ -159,6 +159,9 @@ test("says what's wrong with a bill", () => {
   expect(error(second({ name: "Wine", member_ids: [] }))).toBe("Item 2 (“Wine”): choose who had it.");
   expect(error(second({ name: "Wine", member_ids: ["a", "b", "a"] }))).toBe("Item 2 (“Wine”): someone is on it twice.");
   expect(error({ ...good, tax_cents: NaN })).toBe("Enter a valid amount for the tax, or leave it empty.");
+  expect(error({ ...good, tip_cents: 1e13 + 1 })).toBe("The tip is too large.");
+  expect(error(second({ name: "Wine", amount_cents: 1e13 + 1 }))).toBe("Item 2 (“Wine”): the amount is too large.");
+  expect(error(second({ name: "\u200b\u3164" }))).toBe("Item 2: say what it is.");
   expect(error({ ...good, tip_cents: -1 })).toBe("The tip can't be negative.");
   expect(error({ ...good, discount_cents: -1 })).toBe("The discount can't be negative.");
   expect(error({ ...good, discount_cents: 300 })).toBe("The discount has to be less than everything else together.");

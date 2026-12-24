@@ -142,11 +142,15 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   );
 }
 
+const DELETED = "This was deleted in the meantime.";
+const NOT_LOADED = "Couldn't load the items.";
+
 /** The bill of an expense that's split by item, once it's loaded. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
-  const { groupId, state, reload, setDialog } = useGroup();
+  const { groupId, state, loadError, reload, setDialog } = useGroup();
   const [bill, setBill] = useState<Bill | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
   const [changed, setChanged] = useState(false);
   const { id, updated_at } = expense;
   const itemized = expense.split_type === "itemized";
@@ -154,15 +158,17 @@ function useBill(expense: Expense) {
   const load = useCallback(async () => {
     if (!itemized) return;
     setError(null);
+    setChanged(false);
     try {
       // Not `api`, for the same reason as with comments.
       const saved = await request<SavedBill>("GET", `/api/groups/${groupId}/expenses/${id}/bill`);
       const isSame = saved.updated_at === updated_at;
       setBill(isSame ? saved : null);
-      setChanged(!isSame);
-      if (!isSame) await reload();
+      if (isSame) return;
+      await reload();
+      setChanged(true);
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 404 ? "This was deleted in the meantime." : "Couldn't load the items.");
+      setError(err instanceof ApiError && err.status === 404 ? DELETED : NOT_LOADED);
     }
   }, [groupId, id, itemized, updated_at, reload]);
   useEffect(() => {
@@ -174,7 +180,9 @@ function useBill(expense: Expense) {
     if (changed && latest && latest.updated_at !== updated_at) setDialog({ kind: "expense-detail", expense: latest });
   }, [changed, latest, updated_at, setDialog]);
 
-  return { bill, error, load };
+  // Another reload can take over from the one above, so this goes by how the last one went.
+  const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);
+  return { bill, error: error ?? (notReloaded || null), load };
 }
 
 /** What's on a bill and who had it. */

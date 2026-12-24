@@ -18,6 +18,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   equally. Tax, tip and a discount are shared in proportion to what each person's items come to. The amount of the expense is what all of that adds up to. If you had
   already typed one, it says how much of it isn't in the items yet. Open the expense to see who had what. Up to 100 items. Not for money back, repeating expenses
   or the default split. Choosing another split later removes the items.
+- **Asks before closing** — closing an expense form with something unsaved in it asks first.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
 - **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** when adding an expense, and it's added every week, every 2 weeks, every
@@ -338,6 +339,7 @@ supabase/schema.sql          tables, RLS and functions for new installs
 supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/bill.ts              what everyone owes of a bill that's split by item
+src/lib/text.ts              cleans up what people type before it's saved
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/names.ts             lists of names
