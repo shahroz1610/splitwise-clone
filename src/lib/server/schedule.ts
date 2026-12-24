@@ -97,6 +97,7 @@ function knownTimeZone(value: unknown): string | null {
 export async function saveSchedule(id: string | null, body: Record<string, unknown>, viewer: Viewer) {
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Repeating expense not found.");
   const { group, member } = viewer;
+  if (body.split_type === "itemized") throw new HttpError(400, "An expense that repeats can't be split by item.");
   const { kind, description, amount, payers, category, splitType, notes, shares } = readExpense(body, group.members);
   // Whoever left can stay on an old expense, but not on ones that don't exist yet.
   const used = shares.filter((s) => s.share_cents > 0);

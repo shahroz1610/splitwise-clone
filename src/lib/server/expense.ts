@@ -1,9 +1,10 @@
 import "server-only";
+import { billTotal, splitBill } from "../bill";
 import { GENERAL } from "../categories";
 import { formatMoney } from "../money";
 import { joinNames } from "../names";
 import { computeSplits, payersError } from "../splits";
-import type { Expense, ExpenseKind, ExpensePayer, Member, SplitType } from "../types";
+import type { Bill, Expense, ExpenseKind, ExpensePayer, Member, SavedBill, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, str } from "./http";
@@ -12,7 +13,7 @@ import { expenseSaved, peopleOnExpense } from "./notify";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
-const SPLIT_TYPES: SplitType[] = ["equal", "exact", "percent", "shares"];
+const SPLIT_TYPES: SplitType[] = ["equal", "exact", "percent", "shares", "itemized"];
 
 /** Who an expense is split with, from a request body. computeSplits checks the values. */
 export function readEntries(entries: unknown) {
@@ -27,6 +28,28 @@ export function readEntries(entries: unknown) {
 function readPayers(payers: unknown): ExpensePayer[] {
   if (!Array.isArray(payers)) throw new HttpError(400, "Choose who paid.");
   return payers.map((p: { member_id?: unknown; paid_cents?: unknown } | null) => ({ member_id: String(p?.member_id ?? ""), paid_cents: Number(p?.paid_cents) }));
+}
+
+/** An amount as it was sent. What isn't a number is NaN, which billError reports, rather than 0. */
+const sentCents = (value: unknown) => (typeof value === "number" ? value : NaN);
+
+/** The items of an expense, from a request body. billError checks the values. */
+function readBill(body: unknown): Bill {
+  const { items, tax_cents, tip_cents, discount_cents } = (body ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(items)) throw new HttpError(400, "Add at least one item.");
+  const ids = items.map((i) => i?.id).filter(isUuid);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, "An item appears twice.");
+  return {
+    items: items.map((i: { id?: unknown; name?: unknown; amount_cents?: unknown; member_ids?: unknown } | null) => ({
+      id: isUuid(i?.id) ? i.id : null,
+      name: typeof i?.name === "string" ? i.name.trim() : "",
+      amount_cents: sentCents(i?.amount_cents),
+      member_ids: Array.isArray(i?.member_ids) ? i.member_ids.map(String) : [],
+    })),
+    tax_cents: sentCents(tax_cents ?? 0),
+    tip_cents: sentCents(tip_cents ?? 0),
+    discount_cents: sentCents(discount_cents ?? 0),
+  };
 }
 
 /** For the activity log, like "“Dinner” — €30.00" or "money back “Deposit” — €500.00". */
@@ -45,9 +68,11 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
   const category = isCategoryId(body.category) ? body.category : GENERAL;
   const splitType = body.split_type as SplitType;
   if (!SPLIT_TYPES.includes(splitType)) throw new HttpError(400, "Choose how to split the expense.");
+  if (splitType === "itemized" && kind === "income") throw new HttpError(400, "Money back can't be split by item.");
   const notes = str(body.notes, "Notes", { max: 1000, optional: true }) || null;
 
-  const entries = readEntries(body.entries);
+  const bill = splitType === "itemized" ? readBill(body.bill) : null;
+  const entries = bill ? bill.items.flatMap((i) => i.member_ids).map((member_id) => ({ member_id, value: 0 })) : readEntries(body.entries);
 
   for (const mid of [...payers, ...entries].map((x) => x.member_id)) {
     if (!members.has(mid)) throw new HttpError(400, "One of the selected people no longer exists.");
@@ -55,9 +80,11 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
 
   const wrong = payersError(kind, amount, payers);
   if (wrong) throw new HttpError(400, wrong);
-  const split = computeSplits(amount, splitType, entries);
+  const split = bill ? splitBill(bill) : computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
-  return { kind, description, amount, payers, category, splitType, notes, shares: split.shares };
+  if (bill && billTotal(bill) !== amount)
+    throw new HttpError(400, `The items, tax, tip and discount come to ${(billTotal(bill) / 100).toFixed(2)}, but the amount is ${(amount / 100).toFixed(2)}.`);
+  return { kind, description, amount, payers, category, splitType, notes, shares: split.shares, bill };
 }
 
 /** Validate an expense payload, save it atomically and log the activity. */
@@ -65,7 +92,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const { group, member } = viewer;
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
   const { members, settings } = group;
-  const { kind, description, amount, payers, category, splitType, notes, shares } = readExpense(body, members);
+  const { kind, description, amount, payers, category, splitType, notes, shares, bill } = readExpense(body, members);
   const expenseDate = date(body.expense_date, "Date");
   const before = id === null ? null : await peopleOnExpense(group.id, id);
 
@@ -87,6 +114,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
       p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
       p_actor_name: member.name,
       p_activity_amount_cents: amount,
+      p_bill: bill,
     }),
   );
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
@@ -99,4 +127,11 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
 export async function requireExpense(id: string, { group }: Viewer) {
   const found = isUuid(id) && check(await db().from("expenses").select("id").eq("group_id", group.id).eq("id", id).is("deleted_at", null).maybeSingle());
   if (!found) throw new HttpError(404, "Expense not found.");
+}
+
+/** What an expense that's split by item is made of. No items if it's split another way (by now). */
+export async function loadBill(id: string, { group }: Viewer): Promise<SavedBill> {
+  const bill = isUuid(id) ? (check(await db().rpc("expense_bill", { p_group_id: group.id, p_expense_id: id })) as SavedBill | null) : null;
+  if (!bill) throw new HttpError(404, "Expense not found.");
+  return bill;
 }

@@ -145,6 +145,42 @@ test("upgrading an old database changes nobody's balance, and ends with the same
   });
 });
 
+// By itself: the next test looks at a leftover that whichever run comes first removes.
+test.serial("015 leaves expenses alone, can't be run twice, and takes calls from before it", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("015_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const everything = async () => [await contents(db), [...(await db`select to_jsonb(e) - array['tax_cents', 'tip_cents', 'discount_cents'] as e from expenses e order by id`)]];
+    const before = await everything();
+    await migrate(db, [files[at]]);
+    expect(await everything()).toEqual(before);
+
+    const people: { id: string; group_id: string }[] = await db`select id, group_id from members order by name limit 2`;
+    const [{ id }] = await db`select id from expenses order by id limit 1`;
+    const save = (split: string, bill: object | null) => db`
+      select save_expense(p_group_id => ${people[0].group_id}, p_id => ${id}, p_kind => 'expense', p_description => 'x', p_amount_cents => 100,
+        p_payers => ${JSON.stringify([{ member_id: people[0].id, paid_cents: 100 }])}::text::jsonb, p_category => 'food', p_split_type => ${split}, p_expense_date => '2026-01-01', p_notes => null,
+        p_splits => ${JSON.stringify(people.map((p) => ({ member_id: p.id, share_cents: 50 })))}::text::jsonb
+        ${bill ? db`, p_bill => ${JSON.stringify(bill)}::text::jsonb` : db``})`;
+    const items = async () => (await db`select count(*)::int as n from expense_items`)[0].n;
+    await save("itemized", { items: [{ name: "Soup", amount_cents: 100, member_ids: people.map((p) => p.id) }] });
+    expect(await items()).toBe(1);
+
+    const filled = [await contents(db), await schemaOf(db)];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db)]).toEqual(filled);
+    expect(await items()).toBe(1);
+
+    await save("equal", null);
+    expect(await items()).toBe(0);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

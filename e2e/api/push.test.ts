@@ -55,6 +55,17 @@ describe("who is told what", () => {
     expect(await devices.anna.received()).toEqual([]);
   });
 
+  test("an expense that's split by item: what someone's items come to", async () => {
+    const { anna, group, p, devices } = await flat();
+    const items: [string, number, string[]][] = [
+      ["Pasta", 1000, [p.Ben]],
+      ["Wine", 3000, [p.Anna, p.Ben]],
+    ];
+    await group.addItemized({ paidBy: p.Anna, items, tip: 400 });
+    expect((await devices.ben.messages())[0].body).toBe("Anna added “Dinner” — €44.00. You owe €27.50.");
+    expect(await allOf(devices.cleo, group, p.Cleo, anna, 0)).toEqual([]);
+  });
+
   test("an edit: the ones on it before and after", async () => {
     const { ben, group, p, devices } = await flat();
     const id = await group.addExpense({ paidBy: p.Anna, among: [p.Ben], cents: 3000 });
