@@ -97,29 +97,34 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const expenseDate = date(body.expense_date, "Date");
   const before = id === null ? null : await peopleOnExpense(group.id, id);
 
-  const result = await timed(
-    "save_expense rpc",
-    db().rpc("save_expense", {
-      p_group_id: group.id,
-      p_id: id,
-      p_kind: kind,
-      p_description: description,
-      p_amount_cents: amount,
-      p_payers: payers,
-      p_category: category,
-      p_split_type: splitType,
-      p_expense_date: expenseDate,
-      p_notes: notes,
-      p_splits: shares,
-      p_activity_kind: id ? "expense_updated" : "expense_added",
-      p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
-      p_actor_name: member.name,
-      p_activity_amount_cents: amount,
-      p_bill: bill,
-    }),
-  );
+  const args = {
+    p_group_id: group.id,
+    p_id: id,
+    p_kind: kind,
+    p_description: description,
+    p_amount_cents: amount,
+    p_payers: payers,
+    p_category: category,
+    p_split_type: splitType,
+    p_expense_date: expenseDate,
+    p_notes: notes,
+    p_splits: shares,
+    p_activity_kind: id ? "expense_updated" : "expense_added",
+    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+    p_actor_name: member.name,
+    p_activity_amount_cents: amount,
+    p_bill: bill,
+  };
+  // Filled in from what people picked through a link, which that ends.
+  const picks = id === null ? null : (body.picks as { version?: unknown } | null | undefined);
+  const result = await timed("save_expense rpc", picks ? db().rpc("save_picked_expense", { p_picks_version: String(picks.version), ...args }) : db().rpc("save_expense", args));
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  const saved = check(result) as string;
+  const answer = check(result) as string | { id: string } | { picks_version: string | null };
+  if (typeof answer === "object" && "picks_version" in answer) {
+    const why = answer.picks_version ? "Someone changed what they picked since you opened this." : "The link was turned off or its picks were used since you opened this.";
+    throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
+  }
+  const saved = typeof answer === "object" ? answer.id : answer;
   expenseSaved(viewer, saved, { kind, description, amount_cents: amount, payers, splits: shares }, before);
   return { id: saved };
 }

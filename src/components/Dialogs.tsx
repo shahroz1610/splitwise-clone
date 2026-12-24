@@ -13,6 +13,7 @@ import { AmountInput } from "./AmountInput";
 import { Comments } from "./Comments";
 import { ExpenseForm } from "./ExpenseForm";
 import { ExpensePhotos } from "./Photos";
+import { PickLink } from "./PickLink";
 import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
@@ -22,7 +23,7 @@ export function Dialogs() {
   if (!dialog) return null;
   switch (dialog.kind) {
     case "expense":
-      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} onClose={close} />;
+      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} picksVersion={dialog.picksVersion} onClose={close} />;
     case "schedule":
       return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
@@ -315,7 +316,12 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
         <section className="mt-5 border-t border-border pt-4" aria-label="Items">
           <h3 className="text-[13px] font-medium text-muted">Items</h3>
           {bill ? (
-            <BillItems bill={bill} />
+            <>
+              <BillItems bill={bill} />
+              <div className="mt-4">
+                <PickLink expense={expense} bill={bill} onOutdated={loadBill} />
+              </div>
+            </>
           ) : billError ? (
             <div className="mt-3 space-y-2">
               <ErrorText>{billError}</ErrorText>

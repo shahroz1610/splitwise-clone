@@ -1,15 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { billError, billTotal, splitBill } from "@/lib/bill";
+import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { hasAgreedToLeave } from "@/lib/leave";
 import { centsToInput } from "@/lib/money";
+import { joinNames } from "@/lib/names";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
+import { ApiError } from "@/lib/request";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
+import { isVisible } from "@/lib/text";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { readBill, unclearBill, usedItems } from "./BillEditor";
@@ -24,8 +27,23 @@ const SEVERAL = "several";
 /** The choice for an expense that doesn't repeat. */
 const ONCE = "once";
 
-/** To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. */
-export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { expense: Expense | null; bill?: Bill; schedule?: Schedule; onClose: () => void }) {
+/**
+ * To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. If the people
+ * on it are the ones who picked it through a link, `picksVersion` says which picks those are. Saving uses them up.
+ */
+export function ExpenseForm({
+  expense,
+  bill: savedBill,
+  picksVersion,
+  schedule,
+  onClose,
+}: {
+  expense: Expense | null;
+  bill?: Bill;
+  picksVersion?: string;
+  schedule?: Schedule;
+  onClose: () => void;
+}) {
   /** What the form starts out with. */
   const source = expense ?? schedule ?? null;
   const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
@@ -60,6 +78,8 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     const usual = usableDefault(state!.default_split, activeMembers);
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
   });
+  /** Null once they turn out to be gone. */
+  const [picks, setPicks] = useState(picksVersion ?? null);
   const [error, setError] = useState<string | null>(null);
   /** What's being sent at the moment. */
   const [sending, setSending] = useState<"expense" | "photos" | null>(null);
@@ -115,6 +135,7 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
 
   const typed = readAmount(amount);
   const bill = split.type === "itemized" ? readBill(split.bill) : null;
+  const notPicked = bill ? bill.items.flatMap((i, n) => (i.member_ids.length ? [] : [isVisible(i.name) ? `“${i.name}”` : itemLabel("", n)])) : [];
   const amountCents = bill ? billTotal(bill) : typed.cents;
   const notByItem = income ? "Money back can't be split by item." : repeats ? "An expense that repeats can't be split by item." : null;
   /** How the items differ from an amount that was typed before, if they do. */
@@ -183,9 +204,14 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
         return finish();
       }
-      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload, expense_date: date });
+      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", {
+        ...payload,
+        expense_date: date,
+        ...(picks && { picks: { version: picks } }),
+      });
       await addPhotos(id);
     } catch (err) {
+      if (err instanceof ApiError && err.details.code === "picks_changed") setPicks(err.details.picks_version as string | null);
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
       setSending(null);
@@ -353,6 +379,17 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
 
         {several && (
           <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+        )}
+
+        {picksVersion && bill && (
+          <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
+            {notPicked.length > 0 && (
+              <p className="font-medium break-words text-owe">
+                Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
+              </p>
+            )}
+          </div>
         )}
 
         <SplitEditor

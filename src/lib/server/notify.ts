@@ -97,6 +97,17 @@ export function paymentTouched(viewer: Viewer, id: string, p: Transfer, how: "re
   later(() => tell(group, [p.from_member, p.to_member, ...before], viewer.member.id, text, how === "deleted" ? "#activity" : "", `payment-${id}`));
 }
 
+/** Someone picked what they had, the first time that happened through a link. Only whoever made it is told. Nobody was signed in, so it doesn't say who did it. */
+export function picksStarted(groupId: string, expenseId: string, madeBy: string | null, pickedFor: string) {
+  if (!madeBy || !pushKeys()) return;
+  later(async () => {
+    const [row, e] = await Promise.all([db().from("groups").select("name, currency").eq("id", groupId).single(), loadExpense(groupId, expenseId)]);
+    if (!e) return;
+    const group = { id: groupId, ...(check(row) as { name: string; currency: string }) };
+    await tell(group, [madeBy], "", () => `The first picks for “${e.description}” are in, for ${pickedFor}.`, `?expense=${expenseId}`, `picks-${expenseId}`);
+  });
+}
+
 /**
  * Expenses were made by schedules. Nobody did it, so everyone on them is told, once if there are several. Only what comes from a schedule
  * someone `added` just now is their doing, so they aren't told about that.

@@ -1,6 +1,22 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, FileUp, Image as ImageIcon, MessageCircle, Pencil, Plus, Repeat, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import {
+  Activity as ActivityIcon,
+  Banknote,
+  FileUp,
+  Image as ImageIcon,
+  Link as LinkIcon,
+  ListChecks,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Repeat,
+  RotateCcw,
+  Settings,
+  Tag,
+  Trash2,
+  UserCog,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/lib/request";
 import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
@@ -21,6 +37,9 @@ const ICONS: Record<string, typeof Plus> = {
   schedule_stopped: Trash2,
   comment_added: MessageCircle,
   photo_added: ImageIcon,
+  picks_link_made: LinkIcon,
+  picks_link_removed: LinkIcon,
+  picks_used: ListChecks,
   photo_removed: Trash2,
   payment_added: Banknote,
   payment_updated: Pencil,

@@ -14,6 +14,8 @@ const TABLES = [
   "expense_splits",
   "expense_items",
   "expense_item_people",
+  "pick_links",
+  "picks",
   "comments",
   "receipt_photos",
   "schedules",
@@ -111,6 +113,25 @@ describe("rows that mix two groups are refused", () => {
     expect(await refusal(log(a.id, e, null))).toContain("activity_expense_fkey");
     expect(await refusal(log(a.id, null, p))).toContain("activity_payment_fkey");
     expect(await refusal(log(b.id, e, p))).toContain("activity_one_item_check");
+  });
+
+  test("a link for picking, or what was picked, about something in another group or on another expense", async () => {
+    const { a, b } = await twoGroups();
+    const bill = (group: typeof a, who: string) => group.addItemized({ paidBy: who, items: [["Tea", 100, [who]]] });
+    const [mine, another, theirs] = [await bill(a, a.people.Anna), await bill(a, a.people.Anna), await bill(b, b.people.Ben)];
+    const item = async (expense: string) => (await sql`select id from expense_items where expense_id = ${expense}`)[0].id;
+    const link = (group: string, expense: string, by: string | null) => sql`insert into pick_links (group_id, expense_id, made_by) values (${group}, ${expense}, ${by})`;
+    expect(await refusal(link(a.id, theirs, null))).toContain("pick_links_expense_fkey");
+    expect(await refusal(link(a.id, mine, b.people.Ben))).toContain("pick_links_member_fkey");
+    await link(a.id, mine, a.people.Anna);
+    await link(b.id, theirs, null);
+    const pick = (group: string, expense: string, itemId: string, by: string) =>
+      sql`insert into picks (group_id, expense_id, item_id, member_id) values (${group}, ${expense}, ${itemId}, ${by})`;
+    expect(await refusal(pick(a.id, theirs, await item(theirs), a.people.Anna))).toContain("picks_link_fkey");
+    expect(await refusal(pick(a.id, mine, await item(theirs), a.people.Anna))).toContain("picks_item_fkey");
+    expect(await refusal(pick(a.id, mine, await item(another), a.people.Anna))).toContain("picks_item_fkey");
+    expect(await refusal(pick(a.id, mine, await item(mine), b.people.Ben))).toContain("picks_member_fkey");
+    await pick(a.id, mine, await item(mine), a.people.Anna);
   });
 
   test("a comment on or by something in another group", async () => {
@@ -387,7 +408,9 @@ describe("only the server's role gets in", () => {
       "create_due_expenses",
       "create_group",
       "deleted_items",
+      "end_pick_link",
       "expense_bill",
+      "expense_picks",
       "expense_sign",
       "group_by_invite",
       "groups_with_due_expenses",
@@ -397,25 +420,32 @@ describe("only the server's role gets in", () => {
       "is_live_session",
       "list_schedules",
       "local_date",
+      "make_pick_link",
       "member_net",
       "members_with_history",
       "missing_occurrences",
       "my_groups",
       "next_occurrence",
       "occurrence_date",
+      "open_pick_link",
+      "picks_by_person",
       "push_targets",
       "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",
+      "remove_pick_link",
       "remove_receipt_photo",
       "require_created",
       "save_expense",
+      "save_picked_expense",
+      "save_picks",
       "save_push_subscription",
       "save_schedule",
       "schedule_is_due",
       "schedule_problem",
       "set_archived",
       "set_deleted",
+      "shared_bill",
       "stop_schedule",
       "unused_receipt_files",
     ]);

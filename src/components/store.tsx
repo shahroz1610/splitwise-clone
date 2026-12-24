@@ -14,8 +14,8 @@ export interface SettlePrefill {
 }
 
 type Dialog =
-  // An expense that's split by item needs its bill to be edited.
-  | { kind: "expense"; expense: Expense | null; bill?: Bill }
+  // An expense that's split by item needs its bill to be edited. With the version of the picks if that's filled in from those.
+  | { kind: "expense"; expense: Expense | null; bill?: Bill; picksVersion?: string }
   | { kind: "expense-detail"; expense: Expense }
   | { kind: "schedule"; schedule: Schedule }
   | { kind: "settle"; prefill: SettlePrefill }

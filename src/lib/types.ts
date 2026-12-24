@@ -88,6 +88,40 @@ export interface Bill {
 /** Loaded when an expense is opened, like comments. `updated_at` is the one of the version of the expense it belongs to. */
 export type SavedBill = Bill & Pick<Expense, "updated_at">;
 
+/** The link of an expense that's split by item, for picking without an account, and what was picked through it. For people in the group. */
+export interface PickLink {
+  /** What the link has after the #. */
+  token: string;
+  expires_at: string;
+  /** It doesn't work any more, but the picks can still be used. */
+  expired: boolean;
+  /** Which version of the expense the items belong to. */
+  updated_at: string;
+  /** Ids of items, by who picked them. Only people who picked something are in it. */
+  picks: Record<string, string[]>;
+  picks_version: string;
+}
+
+/** All that someone with such a link gets to see. They may be anyone, so nothing goes in here that isn't on the page. */
+export interface PickView {
+  group_name: string;
+  expires_at: string;
+  bill: {
+    description: string;
+    expense_date: string;
+    currency: string;
+    items: { id: string; name: string; amount_cents: number }[];
+    tax_cents: number;
+    tip_cents: number;
+    discount_cents: number;
+  };
+  /** Changes with anything on the bill. */
+  version: string;
+  /** Everyone who's in the group now. */
+  people: Pick<Member, "id" | "name" | "color">[];
+  picks: PickLink["picks"];
+}
+
 export type Frequency = "weekly" | "fortnightly" | "monthly" | "yearly";
 
 /** An expense that repeats: what each new one will be like. */

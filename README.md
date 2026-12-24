@@ -18,6 +18,10 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   equally. Tax, tip and a discount are shared in proportion to what each person's items come to. The amount of the expense is what all of that adds up to. If you had
   already typed one, it says how much of it isn't in the items yet. Open the expense to see who had what. Up to 100 items. Not for money back, repeating expenses
   or the default split. Choosing another split later removes the items.
+- **Everyone picks what they had** — open an expense that's split by item, choose **Let people pick what they had** and send the link. It works without an account: people say who they
+  are, tick their items, see what they'd owe, and can change it later. Nothing in the group changes by that. You see who has picked and what nobody picked, and **Use these picks** opens
+  the expense with them filled in, to look over and save. That ends the link. So do turning it off, deleting the expense and splitting it another way, and otherwise it stops
+  after 14 days. Only people in the group can be chosen, so add anyone who's missing first.
 - **Asks before closing** — closing an expense form with something unsaved in it asks first, and so does reloading the page.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
@@ -71,7 +75,13 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   so every later visit is just signing in. The invite is kept through Google sign-in and the email code.
 - **The link is the key.** Codes are 128 random bits. Anyone who has one can join, so send it only to the group and
   replace it in **Settings** if it gets out.
-- **Only a group's active members can see or change its data.** To everyone else the group looks like it doesn't exist.
+- **Only a group's active members can see or change its data.** To everyone else the group looks like it doesn't exist. The one exception is what a link for picking items shows.
+- **A link for picking shows one bill to whoever has it**: its description, date, items, amounts, tax, tip and discount, the group's name, the names and colors of the people who are
+  in the group now, and who picked what. Not who paid or who's on the items, no balances, notes, comments, photos, other expenses or email addresses, and not who has an account.
+  All it can change is the picks, for anyone on that list, so they're only suggestions until someone in the group saves them. The first time someone picks, whoever made the link gets a
+  notification, if they have those on. At most 30 saves a minute go through one link.
+- The secret in that link is 128 random bits after a `#`, `/pick#<secret>`, so it's not in the server's logs, and chat apps that look for a preview only find a general text. A link that ended
+  looks the same as one that never existed. Like the invite code it's stored as it is, so that everyone in the group can copy it again. If it gets out, replace it, which keeps the picks, or turn it off.
 - **Archiving** a member revokes their access, and they can't come back by invite link until someone restores them.
   **Deleting** one (only possible with no history) leaves no record of them, so replace the link too if they shouldn't return.
   You can't remove yourself.
@@ -203,7 +213,7 @@ there is, and compares it with a new install; it works in databases of its own a
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Notifications are tested with a stand-in for the push services, so also check on a real
+phone, sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Notifications are tested with a stand-in for the push services, so also check on a real
 phone, on Android and on an iPhone from the installed app:
 
 - Turn them on, have someone else add an expense with you, and tap the notification while the app is closed and while it's open: it opens that expense.
@@ -265,6 +275,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
     `VAPID_` variables, see [Notifications](#notifications).
 11. [`015_itemized_splits.sql`](supabase/migrations/015_itemized_splits.sql) — splitting a bill by item. The version before this keeps working on it, but can't
     edit an expense that's split by item, so reload the app where it's still open.
+12. [`016_pick_links.sql`](supabase/migrations/016_pick_links.sql) — links for picking items. The version before this keeps working on it.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -362,11 +373,13 @@ src/lib/server/              Supabase clients, group access checks, invites, val
 src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
+src/app/pick/                links for picking items, without an account
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their items, comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
+src/app/api/groups/[groupId] state, expenses (with their items, link for picking, comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
 src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join
+src/app/api/picks/           open a link for picking, then save what someone had (no account needed)
 public/sw.js                 service worker: offline page, and showing notifications
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

@@ -23,7 +23,7 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 
 /** The stack can be up but unusable, for example after switching to a branch with other migrations. */
 async function checkSchema(stack: LocalStack) {
-  const res = await fetch(`${stack.apiUrl}/rest/v1/expense_items?select=id&limit=1`, {
+  const res = await fetch(`${stack.apiUrl}/rest/v1/pick_links?select=expense_id&limit=1`, {
     headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` },
   }).catch(() => null);
   if (!res?.ok)
