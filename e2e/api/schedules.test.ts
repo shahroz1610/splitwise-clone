@@ -206,6 +206,14 @@ describe("creating what's due", () => {
   });
 });
 
+/** Have the database refuse every expense with this description, until the returned function is called. */
+async function breakExpenses(description: string, code = "P0001") {
+  const name = `broken_${crypto.randomUUID().replaceAll("-", "")}`;
+  await sql.unsafe(`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''broken for a test'' using errcode = ''${code}''; end'`);
+  await sql.unsafe(`create trigger ${name} before insert on expenses for each row when (new.description = '${description}') execute function ${name}()`);
+  return () => sql.unsafe(`drop function ${name}() cascade`);
+}
+
 describe("one that can't be created", () => {
   const daily = () => new Client().send("GET", "/api/cron/daily", undefined, { authorization: `Bearer ${LOCAL_CRON_SECRET}` });
 
@@ -244,11 +252,7 @@ describe("one that can't be created", () => {
     const description = `Broken ${crypto.randomUUID()}`;
     const healthy = await group.addSchedule({ ...rent, date: utcDate(3) });
     const broken = await group.addSchedule({ ...withCleo, description, date: utcDate(3) });
-    const name = sql(`broken_${group.id.replaceAll("-", "")}`);
-    await sql`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''broken for a test''; end'`;
-    await sql.unsafe(
-      `create trigger broken before insert on expenses for each row when (new.description = '${description}') execute function broken_${group.id.replaceAll("-", "")}()`,
-    );
+    const repair = await breakExpenses(description);
     try {
       await Promise.all([healthy, broken].map((id) => age(id, 4)));
       const run = await daily();
@@ -260,7 +264,6 @@ describe("one that can't be created", () => {
       const before = await groupRows(group.id);
       const replies = await Promise.all([
         anna.send("PUT", group.path(`/schedules/${broken}`), schedule({ ...rent, description: "Other", date: null })),
-        anna.send("DELETE", group.path(`/schedules/${broken}`)),
         anna.send("PATCH", group.path(`/members/${p.Cleo}`), { archived: true }),
       ]);
       for (const { status, data } of replies) expect([status, data.error]).toEqual([503, expect.stringContaining("couldn't be added, so nothing was changed")]);
@@ -268,10 +271,58 @@ describe("one that can't be created", () => {
       // The other one isn't held up by it.
       await anna.must("PUT", group.path(`/schedules/${healthy}`), schedule({ ...rent, cents: 100, date: null }));
     } finally {
-      await sql`drop function ${name}() cascade`;
+      await repair();
     }
     await anna.must("DELETE", group.path(`/schedules/${broken}`));
     expect((await group.state()).expenses.filter((e) => e.schedule_id === broken)).toMatchObject([{ description, expense_date: utcDate(-1) }]);
+  });
+
+  test.serial("can be stopped all the same, but only after asking, and it says what's missing", async () => {
+    const { anna, group, rent, age, dates } = await flat();
+    const description = `Broken ${crypto.randomUUID()}`;
+    const [id, second] = await Array.fromAsync([1, 2], () => group.addSchedule({ ...rent, description, frequency: "weekly", date: utcDate(3) }));
+    const repair = await breakExpenses(description);
+    try {
+      await age(id, 24);
+      const before = await groupRows(group.id);
+      const refused = await anna.send("DELETE", group.path(`/schedules/${id}`));
+      expect([refused.status, refused.data]).toEqual([409, { code: "cannot_create", count: 4, error: "4 expenses that are due by now couldn't be added.", since: utcDate(-21) }]);
+      // Only a clear yes counts.
+      expect((await anna.send("DELETE", group.path(`/schedules/${id}`), { give_up: "yes" })).status).toBe(409);
+      expect(await groupRows(group.id)).toEqual(before);
+      await anna.must("DELETE", group.path(`/schedules/${id}`), { give_up: true });
+      const { schedules, activity } = await group.state();
+      expect(schedules.map((s) => s.id)).toEqual([second]);
+      expect(activity[0]).toMatchObject({
+        kind: "schedule_stopped",
+        message: expect.stringMatching(new RegExp(`^Stopped repeating “${description}”, although 4 expenses since \\d+ \\w+ \\d{4} couldn't be added$`)),
+      });
+      expect(await dates()).toEqual([]);
+    } finally {
+      await repair();
+    }
+    // Once it works again they're made, whatever someone agreed to before.
+    await age(second, 10);
+    await anna.must("DELETE", group.path(`/schedules/${second}`), { give_up: true });
+    expect(await dates()).toEqual([utcDate(-7), utcDate(0)]);
+    expect((await group.state()).activity[0].message).toBe(`Stopped repeating “${description}”`);
+  });
+
+  test.serial("for a reason that passes, such as a lock, doesn't offer to give up", async () => {
+    const { anna, group, rent, age } = await flat();
+    const description = `Broken ${crypto.randomUUID()}`;
+    const id = await group.addSchedule({ ...rent, description, date: utcDate(3) });
+    await age(id, 4);
+    const repair = await breakExpenses(description, "55P03");
+    try {
+      for (const body of [undefined, { give_up: true }]) {
+        const { status, data } = await anna.send("DELETE", group.path(`/schedules/${id}`), body);
+        expect([status, data.code]).toEqual([503, undefined]);
+      }
+      expect((await group.state()).schedules).toHaveLength(1);
+    } finally {
+      await repair();
+    }
   });
 });
 

@@ -7,6 +7,6 @@ type Ctx = RouteContext<"/api/groups/[groupId]/schedules/[id]">;
 export const PUT = mutation<Ctx>(async (body, ctx, viewer) => saveSchedule((await ctx.params).id, body, viewer));
 
 /** No more from now on. The expenses there are stay. */
-export const DELETE = mutation<Ctx>(async (_body, ctx, viewer) => {
-  await stopSchedule((await ctx.params).id, viewer);
+export const DELETE = mutation<Ctx>(async (body, ctx, viewer) => {
+  await stopSchedule((await ctx.params).id, body.give_up === true, viewer);
 });

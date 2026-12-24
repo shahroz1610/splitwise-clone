@@ -281,13 +281,10 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
     }
     for (const n of net) sums[n.column] += n.cents;
 
-    // One person paid all of it for one other.
-    const direct = type === "expense" && net.length === 2 && Math.abs(net[0].cents) === amount;
-    const payment = direct && isPayment(category);
-    // Not the category, which someone may have changed since, and not how a payment is described. Both are in the language of the account,
-    // which may be one whose word for payments isn't known, so this goes for everything that could be one.
+    const payment = type === "expense" && isPayment(category) && net.length === 2 && Math.abs(net[0].cents) === amount;
+    // Not the category, which someone may have changed since, and not how a payment is described, which is in the language of the account.
     const who = net.map((n) => [people[n.column], n.cents]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : Number(a[1]) - Number(b[1])));
-    const identity = JSON.stringify([row.date, direct ? null : description, cost, currency, who]);
+    const identity = JSON.stringify([row.date, payment ? null : description, cost, currency, who]);
     const number = (seen.get(identity) ?? 0) + 1;
     seen.set(identity, number);
     const long = row.description.length > 120;

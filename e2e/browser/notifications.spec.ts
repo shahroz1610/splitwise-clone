@@ -33,6 +33,8 @@ interface Scope {
   registration: ServiceWorkerRegistration;
   dispatchEvent(e: Event): void;
   ExtendableEvent: new (type: string) => Event;
+  clients: { openWindow(url: string): Promise<null> };
+  opened: string[];
   shown: { title: string; body?: string; url?: string }[];
 }
 
@@ -245,6 +247,36 @@ test("the service worker shows a message, and a tap opens the expense, but never
   await expect.poll(async () => (await shown()).length).toBe(1);
   await tap();
   await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Lamp");
+
+  // A page that's hidden and couldn't be focused leaves it to a new window.
+  const opened = () => worker.evaluate(() => (globalThis as unknown as Scope).opened);
+  await worker.evaluate(() => {
+    const scope = globalThis as unknown as Scope;
+    scope.opened = [];
+    scope.clients.openWindow = async (to) => {
+      scope.opened.push(String(to));
+      return null;
+    };
+  });
+  await page.goto(`/groups/${group.id}`);
+  await expect(page.getByRole("button", { name: /Lamp/ })).toBeVisible();
+  await page.evaluate(() => Object.defineProperty(document, "hidden", { configurable: true, value: true }));
+  await deliver(JSON.stringify({ title: "Flat", body: "x", url }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect.poll(opened).toEqual([url]);
+  await expect(page).toHaveURL(`/groups/${group.id}`);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // One that doesn't answer is taken there, without another window.
+  await page.addInitScript(() => navigator.serviceWorker.addEventListener("message", (e) => e.stopImmediatePropagation()));
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Lamp/ })).toBeVisible();
+  await deliver(JSON.stringify({ title: "Flat", body: "x", url }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Lamp");
+  expect(await opened()).toEqual([url]);
 
   // Something has to be shown for every message, also for one that can't be read.
   await deliver("not json");

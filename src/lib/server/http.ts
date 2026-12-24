@@ -13,7 +13,7 @@ export function json(data: unknown, status = 200) {
 
 /** Turn anything a handler threw into a JSON error response. */
 export function errorResponse(err: unknown) {
-  if (err instanceof HttpError) return json({ error: err.message }, err.status);
+  if (err instanceof HttpError) return json({ ...err.details, error: err.message }, err.status);
   console.error(err);
   return json({ error: err instanceof Error ? err.message : "Something went wrong." }, 500);
 }

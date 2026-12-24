@@ -21,6 +21,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   shows what's next, and is where to change or stop one. That's only ever about the ones still to come: expenses that are already there stay
   as they are, and can be changed or deleted one by one. If someone in it leaves the group, it's paused and says so until you choose who's in it
   now; the ones missed meanwhile aren't added later. What's due by now is always added before one is changed or stopped, or someone is removed.
+  If that keeps failing, you can still stop it: it then asks first, and Activity says what's missing.
 - **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
@@ -112,7 +113,10 @@ Payment. Files saved again by Excel, with semicolons, decimal commas or other da
 
 **Importing again.** Each row is remembered by its date, description, cost and what it changed for each name in the file. So the same row is never imported
 twice, even if you match people differently or deleted the expense here in the meantime, and two rows that are exactly alike both count. The description
-doesn't count where one person paid everything for one other, because payments are described in the language of the account.
+of a payment doesn't count, because it's in the language of the account.
+
+If the account's language was changed to one whose word for payments isn't [known here](src/lib/splitwise.ts), payments imported before come back as
+new expenses with the same effect. The preview points them out as rows that may be in the group already: leave them out.
 
 If something is changed on Splitwise after an import, or someone is renamed there, it's a new row. The preview says how many of the rows imported before
 are no longer in the file, and points out new ones that look like something the group already has: the same amount and people, or the same date, amount and
@@ -253,6 +257,16 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 9. [`013_splitwise_import.sql`](supabase/migrations/013_splitwise_import.sql) — importing from Splitwise.
 10. [`014_push_notifications.sql`](supabase/migrations/014_push_notifications.sql) — notifications and reminders. They stay off until you add the
     `VAPID_` variables, see [Notifications](#notifications).
+
+**Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
+
+```sql
+select has_table_privilege('postgres', 'auth.sessions', 'SELECT');
+select rolbypassrls from pg_roles where rolname = 'postgres';
+```
+
+Both have to be `true`, as they are on the local stack. If one isn't, 014 still runs, but its function `is_live_session` can't see any sign-ins. Then notifications can't be
+turned on or sent, so leave out the `VAPID_` variables, and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 

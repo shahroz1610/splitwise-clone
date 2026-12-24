@@ -11,6 +11,9 @@ const status = (user: User, device: Device) => user.must("POST", "/api/push", { 
 const endpoints = async (user: User) =>
   (await sql`select endpoint from push_subscriptions where user_id = ${await userId(user.email)} order by created_at`).map((r: { endpoint: string }) => r.endpoint);
 
+/** Which sign-in someone's token is from. */
+const sessionId = (user: User): string => JSON.parse(Buffer.from(readSession(user).data.access_token.split(".")[1], "base64url").toString()).session_id;
+
 /** Anna, Ben and Cleo in a group, each with a device, and Dan, who hasn't joined. */
 async function flat() {
   const [anna, ben, cleo] = await Promise.all(["Anna", "Ben", "Cleo"].map(newUser));
@@ -275,6 +278,17 @@ describe("devices", () => {
     expect(await reached()).toEqual({ phone: false, laptop: false });
   });
 
+  test("signing out on all devices from one whose own sign-in has ended says that it didn't work", async () => {
+    const { phone, laptop, on, signedIn } = await twoDevices();
+    const other = readSession(laptop).data;
+    await sql`delete from auth.sessions where id = ${sessionId(phone)}`;
+    const reply = await phone.send("POST", "/auth/signout", { endpoint: on.phone.endpoint, everywhere: true });
+    expect(reply.data).toEqual({ ok: false, warning: expect.stringContaining("your other devices couldn't be signed out") });
+    expect(await signedIn(phone)).toBe(false);
+    expect(await endpoints(laptop)).toEqual([]);
+    expect((await refresh(other)).status).toBe(200);
+  });
+
   test("a new password ends the notifications of the other devices", async () => {
     const { phone, laptop, on, reached } = await twoDevices();
     const copy = readSession(laptop).data;
@@ -309,13 +323,12 @@ describe("devices", () => {
     const anna = await newUser("Anna");
     const copy = new Client();
     for (const [name, value] of anna.cookies) copy.cookies.set(name, value);
-    const token = readSession(anna).data.access_token;
+    const session_id = sessionId(anna);
     const [device, other] = [new Device(), new Device()];
     await turnOn(anna, other);
     await anna.must("POST", "/auth/signout");
     // Signing out turned off what belonged to it. This is as if that had failed.
     expect(await endpoints(anna)).toEqual([]);
-    const { session_id } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
     await sql`insert into push_subscriptions (endpoint, user_id, session_id, p256dh, auth) values (${other.endpoint}, ${await userId(anna.email)}, ${session_id}, 'x', 'x')`;
     // The token itself is good until it expires.
     expect((await copy.send("GET", "/api/groups")).status).toBe(200);
@@ -326,8 +339,7 @@ describe("devices", () => {
 
   test("a sign-out that can't end the session says so, and still signs out here", async () => {
     const { phone, on, reached } = await twoDevices();
-    const copy = readSession(phone).data;
-    const id = JSON.parse(Buffer.from(copy.access_token.split(".")[1], "base64url").toString()).session_id as string;
+    const id = sessionId(phone);
     const name = `keep_${id.replaceAll("-", "")}`;
     await sql.unsafe(`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''kept for a test''; end'`);
     await sql.unsafe(`create trigger ${name} before delete on auth.sessions for each row when (old.id = '${id}') execute function ${name}()`);

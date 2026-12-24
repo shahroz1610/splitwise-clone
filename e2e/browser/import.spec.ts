@@ -74,3 +74,23 @@ test("look at a file from Splitwise, say who is who, import it, and import it ag
   await expect(stat(page, "Your balance")).toHaveText("+€35.00");
   await expect(page.getByRole("button", { name: /Dinner, by the sea/ })).toBeVisible();
 });
+
+test("every row that may be there already can be left out by itself, however many there are", async ({ page }) => {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "Trip", currency: "EUR", people: ["Ben"] });
+  const csv = (what: string) =>
+    `Date,Description,Category,Cost,Currency,Anna,Ben\n\n${Array.from({ length: 130 }, (_, n) => `2026-07-04,${what} ${n},General,30.00,EUR,15.00,-15.00\n`).join("")}`;
+  await anna.must("POST", group.path("/import"), { csv: csv("Old"), people: [{ member_id: group.people.Anna }, { member_id: group.people.Ben }] });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}#settings`);
+  await page.getByLabel("File from Splitwise").setInputFiles(upload(csv("New")));
+  const dialog = page.getByRole("dialog", { name: "Import from Splitwise" });
+  await dialog.getByText("130 rows may be in the group already").click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(100);
+  await dialog.getByRole("button", { name: "Show more (30 left)" }).first().click();
+  await dialog.getByRole("checkbox", { name: "Import New 129" }).uncheck();
+  await dialog.getByRole("button", { name: "Import 129 rows" }).click();
+  await expect(page.getByText("Imported 129 expenses and 0 payments.")).toBeVisible();
+  const names = (await group.state()).expenses.map((e) => e.description);
+  expect([names.length, names.includes("New 128"), names.includes("New 129")]).toEqual([259, true, false]);
+});

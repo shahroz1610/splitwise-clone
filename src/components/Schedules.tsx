@@ -3,6 +3,7 @@
 import { ChevronDown, Pencil, Repeat, Square } from "lucide-react";
 import { useState } from "react";
 import { categoryIcon } from "@/lib/categories";
+import { ApiError } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Schedule } from "@/lib/types";
 import { useGroup } from "./store";
@@ -42,6 +43,8 @@ export function SchedulesCard() {
 function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   const { category, fmt, api, setDialog } = useGroup();
   const [confirming, setConfirming] = useState(false);
+  /** The expenses that are due but can't be added. Someone has to agree to do without them. */
+  const [missing, setMissing] = useState<{ count: number; since: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cat = category(s.category);
@@ -51,9 +54,10 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
     setBusy(true);
     setError(null);
     try {
-      await api("DELETE", `/schedules/${s.id}`);
+      await api("DELETE", `/schedules/${s.id}`, missing ? { give_up: true } : undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not stop it.");
+      if (err instanceof ApiError && err.details.code === "cannot_create") setMissing({ count: Number(err.details.count), since: String(err.details.since) });
+      else setError(err instanceof Error ? err.message : "Could not stop it.");
       setBusy(false);
     }
   }
@@ -105,12 +109,24 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
       )}
       {confirming && (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="mr-auto text-xs text-muted">No more after this. The expenses that are already there stay.</span>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+          <span className={cx("mr-auto text-xs", missing ? "text-owe" : "text-muted")}>
+            {missing
+              ? `${missing.count === 1 ? `The expense of ${formatDate(missing.since)}` : `${missing.count} expenses since ${formatDate(missing.since)}`} couldn't be added. If you stop it anyway, you have to add ${missing.count === 1 ? "it" : "them"} by hand.`
+              : "No more after this. The expenses that are already there stay."}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setConfirming(false);
+              setMissing(null);
+            }}
+            disabled={busy}
+          >
             Keep
           </Button>
           <Button size="sm" variant="danger" onClick={stop} disabled={busy}>
-            Stop
+            {missing ? "Stop anyway" : "Stop"}
           </Button>
         </div>
       )}

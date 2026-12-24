@@ -1,4 +1,4 @@
-import { expect, openTab, signInAs, stat, test } from "../support/browser";
+import { expect, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
 import { newGroup, newUser, utcDate } from "../support/fixtures";
 
 test("make an expense repeat, change what comes next, and stop it", async ({ page }) => {
@@ -83,4 +83,38 @@ test("one from an earlier day adds the missed ones straight away", async ({ page
   await signInAs(page, anna);
   await page.goto("/");
   await expect(page.getByRole("link", { name: /Flat/ })).toContainText("€30.00");
+});
+
+test.describe("when what's due can't be added", () => {
+  test.use(INTERCEPT);
+
+  test("stopping asks first, with the number, and never gives up by itself", async ({ page }) => {
+    const anna = await newUser("Anna");
+    const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
+    const { Anna, Ben } = group.people;
+    await group.addSchedule({ paidBy: Anna, among: [Anna, Ben], description: "Rent", date: utcDate(10) });
+    const sent: unknown[] = [];
+    // The database can't be made to fail from here; the API tests do that.
+    await page.route("**/schedules/*", async (route) => {
+      const body = route.request().postDataJSON();
+      sent.push(body);
+      if (body.give_up) return route.continue();
+      await route.fulfill({ status: 409, json: { error: "x", code: "cannot_create", count: 3, since: "2026-01-05" } });
+    });
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}`);
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: /Repeating expenses/ }).click();
+    const stop = main.getByRole("button", { name: "Stop repeating Rent" });
+    await stop.click();
+    await main.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(main.getByText("3 expenses since Jan 5, 2026 couldn't be added. If you stop it anyway, you have to add them by hand.")).toBeVisible();
+    // Keeping it forgets the question.
+    await main.getByRole("button", { name: "Keep" }).click();
+    await stop.click();
+    await main.getByRole("button", { name: "Stop", exact: true }).click();
+    await main.getByRole("button", { name: "Stop anyway" }).click();
+    await expect(main.getByText(/Repeating expenses/)).toHaveCount(0);
+    expect(sent).toEqual([{}, {}, { give_up: true }]);
+  });
 });

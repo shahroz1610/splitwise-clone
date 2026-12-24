@@ -56,6 +56,11 @@ export async function getUser(): Promise<AuthUser | null> {
   };
 }
 
+/** Whether someone's sign-in is still going. After signing out, here or everywhere, a copy of the token stays valid for a while. */
+export async function isLiveSession({ id, session_id }: AuthUser): Promise<boolean> {
+  return isUuid(session_id) && (check(await db().rpc("is_live_session", { p_user_id: id, p_session_id: session_id })) as boolean);
+}
+
 /** The part of the user the browser may see: everything except the ids. */
 export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
   return { email, name, avatar_url };

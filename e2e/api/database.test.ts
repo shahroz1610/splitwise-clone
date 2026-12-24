@@ -296,6 +296,7 @@ describe("only the server's role gets in", () => {
       "local_date",
       "member_net",
       "members_with_history",
+      "missing_occurrences",
       "my_groups",
       "next_occurrence",
       "occurrence_date",

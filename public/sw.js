@@ -94,20 +94,28 @@ self.addEventListener("notificationclick", (event) => {
 async function openPage(url) {
   const [open] = await self.clients.matchAll({ type: "window" });
   if (open) {
-    // Focus first: that's only allowed right after the tap.
-    await open.focus().catch(() => {});
-    if (await handOver(open, url)) return;
+    // Focus first: that's only allowed right after the tap, and a tap may allow only one of focusing and opening a window.
+    const focused = await open.focus().then(
+      () => true,
+      () => false,
+    );
+    const answer = await handOver(open, { open: url, focused });
+    if (answer === true) return;
+    if (answer === undefined && (await open.navigate(url).catch(() => null))) return;
   }
   await self.clients.openWindow(url);
 }
 
-/** Have the page open it, because only that knows whether something there isn't saved yet. False if it doesn't answer. */
-function handOver(client, url) {
+/**
+ * Have the page open it, because only that knows whether something there isn't saved yet. False if it's hidden, so that nobody would see it,
+ * and undefined if it doesn't answer.
+ */
+function handOver(client, message) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => resolve(true);
-    setTimeout(() => resolve(false), 3000);
-    client.postMessage({ open: url }, [port2]);
+    port1.onmessage = ({ data }) => resolve(data);
+    setTimeout(resolve, 3000);
+    client.postMessage(message, [port2]);
   });
 }
 

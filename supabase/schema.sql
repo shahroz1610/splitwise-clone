@@ -865,6 +865,19 @@ as $$
    where s.id = p_id;
 $$;
 
+-- How many occurrences of a schedule should be there by now but aren't, and since when.
+create or replace function missing_occurrences(p_schedule schedules, out p_count int, out p_since date)
+language sql
+stable
+as $$
+  select count(*)::int, min(due.d)
+    from (select occurrence_date(p_schedule.start_date, p_schedule.frequency, n) as d
+            from generate_series(p_schedule.next_number,
+                                 next_occurrence(p_schedule.start_date, p_schedule.frequency,
+                                                 least(local_date(p_schedule.time_zone, now()), p_schedule.end_date) + 1) - 1) as n) as due
+   where not exists (select 1 from expenses e where e.schedule_id = p_schedule.id and e.occurrence_date = due.d);
+$$;
+
 -- Stop a change to a schedule that would lose occurrences which should be there by now. Not while it's paused: those are left
 -- out anyway. With p_skipped that has to have happened too, for when it's about to go on.
 create or replace function require_created(p_schedule schedules, p_skipped boolean default false)
@@ -874,14 +887,15 @@ stable
 as $$
 begin
   if schedule_is_due(p_schedule, now()) and (p_skipped or schedule_problem(p_schedule.id) is null) then
-    raise exception 'Some occurrences of “%” still have to be created', p_schedule.description using errcode = 'DUE01';
+    raise exception 'Some occurrences of “%” still have to be created', p_schedule.description
+      using errcode = 'DUE01', detail = (select row_to_json(m) from missing_occurrences(p_schedule) as m);
   end if;
 end;
 $$;
 
 -- Create the expenses that are due in a group, each together with its activity entry. Several calls at once wait for each other here, so
 -- that each occurrence is only created once; that's also what the unique key on expenses is for. At most 60 at a time: with `more` there
--- are others, and the next call goes on from there. `created` has the new ids, and `failed` the error for each schedule that had one: it
+-- are others, and the next call goes on from there. `created` has the new ids, and `failed` the error for each schedule that had one, with its code: it
 -- keeps its occurrences for later, and the other schedules go on. While a schedule is paused its occurrences are skipped, so that they don't all come at once later.
 create or replace function create_due_expenses(p_group_id uuid, p_now timestamptz default now())
 returns jsonb
@@ -943,7 +957,7 @@ begin
       -- The database has undone what this call did for this one.
       v_done := v_done_before;
       v_created := v_created_before;
-      v_failed := v_failed || jsonb_build_object(v_schedule.id, sqlerrm);
+      v_failed := v_failed || jsonb_build_object(v_schedule.id, jsonb_build_object('code', sqlstate, 'message', sqlerrm));
     end;
   end loop;
   return jsonb_build_object('created', to_jsonb(v_created), 'failed', v_failed, 'more', exists (
@@ -1033,25 +1047,36 @@ end;
 $$;
 
 -- Stop a schedule for good, together with its activity entry. The expenses made from it stay. Returns false if the group doesn't have it,
--- or it's already stopped.
-create or replace function stop_schedule(p_group_id uuid, p_id uuid, p_actor_name text)
+-- or it's already stopped. What's due has to be created first, unless p_give_up says to leave it out because that doesn't work. Then the
+-- activity entry says what's missing.
+create or replace function stop_schedule(p_group_id uuid, p_id uuid, p_actor_name text, p_give_up boolean default false)
 returns boolean
 language plpgsql
 as $$
 declare
   v_schedule schedules;
+  v_count int := 0;
+  v_since date;
 begin
   select * into v_schedule from schedules where group_id = p_group_id and id = p_id and stopped_at is null for update;
   if v_schedule.id is null then
     return false;
   end if;
-  perform require_created(v_schedule);
+  if not p_give_up then
+    perform require_created(v_schedule);
+  elsif schedule_is_due(v_schedule, now()) and schedule_problem(p_id) is null then
+    select p_count, p_since into v_count, v_since from missing_occurrences(v_schedule);
+  end if;
   update schedules set stopped_at = now() where id = p_id;
   -- Not needed any more, and they'd keep people from being deleted.
   delete from schedule_payers where schedule_id = p_id;
   delete from schedule_splits where schedule_id = p_id;
   insert into activity (group_id, kind, message, actor_name)
-  values (p_group_id, 'schedule_stopped', 'Stopped repeating “' || v_schedule.description || '”', p_actor_name);
+  values (p_group_id, 'schedule_stopped', 'Stopped repeating “' || v_schedule.description || '”'
+            || case v_count when 0 then ''
+                            when 1 then ', although the expense of ' || to_char(v_since, 'FMDD Mon YYYY') || ' couldn''t be added'
+                            else ', although ' || v_count || ' expenses since ' || to_char(v_since, 'FMDD Mon YYYY') || ' couldn''t be added' end,
+          p_actor_name);
   return true;
 end;
 $$;
@@ -1308,7 +1333,8 @@ revoke execute on function next_occurrence(date, text, date) from public, anon, 
 revoke execute on function member_net(uuid, uuid) from public, anon, authenticated;
 revoke execute on function require_created(schedules, boolean) from public, anon, authenticated;
 revoke execute on function set_archived(uuid, uuid, boolean) from public, anon, authenticated;
-revoke execute on function stop_schedule(uuid, uuid, text) from public, anon, authenticated;
+revoke execute on function missing_occurrences(schedules) from public, anon, authenticated;
+revoke execute on function stop_schedule(uuid, uuid, text, boolean) from public, anon, authenticated;
 revoke execute on function list_schedules(uuid) from public, anon, authenticated;
 grant execute on function occurrence_date(date, text, int) to service_role;
 grant execute on function schedule_is_due(schedules, timestamptz) to service_role;
@@ -1322,7 +1348,8 @@ grant execute on function next_occurrence(date, text, date) to service_role;
 grant execute on function member_net(uuid, uuid) to service_role;
 grant execute on function require_created(schedules, boolean) to service_role;
 grant execute on function set_archived(uuid, uuid, boolean) to service_role;
-grant execute on function stop_schedule(uuid, uuid, text) to service_role;
+grant execute on function missing_occurrences(schedules) to service_role;
+grant execute on function stop_schedule(uuid, uuid, text, boolean) to service_role;
 grant execute on function list_schedules(uuid) to service_role;
 revoke execute on function imported_rows(uuid) from public, anon, authenticated;
 revoke execute on function import_splitwise(uuid, text, jsonb, jsonb, text) from public, anon, authenticated;

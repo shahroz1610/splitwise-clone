@@ -235,6 +235,13 @@ describe("the key of a row", () => {
     expect(keys(more)).toEqual(keys(file(DINNER, "2026-07-05,Ben paid Anna,Payment,5.00,EUR,-5.00,5.00,0.00")));
   });
 
+  test("tells two things apart that one person paid for the same other one, in any order", () => {
+    const [taxi, coffee] = ["Taxi", "Coffee"].map((what) => `2026-07-05,${what},General,5.00,EUR,5.00,-5.00,0.00`);
+    const [taxiKey] = keys(file(taxi));
+    expect(keys(file(coffee, taxi))[1]).toBe(taxiKey);
+    expect(keys(file(coffee))).not.toContain(taxiKey);
+  });
+
   test("is another one if anything that matters differs", () => {
     const all = [
       DINNER,
@@ -244,15 +251,6 @@ describe("the key of a row", () => {
       DINNER.replace("20.00,-10.00,-10.00", "-10.00,20.00,-10.00"),
     ];
     expect(new Set(all.map((row) => keys(file(row))[0])).size).toBe(5);
-  });
-
-  test("of a payment is the same in a language that isn't known", () => {
-    const paid = "2026-07-05,Ben paid Anna,Payment,5.00,EUR,-5.00,5.00,0.00";
-    const [known, unknown] = [paid, paid.replace("Ben paid Anna,Payment", "Ben fizetett,Kifizetés")].map((row) => parse(file(row)).rows[0]);
-    expect([known.type, unknown.type]).toEqual(["payment", "expense"]);
-    expect(unknown.key).toBe(known.key);
-    // Two on one day still count both.
-    expect(new Set(keys(file(paid, paid.replace("Ben paid Anna,Payment", "Taxi,Taxi")))).size).toBe(2);
   });
 });
 

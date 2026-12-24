@@ -14,7 +14,7 @@ interface Due {
   /** Ids of the new expenses. */
   created: string[];
   /** By schedule, why none could be made from it. */
-  failed: Record<string, string>;
+  failed: Record<string, { code: string; message: string }>;
   /** There was too much for one go. */
   more: boolean;
 }
@@ -22,7 +22,7 @@ interface Due {
 /** Create the expenses that repeat and are due, see create_due_expenses in the database. `added` is a schedule someone just saved. */
 export async function createDueExpenses(groupId: string, added?: { id: string; by: string }): Promise<Due> {
   const due = check(await timed("create_due_expenses rpc", db().rpc("create_due_expenses", { p_group_id: groupId }))) as Due;
-  for (const [id, error] of Object.entries(due.failed)) console.error(`creating expenses from schedule ${id} failed: ${error}`);
+  for (const [id, { code, message }] of Object.entries(due.failed)) console.error(`creating expenses from schedule ${id} failed: ${code} ${message}`);
   expensesRepeated(groupId, due.created, added);
   return due;
 }
@@ -41,22 +41,30 @@ const STILL_DUE = "DUE01";
 /** How long to go on creating what's due before a change. */
 const CATCH_UP_LIMIT = 20_000;
 
+/** What was due before a change couldn't be created. */
+class StillDue extends HttpError {
+  constructor(
+    /** What went wrong the last time that was tried. Empty if there was no answer. */
+    readonly failed: Due["failed"],
+    /** From the database: which occurrences of the schedule it's about are missing. */
+    readonly missing: string,
+  ) {
+    super(503, "Some repeating expenses that are due by now couldn't be added, so nothing was changed. Try again in a few minutes.");
+  }
+}
+
 /** Make a change that must not lose what's due by now. All of that is created first, and if it can't be, the change isn't made. */
-export async function afterDue<T extends { error: { code: string } | null }>(viewer: Viewer, change: () => PromiseLike<T>): Promise<T> {
+export async function afterDue<T extends { error: { code: string; details: string } | null }>(viewer: Viewer, change: () => PromiseLike<T>): Promise<T> {
   await catchUp(viewer);
   const deadline = Date.now() + CATCH_UP_LIMIT;
-  for (let more = true; ; ) {
+  for (let more = true, failed: Due["failed"] = {}; ; ) {
     const result = await change();
     if (result.error?.code !== STILL_DUE) return result;
-    if (!more || Date.now() > deadline)
-      throw new HttpError(503, "Some repeating expenses that are due by now couldn't be added, so nothing was changed. Try again in a few minutes.");
-    more = await createDueExpenses(viewer.group.id).then(
-      (due) => due.more,
-      (err) => {
-        console.error("creating repeating expenses failed", err);
-        return false;
-      },
-    );
+    if (!more || Date.now() > deadline) throw new StillDue(failed, result.error.details);
+    ({ more, failed } = await createDueExpenses(viewer.group.id).catch((err) => {
+      console.error("creating repeating expenses failed", err);
+      return { more: false, failed: {} };
+    }));
   }
 }
 
@@ -133,9 +141,25 @@ export async function saveSchedule(id: string | null, body: Record<string, unkno
   return { id: saved };
 }
 
-export async function stopSchedule(id: string, viewer: Viewer) {
+/** Errors of Postgres that pass: a lost connection, a deadlock, too much to do, a lock or time limit, a restart, a disk. */
+const PASSES = /^(08|40|53|55|57|58)/;
+
+/**
+ * Stop a schedule. If what's due from it can't be created, and trying again won't help, someone can `giveUp` on that: otherwise it could never
+ * be stopped. They're only asked after it has failed, and it's tried again before their answer counts.
+ */
+export async function stopSchedule(id: string, giveUp: boolean, viewer: Viewer) {
+  if (!isUuid(id)) throw new HttpError(404, "Repeating expense not found.");
   const { group, member } = viewer;
-  const stopped = isUuid(id) && check(await afterDue(viewer, () => db().rpc("stop_schedule", { p_group_id: group.id, p_id: id, p_actor_name: member.name })));
+  const stop = (p_give_up: boolean) => db().rpc("stop_schedule", { p_group_id: group.id, p_id: id, p_actor_name: member.name, p_give_up });
+  const result = await afterDue(viewer, () => stop(false)).catch((err) => {
+    if (!(err instanceof StillDue) || !err.failed[id] || PASSES.test(err.failed[id].code)) throw err;
+    if (giveUp) return stop(true);
+    const { p_count: count, p_since: since } = JSON.parse(err.missing) as { p_count: number; p_since: string };
+    const what = count === 1 ? "An expense that's due by now" : `${count} expenses that are due by now`;
+    throw new HttpError(409, `${what} couldn't be added.`, { code: "cannot_create", count, since });
+  });
+  const stopped = check(result) as boolean;
   if (!stopped) throw new HttpError(404, "Repeating expense not found.");
 }
 

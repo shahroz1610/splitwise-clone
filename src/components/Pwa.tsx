@@ -40,8 +40,10 @@ export function OpenFromNotification() {
     };
     const onMessage = async ({ data, ports }: MessageEvent) => {
       if (typeof data?.open !== "string") return;
-      ports[0]?.postMessage("got it");
-      // A page that isn't shown can't ask anything.
+      const takes = !document.hidden || data.focused === true;
+      ports[0]?.postMessage(takes);
+      if (!takes) return;
+      // It can only ask once it's shown.
       if (document.hidden) await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
       if (hasUnsaved(typed) && !window.confirm("Open what the notification is about? What you haven't saved here will be lost.")) return;
       window.location.assign(data.open);

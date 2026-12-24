@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { memberStats } from "../../src/lib/balances";
 import type { ImportPreview } from "../../src/lib/types";
 import { groupRows, sql, untilWaitingFor } from "../support/database";
-import { expense, newGroup, newUser } from "../support/fixtures";
+import { expense, type Group, newGroup, newUser } from "../support/fixtures";
 
 const HEAD = "Date,Description,Category,Cost,Currency,Anna B.,Ben,Cleo\n\n";
 const DINNER = "2026-07-04,Dinner,Dining out,30.00,EUR,20.00,-10.00,-10.00\n";
@@ -157,6 +157,47 @@ describe("importing again", () => {
   });
 });
 
+describe("what one person paid for one other, with something else like it on the same day", () => {
+  const [TAXI, COFFEE] = ["Taxi", "Coffee"].map((what) => `2026-07-05,${what},General,5.00,EUR,5.00,-5.00,0.00\n`);
+  const there = async (group: Group) => (await group.state()).expenses.map((e) => e.description).toSorted();
+
+  test("a new one that comes first in the file is the one that's added", async () => {
+    const { group, load, preview } = await trip();
+    await load(HEAD + TAXI);
+    expect((await preview(HEAD + COFFEE + TAXI)).rows.map((r) => r.description)).toEqual(["Coffee"]);
+    await load(HEAD + COFFEE + TAXI);
+    expect(await there(group)).toEqual(["Coffee", "Taxi"]);
+  });
+
+  test("a file with only the new one adds it", async () => {
+    const { group, load } = await trip();
+    await load(HEAD + TAXI);
+    await load(HEAD + COFFEE);
+    expect(await there(group)).toEqual(["Coffee", "Taxi"]);
+  });
+
+  test("it's added too if the other one was deleted here", async () => {
+    const { anna, group, load } = await trip();
+    await load(HEAD + TAXI);
+    await anna.must("DELETE", group.path(`/expenses/${(await group.state()).expenses[0].id}`));
+    await load(HEAD + COFFEE);
+    expect(await there(group)).toEqual(["Coffee"]);
+    await load(HEAD + COFFEE + TAXI);
+    expect(await there(group)).toEqual(["Coffee"]);
+  });
+
+  test("payments that come back as expenses, in a language whose word for them isn't known, are pointed out", async () => {
+    const { load, preview } = await trip();
+    // Two on one day, and one the other way round.
+    const back = PAID.replace("-5.00,5.00", "5.00,-5.00");
+    expect((await load(HEAD + PAID + PAID + back)).data).toEqual({ expenses: 0, payments: 3 });
+    const other = (HEAD + PAID + PAID + back).replaceAll("Ben paid Anna,Payment", "Ben fizetett,Kifizetés");
+    const seen = await preview(other);
+    expect(seen.rows.map((r) => [r.type, r.similar])).toEqual(Array(3).fill(["expense", true]));
+    expect(seen.missing.count).toBe(3);
+  });
+});
+
 describe("rows that may be there already", () => {
   const rent = (month: string) => `2026-${month}-01,Rent,Rent,900.00,EUR,450.00,-450.00,0.00\n`;
 
@@ -300,4 +341,17 @@ test("3,000 rows are quick, and right", async () => {
   expect((await load(HEAD + rows)).data).toEqual({ expenses: 2700, payments: 300 });
   expect(performance.now() - started).toBeLessThan(10_000);
   expect(await balances()).toEqual({ Anna: 2700 * 2000 - 300 * 500, Ben: 300 * 500 - 2700 * 1000, Cleo: -2700 * 1000 });
+}, 60_000);
+
+test("5,000 rows that are like 5,000 others are found quickly, or found not to be the same people", async () => {
+  const { load, preview } = await trip();
+  await load(HEAD + DINNER.repeat(5000));
+  const seen = async (row: string) => {
+    const started = performance.now();
+    const { rows } = await preview(HEAD + row.repeat(5000));
+    expect(performance.now() - started).toBeLessThan(5000);
+    return rows.filter((r) => r.similar).length;
+  };
+  expect(await seen(DINNER.replace("Dinner", "Supper"))).toBe(5000);
+  expect(await seen(DINNER.replace("Dinner", "Supper").replace("20.00,-10.00", "-10.00,20.00"))).toBe(0);
 }, 60_000);

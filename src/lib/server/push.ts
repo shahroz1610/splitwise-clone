@@ -1,10 +1,9 @@
 import "server-only";
 import { generateRequestDetails } from "web-push";
-import type { AuthUser } from "./auth";
+import { type AuthUser, isLiveSession } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
 import { arePushKeys, isPushEndpoint } from "./push-address";
-import { isUuid } from "./rows";
 import { db } from "./supabase";
 
 /** How long to wait for a push service. */
@@ -37,10 +36,9 @@ function requireKeys(): Vapid {
   return keys;
 }
 
-/** Someone who signed out, here or everywhere, can have a copy of the token that's still valid for a while. It's no good for notifications. */
-async function requireLiveSession({ id, session_id }: AuthUser) {
-  const live = isUuid(session_id) && (check(await db().rpc("is_live_session", { p_user_id: id, p_session_id: session_id })) as boolean);
-  if (!live) throw new HttpError(401, "Sign in to continue.");
+/** A copy of the token of someone who signed out is no good for notifications. */
+async function requireLiveSession(user: AuthUser) {
+  if (!(await isLiveSession(user))) throw new HttpError(401, "Sign in to continue.");
 }
 
 /**

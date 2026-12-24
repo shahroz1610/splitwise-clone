@@ -67,7 +67,8 @@ function existing({ expenses, payments }: Awaited<ReturnType<typeof loadLedger>>
 /**
  * The lines of rows that may be something the group has: someone may have typed it in, or changed or renamed something on Splitwise, which
  * makes it another row. Either the date, amount and description are the same, or the amount and what it changes for people. Of several rows
- * of the second kind, such as the rent of each month, it's only the one with the closest date. `people` is who a column probably is.
+ * of the second kind, such as the rent of each month, it's only the one with the closest date, and another one for each
+ * thing the group has. `people` is who a column probably is.
  */
 function findSimilar(rows: ImportedRow[], others: Existing[], people: (string | null)[]): Set<number> {
   const text = (r: ImportedRow | Existing) => JSON.stringify([r.type, r.date, r.cents, r.type === "payment" ? "" : r.description.toLowerCase()]);
@@ -81,15 +82,19 @@ function findSimilar(rows: ImportedRow[], others: Existing[], people: (string | 
       r.net.map((n) => n.cents),
     ),
   );
+  const day = new Map(rows.map((r) => [r, Date.parse(r.date)]));
+  const taken = new Set<ImportedRow>();
   for (const e of others) {
-    const days = (r: ImportedRow) => Math.abs(Date.parse(r.date) - Date.parse(e.date));
+    const date = Date.parse(e.date);
     let closest: ImportedRow | null = null;
+    let distance = Number.POSITIVE_INFINITY;
     for (const r of byShape.get(shape(e.cents, [...e.net.values()])) ?? []) {
-      const fits = r.net.every((n) => !people[n.column] || e.net.get(people[n.column]!) === n.cents);
-      if (fits && (!closest || days(r) < days(closest))) closest = r;
+      const d = Math.abs(day.get(r)! - date);
+      if (d < distance && !taken.has(r) && r.net.every((n) => !people[n.column] || e.net.get(people[n.column]!) === n.cents)) [closest, distance] = [r, d];
     }
-    if (closest) similar.add(closest.line);
+    if (closest) taken.add(closest);
   }
+  for (const r of taken) similar.add(r.line);
   return similar;
 }
 
@@ -172,7 +177,8 @@ export async function importFile(body: Record<string, unknown>, viewer: Viewer):
   const leaveOut = body.leave_out ?? [];
   const lines = new Set<unknown>(file.rows.map((r) => r.line));
   if (!Array.isArray(leaveOut) || !leaveOut.every((line) => lines.has(line))) throw new HttpError(400, "The rows to leave out aren't in this file. Open it again.");
-  const fresh = file.rows.filter((r) => !imported.has(r.hash) && !leaveOut.includes(r.line));
+  const left = new Set(leaveOut);
+  const fresh = file.rows.filter((r) => !imported.has(r.hash) && !left.has(r.line));
   if (fresh.length === 0) return { expenses: 0, payments: 0 };
   const { ids, added } = readPeople(body.people, file, usedColumns(fresh), viewer);
   const parts = (list: { column: number; cents: number }[]) => list.map((p) => ({ member_id: ids.get(p.column)!, cents: p.cents }));

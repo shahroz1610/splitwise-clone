@@ -1,4 +1,4 @@
-import { authClient, getUser } from "@/lib/server/auth";
+import { authClient, getUser, isLiveSession } from "@/lib/server/auth";
 import { json, readBody } from "@/lib/server/http";
 import { unsubscribe, unsubscribeAccount } from "@/lib/server/push";
 
@@ -14,7 +14,9 @@ export async function POST(req: Request) {
   for (const r of off) if (r.status === "rejected") console.error("turning off notifications failed", r.reason);
 
   const supabase = await authClient();
-  const { error } = await supabase.auth.signOut({ scope: all ? "global" : "local" });
+  // With a sign-in that has ended the Auth server ends no others, and the library takes that answer for success.
+  const live = !all || (user && (await isLiveSession(user).catch(() => false)));
+  const { error } = live ? await supabase.auth.signOut({ scope: all ? "global" : "local" }) : { error: "this one has ended already" };
   if (!error) return json({ ok: true });
   console.error("ending the session failed", error);
   // Whatever happened there, nobody stays signed in here. With "local" the cookies are already gone.

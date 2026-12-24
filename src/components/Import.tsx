@@ -10,7 +10,7 @@ import { Button, Card, cx, ErrorText, formatDate, Input, Modal, Select } from ".
 
 /** The choice to add someone new. Not an id. */
 const NEW = "new";
-/** How many rows a list shows. With thousands the page gets slow, and nobody reads them. */
+/** How many rows a list shows at first, and how many more each time. With thousands the page gets slow. */
 const SHOWN = 100;
 
 interface Opened {
@@ -338,13 +338,18 @@ function List<T>({
   row: (r: T, i: number) => ReactNode;
   footer?: ReactNode;
 }) {
+  const [shown, setShown] = useState(SHOWN);
   return (
     <details className="rounded-lg border border-border text-sm">
       <summary className={cx("cursor-pointer px-3 py-2.5 font-medium", warning && "text-owe")}>{title}</summary>
       <div className="space-y-2 px-3 pb-3">
         {children && <p className="text-xs text-muted">{children}</p>}
-        <ul className="max-h-72 divide-y divide-border overflow-y-auto">{rows.slice(0, SHOWN).map(row)}</ul>
-        {rows.length > SHOWN && <p className="text-xs text-muted">And {(rows.length - SHOWN).toLocaleString()} more.</p>}
+        <ul className="max-h-72 divide-y divide-border overflow-y-auto">{rows.slice(0, shown).map(row)}</ul>
+        {rows.length > shown && (
+          <Button size="sm" variant="ghost" onClick={() => setShown(shown + SHOWN)}>
+            Show more ({(rows.length - shown).toLocaleString()} left)
+          </Button>
+        )}
         {footer}
       </div>
     </details>

@@ -4,6 +4,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** What else the server said, such as a code. */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -21,7 +23,7 @@ export async function request<T = unknown>(method: string, path: string, body?: 
       (body instanceof Blob ? { headers: { "content-type": body.type }, body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? "Something went wrong.");
+  if (!res.ok) throw new ApiError(res.status, data.error ?? "Something went wrong.", data);
   return data as T;
 }
 
