@@ -13,9 +13,10 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
   const { state, member } = useGroup();
   const [query, setQuery] = useState("");
   const [chosenCategory, setCategory] = useState("all");
-  // Someone may have removed it in the meantime.
+  const [chosenPerson, setPersonId] = useState("all");
+  // Someone may have removed either in the meantime.
   const category = state!.categories.some((c) => c.id === chosenCategory) ? chosenCategory : "all";
-  const [personId, setPersonId] = useState("all");
+  const personId = member(chosenPerson) ? chosenPerson : "all";
 
   const months = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -139,3 +139,22 @@ export function useGroup(): Store {
   if (!s) throw new Error("useGroup must be used inside GroupProvider");
   return s;
 }
+
+/**
+ * The people a form offers: everyone active, plus `alsoIds`, who are on what's being edited. Whoever is there while the form is
+ * open stays, even if someone else removes them in the meantime, shown as archived. Otherwise a list would show another person
+ * than the one that's chosen and saved, and a split would silently change.
+ */
+export function usePeople(alsoIds: (string | undefined)[] = []): Member[] {
+  const { activeMembers, member } = useGroup();
+  const [seen, setSeen] = useState(() => [...activeMembers, ...[...new Set(alsoIds)].flatMap((id) => (id && member(id)?.archived ? [member(id)!] : []))]);
+  const joined = activeMembers.filter((m) => !seen.some((s) => s.id === m.id));
+  if (joined.length) setSeen([...seen, ...joined]);
+  return useMemo(() => {
+    const active = new Set(activeMembers.map((m) => m.id));
+    return [...activeMembers, ...seen.filter((m) => !active.has(m.id)).map((m) => ({ ...m, archived: true }))];
+  }, [activeMembers, seen]);
+}
+
+/** Their name in a form, saying so if they're no longer in the group. */
+export const personName = (m: Member) => (m.archived ? `${m.name} (former member)` : m.name);

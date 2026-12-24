@@ -231,7 +231,7 @@ test("an expense and a payment of someone who was archived can still be edited",
   await page.getByRole("button", { name: /Lunch/ }).click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Edit expense" });
-  await expect(form.getByText("Ben (former member)")).toBeVisible();
+  await expect(form.getByRole("listitem").getByText("Ben (former member)")).toBeVisible();
   await expect(form.getByLabel("Ben shares")).toHaveValue("1");
   await form.getByLabel("Paid by").selectOption(Ben);
   await form.getByLabel("Description").fill("Brunch");
@@ -278,7 +278,7 @@ test("someone removed from the group while a form is open stays in its split", a
   await anna.must("PATCH", group.path(`/members/${Cleo}`), { archived: true });
   await anna.must("DELETE", group.path(`/members/${Dan}`));
   await refreshed(2);
-  await expect(form.getByText("Cleo (former member)")).toBeVisible();
+  await expect(form.getByRole("listitem").getByText("Cleo (former member)")).toBeVisible();
   // Someone deleted can't be in an expense any more. Leaving them out is up to the person filling it in.
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByText("One of the selected people no longer exists.")).toBeVisible();

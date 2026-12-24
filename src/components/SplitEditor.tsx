@@ -7,7 +7,7 @@ import { parseDecimal } from "@/lib/money";
 import { computeSplits, splitRemaining } from "@/lib/splits";
 import type { Member, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { useGroup } from "./store";
+import { personName, useGroup } from "./store";
 import { Avatar, Button, cx, Input } from "./ui";
 
 /** A split while it's being filled in. */
@@ -156,7 +156,6 @@ export function SplitEditor({
       <ul className="divide-y divide-border rounded-lg border border-border">
         {people.map((p) => {
           const share = shareOf(p.id);
-          const name = p.archived ? `${p.name} (former member)` : p.name;
           const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType);
           const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
           const field = {
@@ -191,12 +190,12 @@ export function SplitEditor({
                     {isIn && <Check size={13} strokeWidth={3} />}
                   </span>
                   <Avatar member={p} size={26} />
-                  <span className="text-sm">{name}</span>
+                  <span className="text-sm">{personName(p)}</span>
                 </button>
               ) : (
                 <>
                   <Avatar member={p} size={26} />
-                  <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{name}</span>
+                  <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{personName(p)}</span>
                   {splitType === "exact" ? (
                     <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={fmt} suffix={unit} wrapperClassName="w-32 shrink-0" />
                   ) : (

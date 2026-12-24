@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { describeSplit, usableDefault } from "@/lib/default-split";
 import { computeSplits } from "@/lib/splits";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
-import { useGroup } from "./store";
+import { useGroup, usePeople } from "./store";
 import { Button, Card, ErrorText } from "./ui";
 
 export function DefaultSplitCard() {
@@ -90,16 +90,17 @@ function Editor({
   onSave: (split: { split_type: string; entries: { member_id: string; value: number }[] }) => void;
   onCancel: () => void;
 }) {
-  const { state, activeMembers } = useGroup();
+  const { state } = useGroup();
+  const people = usePeople();
   const [draft, setDraft] = useState(() => {
     const current = state!.default_split;
-    return current ? draftSplit(current.split_type, current.entries) : equalDraft(activeMembers);
+    return current ? draftSplit(current.split_type, current.entries) : equalDraft(people);
   });
   const [problem, setProblem] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const entries = draftEntries(draft, activeMembers);
+    const entries = draftEntries(draft, people);
     const result = computeSplits(10_000, draft.type, entries);
     setProblem(result.ok ? null : result.error);
     if (result.ok) onSave({ split_type: draft.type, entries });
@@ -107,7 +108,7 @@ function Editor({
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      <SplitEditor people={activeMembers} draft={draft} onChange={setDraft} />
+      <SplitEditor people={people} draft={draft} onChange={setDraft} />
       <p className="text-xs text-muted">People who join later aren&apos;t included until you add them here.</p>
       <ErrorText>{problem ?? refused}</ErrorText>
       <div className="flex justify-end gap-2">
