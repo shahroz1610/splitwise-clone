@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, signInAs, test } from "../support/browser";
-import { type Group, newGroup, newUser } from "../support/fixtures";
+import { expense, type Group, newGroup, newUser } from "../support/fixtures";
 
 // What a form does when someone else removes what's chosen in it: what it shows has to be what it saves.
 
@@ -139,6 +139,44 @@ test("the payer of an expense, even one who joined after the form was opened", a
   const [saved] = (await group.state()).expenses;
   expect(saved.paid_by).toBe(Eve);
   expect(saved.splits.map((s) => s.member_id)).toEqual([Anna]);
+});
+
+test("someone deleted before the form is opened, even though the expense on screen still has them", async ({ page }) => {
+  const { anna, group } = await flat(page);
+  const { Anna, Ben, Dan } = group.people;
+  const id = await group.addExpense({ paidBy: Dan, among: [Anna, Dan], description: "Lamp" });
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: /Lamp/ }).click();
+  // Someone else takes Dan off the expense, and then out of the group.
+  await anna.must("PUT", group.path(`/expenses/${id}`), expense({ paidBy: Anna, among: [Anna], description: "Lamp" }));
+  await anna.must("DELETE", group.path(`/members/${Dan}`));
+  await refreshed(page, 3);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Edit expense" });
+
+  await expectShown(form.getByLabel("Paid by"), "Deleted person (former member)");
+  await expect(form.getByRole("button", { name: "Deleted person", pressed: true })).toBeVisible();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("One of the selected people no longer exists.")).toBeVisible();
+  await form.getByLabel("Paid by").selectOption(Ben);
+  await form.getByRole("button", { name: "Deleted person" }).click();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  const [saved] = (await group.state()).expenses;
+  expect([saved.paid_by, saved.splits.map((s) => s.member_id)]).toEqual([Ben, [Anna]]);
+});
+
+test("someone renamed and then archived has their new name", async ({ page }) => {
+  const { anna, group } = await flat(page);
+  const { Ben } = group.people;
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Paid by").selectOption(Ben);
+  await anna.must("PATCH", group.path(`/members/${Ben}`), { name: "Benedict" });
+  await archive(group, Ben);
+  await refreshed(page, 3);
+  await expectShown(form.getByLabel("Paid by"), "Benedict (former member)");
 });
 
 test("the category of an expense", async ({ page }) => {

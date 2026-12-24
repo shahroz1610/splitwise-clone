@@ -17,6 +17,27 @@ export { expect };
  */
 export const INTERCEPT = { serviceWorkers: "block" } as const;
 
+/** Hold back the next request like this one until the returned function is called, which waits for the page to have the answer. */
+export async function holdNext(page: Page, method: string, path: string) {
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  const matches = (r: { method(): string; url(): string }) => r.method() === method && r.url().includes(path);
+  await page.route(
+    (url) => url.pathname.includes(path),
+    async (route) => {
+      if (matches(route.request())) await held;
+      await route.continue();
+    },
+  );
+  return async () => {
+    const answer = page.waitForResponse((r) => matches(r.request()));
+    letGo();
+    await (await answer).finished();
+    // Two frames, for React to have acted on it.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+}
+
 /** Give the browser this user's session, for tests that aren't about signing in. */
 export async function signInAs(page: Page, user: User) {
   await page.context().addCookies([...user.cookies].map(([name, value]) => ({ name, value, url: BASE_URL })));

@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -156,6 +157,18 @@ export function Modal({
       </div>
     </div>
   );
+}
+
+/**
+ * Close an editor that's part of a page, and put the keyboard at `next`, because the button it was on goes away. A slow save can
+ * finish long after someone moved on: then the focus stays where they are, and an editor opened since stays open.
+ */
+export function closeEditor(editor: HTMLElement | null, close: () => void, next: () => HTMLElement | null) {
+  if (!editor?.isConnected) return;
+  const focused = document.activeElement;
+  const movedOn = focused && focused !== document.body && !editor.contains(focused);
+  flushSync(close);
+  if (!movedOn) next()?.focus();
 }
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {

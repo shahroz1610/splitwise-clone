@@ -1,4 +1,4 @@
-import { expect, openTab, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 test("add a category, file an expense under it, rename it, and remove it", async ({ page }) => {
@@ -60,4 +60,38 @@ test("add a category, file an expense under it, rename it, and remove it", async
   await openTab(page, "Expenses");
   await page.getByRole("button", { name: /Cat food/ }).click();
   await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("General ·");
+});
+
+test.describe("a slow save", () => {
+  test.use(INTERCEPT);
+
+  test("doesn't close the category that was opened since", async ({ page }) => {
+    const anna = await newUser("Anna");
+    const group = await newGroup(anna, { name: "Flat", currency: "EUR" });
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}#settings`);
+    const release = await holdNext(page, "PATCH", "/categories/food");
+    await page.getByRole("button", { name: "Edit Food & drink" }).click();
+    await page.getByLabel("Category name").fill("Meals");
+    await page.getByRole("button", { name: "Save category" }).click();
+    await page.getByRole("button", { name: "Edit Groceries" }).click();
+    await release();
+    await expect(page.getByRole("button", { name: "Edit Meals" })).toBeVisible();
+    await expect(page.getByLabel("Category name")).toHaveValue("Groceries");
+    await expect(page.getByLabel("Category name")).toBeFocused();
+  });
+
+  test("leaves the focus where it is by then", async ({ page }) => {
+    const anna = await newUser("Anna");
+    const group = await newGroup(anna, { name: "Flat", currency: "EUR" });
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}#settings`);
+    const release = await holdNext(page, "DELETE", "/categories/food");
+    await page.getByRole("button", { name: "Remove Food & drink" }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByLabel("Group name").focus();
+    await release();
+    await expect(page.getByRole("button", { name: "Edit Food & drink" })).toHaveCount(0);
+    await expect(page.getByLabel("Group name")).toBeFocused();
+  });
 });
