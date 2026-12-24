@@ -1,4 +1,4 @@
-export type SplitType = "equal" | "exact" | "percent" | "shares";
+export type SplitType = "equal" | "exact" | "percent" | "shares" | "itemized";
 
 export interface Settings {
   group_name: string;
@@ -8,7 +8,7 @@ export interface Settings {
 
 /** How new expenses in a group start out. Only names people who were active when it was set. */
 export interface DefaultSplit {
-  split_type: Exclude<SplitType, "exact">;
+  split_type: Exclude<SplitType, "exact" | "itemized">;
   /** `value` is a percentage or a number of shares, and 0 for "equal". */
   entries: { member_id: string; value: number }[];
 }
@@ -66,6 +66,27 @@ export interface Expense {
   schedule_id: string | null;
   splits: ExpenseSplit[];
 }
+
+/** One line of a bill that's split by item. Several people on it share it equally. */
+export interface BillItem {
+  /** Null for one that isn't saved yet. It stays the same when the expense is changed. */
+  id: string | null;
+  name: string;
+  amount_cents: number;
+  member_ids: string[];
+}
+
+/** What the shares of an expense that's split by item come from. What it adds up to is the amount of the expense. */
+export interface Bill {
+  items: BillItem[];
+  /** These three are shared in proportion to what each person's items come to. 0 if there isn't any. */
+  tax_cents: number;
+  tip_cents: number;
+  discount_cents: number;
+}
+
+/** Loaded when an expense is opened, like comments. `updated_at` is the one of the version of the expense it belongs to. */
+export type SavedBill = Bill & Pick<Expense, "updated_at">;
 
 export type Frequency = "weekly" | "fortnightly" | "monthly" | "yearly";
 
@@ -185,8 +206,10 @@ export interface ExpenseInput {
   split_type: SplitType;
   expense_date: string;
   notes: string | null;
-  /** Participants and their raw input (ignored for "equal"). */
+  /** Participants and their raw input (ignored for "equal"). Empty for "itemized". */
   entries: { member_id: string; value: number }[];
+  /** For "itemized", null for anything else. */
+  bill: Bill | null;
 }
 
 /** The same for one that repeats. */

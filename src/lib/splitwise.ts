@@ -1,5 +1,6 @@
 import { isDate } from "./dates";
-import { parseDigits } from "./money";
+import { MAX_CENTS, parseDigits } from "./money";
+import { oneLine } from "./text";
 import type { ExpenseKind, LeftOutRow } from "./types";
 
 /**
@@ -13,8 +14,6 @@ export const MAX_IMPORT_BYTES = 2_000_000;
 export const MAX_IMPORT_ROWS = 5000;
 export const MAX_IMPORT_PEOPLE = 50;
 const FIXED = 5;
-/** What the app takes for one amount. */
-const MAX_CENTS = 1e13;
 
 /** What a column has for one row. */
 interface Part {
@@ -151,14 +150,6 @@ const PAYMENT = new Set(
 );
 const isPayment = (category: string) => PAYMENT.has(category.toLowerCase());
 
-/** Text in one line, without anything that can't be stored or seen. */
-const clean = (s: string) =>
-  s
-    .toWellFormed()
-    .normalize("NFC")
-    .replace(/[\p{Cc}\s]+/gu, " ")
-    .trim();
-
 /** The first characters of a text, without cutting one in half. */
 function shorten(text: string, max: number) {
   let short = "";
@@ -196,7 +187,7 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
   const all = parseCsv(text, delimiter);
   if (!all) return { ok: false, error: "This file is damaged: a quote is opened but never closed. Export it from Splitwise again." };
   const filled = all.filter((r) => r.cells.some((c) => c.trim()));
-  const names = (filled[0]?.cells ?? []).map(clean);
+  const names = (filled[0]?.cells ?? []).map(oneLine);
   // A spreadsheet can add empty columns at the end.
   while (names.length && !names.at(-1)) names.pop();
   const people = names.slice(FIXED);
@@ -210,25 +201,25 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
   const body = filled.slice(1);
   if (body.length === 0) return { ok: false, error: "There are no expenses in this file." };
   if (body.length > MAX_IMPORT_ROWS) return { ok: false, error: `There can be at most ${MAX_IMPORT_ROWS.toLocaleString("en")} rows in the file.` };
-  if (!body.some((r) => /^[A-Z]{3}$/.test(clean(r.cells[4] ?? "").toUpperCase()))) return notOne;
+  if (!body.some((r) => /^[A-Z]{3}$/.test(oneLine(r.cells[4] ?? "").toUpperCase()))) return notOne;
 
   // Rows with neither a category nor a cost are everyone's totals, "Total balance" in any language, if nothing but those follows. Only the
   // last one for each currency: anywhere else it's a row that lost something.
   const totalsFor = new Map<string, number>();
   for (const { line, cells } of body.toReversed()) {
-    const [, , category, cost, code] = cells.slice(0, FIXED).map(clean);
+    const [, , category, cost, code] = cells.slice(0, FIXED).map(oneLine);
     if (category || cost || !/^[A-Z]{3}$/i.test(code ?? "") || totalsFor.has(code.toUpperCase())) break;
     totalsFor.set(code.toUpperCase(), line);
   }
 
-  const order = dateOrder(body.map((r) => clean(r.cells[0])));
+  const order = dateOrder(body.map((r) => oneLine(r.cells[0])));
   const result: SplitwiseFile = { people, rows: [], skipped: [], problems: [], totalsDiffer: [] };
   const seen = new Map<string, number>();
   const sums = people.map(() => 0);
   let totals: string[] | null = null;
 
   for (const { line, cells: raw } of body) {
-    const [dateText, description, category, costText, code] = raw.slice(0, FIXED).map(clean);
+    const [dateText, description, category, costText, code] = raw.slice(0, FIXED).map(oneLine);
     const row = { line, date: dateText, description: description || category || "Expense", cost: costText ?? "" };
     const problem = (reason: string) => result.problems.push({ ...row, reason });
     const skip = (reason: string) => result.skipped.push({ ...row, reason });
@@ -332,7 +323,7 @@ export function matchCategory(name: string, categories: { id: string; label: str
 /** Who a column probably is: someone with the same name, or the only one with the same first name. */
 export function suggestPerson<T extends { name: string }>(column: string, members: T[]): T | null {
   const fold = (s: string) =>
-    clean(s)
+    oneLine(s)
       .toLowerCase()
       .normalize("NFD")
       .replace(/\p{Mn}/gu, "");

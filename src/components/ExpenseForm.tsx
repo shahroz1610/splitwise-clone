@@ -1,18 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { billError, billTotal, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
+import { hasAgreedToLeave } from "@/lib/leave";
 import { centsToInput } from "@/lib/money";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
-import type { Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput } from "@/lib/types";
+import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
+import { readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
-import { draftEntries, draftSplit, equalDraft, SplitEditor, unclearEntry } from "./SplitEditor";
+import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
 import { personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
 
@@ -21,8 +24,8 @@ const SEVERAL = "several";
 /** The choice for an expense that doesn't repeat. */
 const ONCE = "once";
 
-/** To add an expense, change one, or change what a repeating one will be like from now on. */
-export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense | null; schedule?: Schedule; onClose: () => void }) {
+/** To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. */
+export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { expense: Expense | null; bill?: Bill; schedule?: Schedule; onClose: () => void }) {
   /** What the form starts out with. */
   const source = expense ?? schedule ?? null;
   const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
@@ -33,7 +36,10 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
   const [kind, setKind] = useState<ExpenseKind>(source?.kind ?? "expense");
   const income = kind === "income";
   const [description, setDescription] = useState(source?.description ?? "");
-  const [amount, setAmount] = useState(source ? centsToInput(source.amount_cents) : "");
+  /** What's typed as the amount. A split by item doesn't use it, because there the items say what it is. */
+  const [amount, setAmount] = useState(source && !savedBill ? centsToInput(source.amount_cents) : "");
+  /** The amount that was taken over from the items when another split was chosen. Nobody typed that one. */
+  const [fromItems, setFromItems] = useState<string | null>(null);
   const [paidBy, setPaidBy] = useState(source?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
   const [several, setSeveral] = useState(source !== null && source.payers.length > 1);
   /** With several payers, what's typed next to each. */
@@ -49,12 +55,15 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
       return draftSplit(
         source.split_type,
         source.splits.map((s) => ({ member_id: s.member_id, value: s.input_value })),
+        savedBill,
       );
     const usual = usableDefault(state!.default_split, activeMembers);
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
   });
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  /** What's being sent at the moment. */
+  const [sending, setSending] = useState<"expense" | "photos" | null>(null);
+  const saving = sending !== null;
   /** Photos to upload once the expense is saved. */
   const [photos, setPhotos] = useState<NewPhoto[]>([]);
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
@@ -68,21 +77,83 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
     };
   }, []);
 
-  const { cents: amountCents, error: unclearAmount } = readAmount(amount);
+  // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
+  const { items, ...extras } = split.bill;
+  const entered = {
+    fields: [kind, description, amount, paidBy, several, filled(paid), category, date, repeat, endDate, notes],
+    split: [split.type, split.selected, allValues(split)],
+    bill: [usedItems(split.bill).map(({ name, amount, people }) => [name, amount, people]), extras],
+    photos: photos.length,
+  };
+  const [initial] = useState(entered);
+  /** What to ask before closing this, if that could lose something. */
+  const question = useRef<() => string | null>(() => null);
+  useEffect(() => {
+    question.current = () => {
+      if (sending === "expense") return "This is still being saved. Close it anyway? If that fails, what you entered will be lost.";
+      if (sending === "photos") return "Photos are still being added. Close this anyway? Any that can't be added will be lost.";
+      if (savedId) return "Close this without adding the photos? The expense is saved, but they will be lost.";
+      return preparing || asText(entered) !== asText(initial) ? "Close this without saving? What you entered will be lost." : null;
+    };
+  });
+  const close = useCallback(() => {
+    const asked = question.current();
+    if (!asked || window.confirm(asked)) onClose();
+  }, [onClose]);
+  useEffect(() => {
+    // Browsers ask this in their own words.
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (!hasAgreedToLeave() && question.current()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, []);
+  /** Close this once everything is saved, unless someone already did: they may have another dialog open by now. */
+  const finish = () => {
+    if (mounted.current) onClose();
+  };
+
+  const typed = readAmount(amount);
+  const bill = split.type === "itemized" ? readBill(split.bill) : null;
+  const amountCents = bill ? billTotal(bill) : typed.cents;
+  const notByItem = income ? "Money back can't be split by item." : repeats ? "An expense that repeats can't be split by item." : null;
+  /** How the items differ from an amount that was typed before, if they do. */
+  const difference = bill && amount.trim() ? differenceTo(typed.cents) : null;
+
+  function differenceTo(entered: number) {
+    if (Number.isNaN(entered)) return `“${amount.trim()}”, which you entered as the amount, can't be read.`;
+    if (Number.isNaN(amountCents) || entered === amountCents) return null;
+    return entered > amountCents
+      ? `${fmt(entered - amountCents)} of the ${fmt(entered)} you entered isn't in the items yet.`
+      : `The items come to ${fmt(amountCents - entered)} more than the ${fmt(entered)} you entered.`;
+  }
+
+  function changeType(type: SplitType) {
+    if (type === "itemized" && amount === fromItems) setAmount("");
+    if (bill && !amount.trim() && amountCents > 0) {
+      setAmount(centsToInput(amountCents));
+      setFromItems(centsToInput(amountCents));
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     if (!description.trim()) return setError("Add a description.");
-    if (!(amountCents > 0)) return setError(unclearAmount ?? "Enter an amount greater than zero.");
+    if (bill) {
+      const wrongBill = notByItem ? `${notByItem} Choose another way to split it.` : (unclearBill(split.bill) ?? billError(bill));
+      if (wrongBill) return setError(wrongBill);
+      if (difference) return setError(`${difference} Correct the items, or use what they come to as the amount.`);
+    }
+    if (!(amountCents > 0)) return setError(typed.error ?? "Enter an amount greater than zero.");
     const payers = several ? draftPayers(paid, people) : [{ member_id: paidBy, paid_cents: amountCents }];
     const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "").error).find(Boolean);
     const wrongPayers = unclearPaid || payersError(kind, amountCents, payers);
     if (wrongPayers) return setError(wrongPayers);
-    const unclear = unclearEntry(split, people);
+    const unclear = !bill && unclearEntry(split, people);
     if (unclear) return setError(unclear);
-    const entries = draftEntries(split, people);
-    const result = computeSplits(amountCents, split.type, entries);
+    const entries = bill ? [] : draftEntries(split, people);
+    const result = bill ? splitBill(bill) : computeSplits(amountCents, split.type, entries);
     if (!result.ok) return setError(result.error);
 
     if (repeats && endDate && endDate < date) return setError("The end date is before the first one.");
@@ -96,8 +167,9 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
       split_type: split.type,
       notes: notes.trim() || null,
       entries,
+      bill,
     };
-    setSaving(true);
+    setSending("expense");
     try {
       if (repeats) {
         const input: ScheduleInput = {
@@ -109,22 +181,21 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
-        return onClose();
+        return finish();
       }
       const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload, expense_date: date });
       await addPhotos(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
-      setSaving(false);
+      setSending(null);
     }
   }
 
   async function addPhotos(id: string) {
+    if (photos.length) setSending("photos");
     const { failed, reason } = await uploadPhotos(api, id, photos);
-    // Someone who closed this in the meantime may have another dialog open by now.
-    if (!mounted.current) return;
-    if (!failed.length) return onClose();
+    if (!failed.length) return finish();
     setPhotos(failed);
     setSavedId(id);
     setError(uploadError(failed, reason));
@@ -132,9 +203,8 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
 
   async function retry(id: string) {
     setError(null);
-    setSaving(true);
     await addPhotos(id);
-    setSaving(false);
+    setSending(null);
   }
 
   if (savedId) {
@@ -142,7 +212,7 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
       <Modal
         open
         wide
-        onClose={onClose}
+        onClose={close}
         title="Photos not added"
         footer={
           <>
@@ -168,11 +238,11 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
     <Modal
       open
       wide
-      onClose={onClose}
+      onClose={close}
       title={schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
       footer={
         <>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing}>
@@ -204,8 +274,18 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
               maxLength={120}
             />
           </Field>
-          <Field label={`Amount (${currency})`}>
-            <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
+          <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
+            {bill ? (
+              <Input
+                readOnly
+                aria-label={`Amount (${currency})`}
+                value={amountCents > 0 ? centsToInput(amountCents) : ""}
+                placeholder="0.00"
+                className="bg-subtle text-right tabular"
+              />
+            ) : (
+              <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
+            )}
           </Field>
         </div>
 
@@ -275,7 +355,27 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
           <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
         )}
 
-        <SplitEditor people={people} draft={split} onChange={setSplit} amountCents={amountCents} income={income} />
+        <SplitEditor
+          people={people}
+          draft={split}
+          onChange={setSplit}
+          amountCents={amountCents}
+          income={income}
+          byItem={{
+            refused: notByItem,
+            onType: changeType,
+            notice: difference && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-owe">{difference}</p>
+                {amountCents > 0 && (
+                  <Button type="button" size="sm" onClick={() => setAmount("")}>
+                    Use {fmt(amountCents)} as the amount
+                  </Button>
+                )}
+              </div>
+            ),
+          }}
+        />
 
         <Field label="Notes (optional)">
           <textarea
@@ -308,6 +408,9 @@ export function ExpenseForm({ expense, schedule, onClose }: { expense: Expense |
     </Modal>
   );
 }
+
+/** To compare what's in the form: what's blank is the same as what isn't there, and the order people were chosen in doesn't matter. */
+const asText = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Set ? [...v].sort() : typeof v === "string" ? v.trim() || undefined : v));
 
 function daysAgo(days: number) {
   const d = new Date();

@@ -1,6 +1,6 @@
 # Splitwisely — a personal Splitwise clone
 
-Track shared expenses in as many groups as you like: add people, log expenses with four split methods,
+Track shared expenses in as many groups as you like: add people, log expenses with five split methods,
 see who owes whom (with **simplify debts**), record settle-up payments, and browse activity and spending charts.
 
 Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres and Storage).
@@ -14,6 +14,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
+- **Split by item** — choose **By item** and add what's on the bill: a name, an amount, and a tap on whoever had it. Several people on an item share it
+  equally. Tax, tip and a discount are shared in proportion to what each person's items come to. The amount of the expense is what all of that adds up to. If you had
+  already typed one, it says how much of it isn't in the items yet. Open the expense to see who had what. Up to 100 items. Not for money back, repeating expenses
+  or the default split. Choosing another split later removes the items.
+- **Asks before closing** — closing an expense form with something unsaved in it asks first, and so does reloading the page.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
 - **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** when adding an expense, and it's added every week, every 2 weeks, every
@@ -88,7 +93,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   all of its notifications, and a new password does the same for the other devices. What a device already has on its screen stays there, and it can
   still load data for up to an hour, until its access token expires.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
-  `save_expense` Postgres function, which also checks that shares add up to the total.
+  `save_expense` Postgres function, which also checks that shares add up to the total, and that items do too and belong to the same people.
+- When a bill is split by item, everyone's part is one exact calculation that's rounded to cents once, at the end. Cents left over go to whoever lost most by rounding.
 
 ## Importing from Splitwise
 
@@ -257,6 +263,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 9. [`013_splitwise_import.sql`](supabase/migrations/013_splitwise_import.sql) — importing from Splitwise.
 10. [`014_push_notifications.sql`](supabase/migrations/014_push_notifications.sql) — notifications and reminders. They stay off until you add the
     `VAPID_` variables, see [Notifications](#notifications).
+11. [`015_itemized_splits.sql`](supabase/migrations/015_itemized_splits.sql) — splitting a bill by item. The version before this keeps working on it, but can't
+    edit an expense that's split by item, so reload the app where it's still open.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -330,6 +338,9 @@ open that screen, so read the code with `select name, invite_code from groups;` 
 supabase/schema.sql          tables, RLS and functions for new installs
 supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
+src/lib/bill.ts              what everyone owes of a bill that's split by item
+src/lib/leave.ts             leaving the page without being asked twice about what isn't saved
+src/lib/text.ts              cleans up what people type before it's saved
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/names.ts             lists of names
@@ -352,7 +363,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
+src/app/api/groups/[groupId] state, expenses (with their items, comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
 src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join

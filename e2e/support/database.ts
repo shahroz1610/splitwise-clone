@@ -17,6 +17,8 @@ export async function groupRows(groupId: string) {
            (select jsonb_agg(to_jsonb(p) order by p.expense_id, p.member_id) from expense_payers p where p.group_id = ${groupId}) as payers,
            (select jsonb_agg(to_jsonb(s) order by s.expense_id, s.member_id)
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,
+           (select jsonb_agg(to_jsonb(i) order by i.id) from expense_items i where i.group_id = ${groupId}) as items,
+           (select jsonb_agg(to_jsonb(p) order by p.item_id, p.member_id) from expense_item_people p where p.group_id = ${groupId}) as item_people,
            (select jsonb_agg(to_jsonb(c) order by c.id) from comments c where c.group_id = ${groupId}) as comments,
            (select jsonb_agg(to_jsonb(p) order by p.id) from receipt_photos p where p.group_id = ${groupId}) as photos,
            (select jsonb_agg(to_jsonb(s) order by s.id) from schedules s where s.group_id = ${groupId}) as schedules,
@@ -37,6 +39,17 @@ export async function untilWaitingFor(tx: typeof sql) {
     if (waiting) return;
   }
   throw new Error("Nothing had to wait.");
+}
+
+/**
+ * Add something to the database for a while, in a schema of its own, whose name `statements` gets. Never add to `public` or `auth`: tests
+ * that run at the same time list or copy what's in there. Returns how to remove it again.
+ */
+export async function addMeanwhile(statements: (schema: string) => string) {
+  const schema = `test_${crypto.randomUUID().replaceAll("-", "")}`;
+  // Sent together, so it's all or nothing.
+  await sql.unsafe(`create schema ${schema}; ${statements(schema)}`).simple();
+  return () => sql.unsafe(`drop schema ${schema} cascade`);
 }
 
 export async function userId(email: string): Promise<string> {

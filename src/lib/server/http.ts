@@ -1,6 +1,8 @@
 import "server-only";
 import { connection } from "next/server";
 import { isDate } from "../dates";
+import { MAX_CENTS } from "../money";
+import { isVisible, oneLine, severalLines } from "../text";
 import { type AuthUser, getUser, getViewer, type Viewer } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
@@ -98,21 +100,25 @@ export async function logActivity(groupId: string, actorName: string, entry: { k
   if (error) console.error("activity log failed", error);
 }
 
-export function str(v: unknown, field: string, { max = 200, optional = false } = {}): string {
+/** Text from a request body, cleaned up. It's put in one line unless it can have several. */
+export function str(v: unknown, field: string, { max = 200, optional = false, lines = false } = {}): string {
   if (v == null || v === "") {
     if (optional) return "";
     throw new HttpError(400, `${field} is required.`);
   }
   if (typeof v !== "string") throw new HttpError(400, `${field} must be text.`);
-  const s = v.trim();
-  if (!s && !optional) throw new HttpError(400, `${field} is required.`);
+  const s = lines ? severalLines(v) : oneLine(v);
+  if (!isVisible(s)) {
+    if (optional) return "";
+    throw new HttpError(400, `${field} is required.`);
+  }
   if (s.length > max) throw new HttpError(400, `${field} is too long.`);
   return s;
 }
 
 export function cents(v: unknown, field: string): number {
   if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) throw new HttpError(400, `${field} must be greater than zero.`);
-  if (v > 1e13) throw new HttpError(400, `${field} is too large.`);
+  if (v > MAX_CENTS) throw new HttpError(400, `${field} is too large.`);
   return v;
 }
 

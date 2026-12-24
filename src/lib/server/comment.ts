@@ -16,7 +16,7 @@ export async function loadComments(expenseId: string, viewer: Viewer): Promise<C
 
 export async function addComment(expenseId: string, body: Record<string, unknown>, viewer: Viewer) {
   const { group, member } = viewer;
-  const text = str(body.body, "Comment", { max: 1000 });
+  const text = str(body.body, "Comment", { max: 1000, lines: true });
   const id = isUuid(expenseId)
     ? (check(await db().rpc("add_comment", { p_group_id: group.id, p_expense_id: expenseId, p_member_id: member.id, p_body: text, p_actor_name: member.name })) as string | null)
     : null;

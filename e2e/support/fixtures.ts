@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { authAdmin } from "../../scripts/auth-admin";
 import { LOCAL_PASSCODE, parseStack, SetupError, STACK_ENV } from "../../scripts/local-stack";
-import type { ExpenseKind, Frequency, GroupState, SplitType } from "../../src/lib/types";
+import { billTotal } from "../../src/lib/bill";
+import type { Bill, ExpenseKind, Frequency, GroupState, SplitType } from "../../src/lib/types";
 import { Client } from "./client";
 
 const status = process.env[STACK_ENV];
@@ -74,6 +75,10 @@ export class Group {
     return (await this.owner.must("POST", this.path("/expenses"), expense(e))).id;
   }
 
+  async addItemized(e: Parameters<typeof itemized>[0]): Promise<string> {
+    return (await this.owner.must("POST", this.path("/expenses"), itemized(e))).id;
+  }
+
   async addSchedule(s: Parameters<typeof schedule>[0]): Promise<string> {
     return (await this.owner.must("POST", this.path("/schedules"), schedule(s))).id;
   }
@@ -121,6 +126,31 @@ export function expense({
     notes: null,
     entries: entries.map(([member_id, value]) => ({ member_id, value })),
   };
+}
+
+/** Request body for an expense that's split by item. The amount is what the items come to. */
+export function itemized({
+  paidBy,
+  items,
+  tax = 0,
+  tip = 0,
+  discount = 0,
+  description = "Dinner",
+}: {
+  paidBy: string;
+  items: [name: string, cents: number, people: string[]][];
+  tax?: number;
+  tip?: number;
+  discount?: number;
+  description?: string;
+}) {
+  const bill: Bill = {
+    items: items.map(([name, amount_cents, member_ids]) => ({ id: null, name, amount_cents, member_ids })),
+    tax_cents: tax,
+    tip_cents: tip,
+    discount_cents: discount,
+  };
+  return { ...expense({ paidBy, among: [], cents: billTotal(bill), description }), split_type: "itemized", bill };
 }
 
 /** Request body for an expense that repeats, every month from today unless it's said otherwise. */
