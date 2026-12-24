@@ -6,7 +6,7 @@ import { computeSplits, payersError } from "../splits";
 import type { Expense, ExpenseKind, ExpensePayer, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
-import { cents, check, date, HttpError, logActivity, str } from "./http";
+import { cents, date, HttpError, str } from "./http";
 import { timed } from "./http-timing";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
@@ -28,9 +28,9 @@ function readPayers(payers: unknown): ExpensePayer[] {
   return payers.map((p: { member_id?: unknown; paid_cents?: unknown } | null) => ({ member_id: String(p?.member_id ?? ""), paid_cents: Number(p?.paid_cents) }));
 }
 
-/** For the activity log, like "Added “Dinner” — €30.00" or "Added money back “Deposit” — €500.00". */
-function logMessage(verb: string, { kind, description, amount_cents }: Pick<Expense, "kind" | "description" | "amount_cents">, currency: string) {
-  return `${verb} ${kind === "income" ? "money back " : ""}“${description}” — ${formatMoney(amount_cents, currency)}`;
+/** For the activity log, like "“Dinner” — €30.00" or "money back “Deposit” — €500.00". */
+export function describeExpense({ kind, description, amount_cents }: Pick<Expense, "kind" | "description" | "amount_cents">, currency: string) {
+  return `${kind === "income" ? "money back " : ""}“${description}” — ${formatMoney(amount_cents, currency)}`;
 }
 
 /** Validate an expense payload, compute shares, save it atomically and log the activity. */
@@ -75,7 +75,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
       p_notes: notes,
       p_splits: split.shares,
       p_activity_kind: id ? "expense_updated" : "expense_added",
-      p_activity_message: `${logMessage(id ? "Updated" : "Added", { kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+      p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
       p_actor_name: member.name,
       p_activity_amount_cents: amount,
     }),
@@ -84,18 +84,4 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   if (error) throw new HttpError(500, error.message);
 
   return { id: data as string };
-}
-
-export async function deleteExpense(id: string, { group, member }: Viewer) {
-  if (!isUuid(id)) throw new HttpError(404, "Expense not found.");
-  const row = check(await db().from("expenses").delete().eq("group_id", group.id).eq("id", id).select("kind, description, amount_cents").maybeSingle()) as Pick<
-    Expense,
-    "kind" | "description" | "amount_cents"
-  > | null;
-  if (!row) throw new HttpError(404, "Expense not found.");
-  await logActivity(group.id, member.name, {
-    kind: "expense_deleted",
-    message: logMessage("Deleted", row, group.settings.currency),
-    amount_cents: row.amount_cents,
-  });
 }

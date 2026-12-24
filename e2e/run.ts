@@ -21,7 +21,7 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 
 /** The stack can be up but unusable, for example after switching to a branch with other migrations. */
 async function checkSchema(stack: LocalStack) {
-  const res = await fetch(`${stack.apiUrl}/rest/v1/expenses?select=kind&limit=1`, {
+  const res = await fetch(`${stack.apiUrl}/rest/v1/activity?select=expense_id&limit=1`, {
     headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` },
   }).catch(() => null);
   if (!res?.ok) throw new SetupError("The local database isn't ready or doesn't have the current schema. Try `bun run db:reset` (this deletes local data).");

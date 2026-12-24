@@ -82,6 +82,31 @@ describe("rows that mix two groups are refused", () => {
     expect(await refusal(sql`update expenses set category = ${id} where id = ${expense}`)).toContain("expenses_category_fkey");
   });
 
+  test("an activity entry about something in another group, or about two things", async () => {
+    const { a, b } = await twoGroups();
+    const e = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
+    const p = await b.addPayment(b.people.Ben, b.people.Bea, 1);
+    const log = (group: string, expense: string | null, payment: string | null) =>
+      sql`insert into activity (group_id, kind, message, expense_id, payment_id) values (${group}, 'x', 'x', ${expense}, ${payment})`;
+    expect(await refusal(log(a.id, e, null))).toContain("activity_expense_fkey");
+    expect(await refusal(log(a.id, null, p))).toContain("activity_payment_fkey");
+    expect(await refusal(log(b.id, e, p))).toContain("activity_one_item_check");
+  });
+
+  test("deleting or restoring something in another group", async () => {
+    const { a, b } = await twoGroups();
+    const e = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
+    const p = await b.addPayment(b.people.Ben, b.people.Bea, 1);
+    const set = async (group: string, expense: string | null, payment: string | null, deleted: boolean) =>
+      (await sql`select set_deleted(${group}, ${expense}, ${payment}, ${deleted}, 'x', 'x') as done`)[0].done;
+    for (const deleted of [true, false]) {
+      const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+      expect([await set(a.id, e, null, deleted), await set(a.id, null, p, deleted), await set(a.id, null, null, deleted)]).toEqual([false, false, false]);
+      expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+      expect([await set(b.id, e, null, deleted), await set(b.id, null, p, deleted)]).toEqual([true, true]);
+    }
+  });
+
   test("anything without a group", async () => {
     const { a } = await twoGroups();
     expect(await refusal(save(null, null, a.people.Anna, [a.people.Anna]))).toContain("group_id");
@@ -209,10 +234,12 @@ describe("only the server's role gets in", () => {
       "create_group",
       "expense_sign",
       "group_by_invite",
+      "members_with_history",
       "my_groups",
       "regenerate_invite",
       "remove_category",
       "save_expense",
+      "set_deleted",
     ]);
     expect(rows.filter((r: { allowed: boolean }) => r.allowed)).toEqual([]);
   });

@@ -16,7 +16,8 @@ export function compare(a: string, b: string) {
 }
 
 /**
- * Every row of a table that belongs to one group, ordered by id.
+ * Every row of a table that belongs to one group, ordered by id. Leaves out deleted expenses and payments: load them through here,
+ * so that they can't be counted by mistake.
  *
  * PostgREST silently caps a response at 1000 rows (or whatever the project sets), so this walks the table
  * by id until the exact count says nothing is left. Continuing after the last id seen, rather than by
@@ -26,6 +27,7 @@ export async function allGroupRows<T extends { id: string }>(table: "members" | 
   const rows: T[] = [];
   for (;;) {
     let page = db().from(table).select(columns, { count: "exact" }).eq("group_id", groupId).order("id").limit(PAGE);
+    if (table !== "members") page = page.is("deleted_at", null);
     if (rows.length) page = page.gt("id", rows[rows.length - 1].id);
     const result = await page;
     const data = check(result) as unknown as T[];

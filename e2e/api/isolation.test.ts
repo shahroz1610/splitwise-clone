@@ -10,7 +10,9 @@ async function twoGroups() {
   const expenseId = await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Olivia, target.people.Oscar] });
   const paymentId = await target.addPayment(target.people.Oscar, target.people.Olivia, 100);
   const categoryId: string = (await olivia.must("POST", target.path("/categories"), { label: "Theirs" })).id;
-  return { mallory, olivia, own, target, expenseId, paymentId, categoryId };
+  await olivia.must("DELETE", target.path(`/expenses/${await target.addExpense({ paidBy: target.people.Olivia, among: [target.people.Oscar] })}`));
+  const deletionId = (await target.state()).activity[0].id;
+  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId };
 }
 type World = Awaited<ReturnType<typeof twoGroups>>;
 type Request = [method: string, path: string, body?: unknown];
@@ -27,6 +29,7 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+  ["restore an expense", ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
   ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
   ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
   ["archive a person", ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
@@ -88,6 +91,7 @@ describe("someone else's ids, sent through my own group", () => {
     ["delete their expense", 404, ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
     ["edit their payment", 404, ({ own: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Mallory, p.Mike)]],
     ["delete their payment", 404, ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
+    ["restore their expense", 404, ({ deletionId }) => ["POST", `/activity/${deletionId}/restore`]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],

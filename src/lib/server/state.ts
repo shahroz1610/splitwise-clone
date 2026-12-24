@@ -5,13 +5,15 @@ import { check } from "./check";
 import { allGroupRows, compare } from "./rows";
 import { db } from "./supabase";
 
+type Deleted = { deleted_at: string | null } | null;
+type ActivityRow = Omit<Activity, "can_restore"> & { expenses: Deleted; payments: Deleted };
 type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
 
 const EXPENSE_COLUMNS =
   "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
 const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
 
-/** All expenses and payments of a group, newest first. */
+/** All expenses and payments of a group, newest first, without the deleted ones. */
 export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]; payments: Payment[] }> {
   const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId)]);
   return {
@@ -40,12 +42,13 @@ export async function loadCategories(groupId: string): Promise<Category[]> {
 
 /** Everything the group screen shows. The viewer already carries the group's settings and members. */
 export async function loadState({ user, member, group }: Viewer): Promise<GroupState> {
-  const [ledger, categories, activity] = await Promise.all([
+  const [ledger, categories, withHistory, activity] = await Promise.all([
     loadLedger(group.id),
     loadCategories(group.id),
+    db().rpc("members_with_history", { p_group_id: group.id }),
     db()
       .from("activity")
-      .select("id, kind, message, actor_name, amount_cents, created_at")
+      .select("id, kind, message, actor_name, amount_cents, created_at, expenses(deleted_at), payments(deleted_at)")
       .eq("group_id", group.id)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -55,10 +58,12 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
     settings: group.settings,
     default_split: group.defaultSplit,
     members: [...group.members.values()],
+    with_history: check(withHistory) as string[],
     categories,
     ...ledger,
-    activity: ((check(activity) ?? []) as Activity[]).map((a) => ({
+    activity: ((check(activity) ?? []) as unknown as ActivityRow[]).map(({ expenses, payments, ...a }) => ({
       ...a,
+      can_restore: a.kind.endsWith("_deleted") && Boolean((expenses ?? payments)?.deleted_at),
       amount_cents: a.amount_cents == null ? null : Number(a.amount_cents),
     })),
     viewer: { member_id: member.id, ...publicAccount(user) },

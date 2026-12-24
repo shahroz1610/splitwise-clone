@@ -1,8 +1,11 @@
 import { SQL } from "bun";
 import { stack } from "./fixtures";
 
-/** Straight into the local database, as its owner. For the API tests only: Playwright runs on Node, which has no `bun`. */
-export const sql = new SQL(stack.dbUrl, { max: 4 });
+/**
+ * Straight into the local database, as its owner. For the API tests only: Playwright runs on Node, which has no `bun`. Four tests run
+ * at a time, and one about waiting needs three connections. With fewer than twelve, they can hold each other up for good.
+ */
+export const sql = new SQL(stack.dbUrl, { max: 12 });
 
 /** Everything stored for a group, to check that nothing in it changed. */
 export async function groupRows(groupId: string) {

@@ -22,9 +22,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
-- **People** — add, rename, delete (if they have no history) or archive (once settled up) members.
+- **People** — add, rename, delete (if they have no history, not even on something deleted) or archive (once settled up) members.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
-- **Activity feed** — every change is logged with who made it.
+- **Activity feed** — every change is logged with who made it. Deleted expenses and payments can be **restored** from here, exactly as they
+  were, except that one from a category removed since goes to General. They're kept indefinitely, so nothing is ever erased by deleting it.
+  The list shows the latest 200 changes; older deletions are still in the database, but can't be reached from the app.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share. Money back is
   taken off its category and month.
 - **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
@@ -165,6 +167,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 2. [`006_default_split.sql`](supabase/migrations/006_default_split.sql) — a default split per group.
 3. [`007_multiple_payers.sql`](supabase/migrations/007_multiple_payers.sql) — several people can pay one expense. Balances stay the same.
 4. [`008_income.sql`](supabase/migrations/008_income.sql) — money back.
+5. [`009_restore_deleted.sql`](supabase/migrations/009_restore_deleted.sql) — restoring deleted expenses and payments. What was
+   deleted before this can't be restored.
 
 ### From the single-group version
 
@@ -243,7 +247,7 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses, payments, members, categories, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses, payments, members, categories, activity, settings, invite, export (active members only)
 src/app/api/join/            open an invite, then join
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

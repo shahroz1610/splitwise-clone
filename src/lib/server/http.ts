@@ -72,12 +72,12 @@ export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, un
   };
 }
 
-export async function logActivity(groupId: string, actorName: string, entry: { kind: string; message: string; amount_cents?: number | null }) {
+export async function logActivity(groupId: string, actorName: string, entry: { kind: string; message: string; amount_cents?: number; payment_id?: string }) {
   const { error } = await timed(
     "activity insert",
     db()
       .from("activity")
-      .insert({ group_id: groupId, kind: entry.kind, message: entry.message, actor_name: actorName, amount_cents: entry.amount_cents ?? null }),
+      .insert({ ...entry, group_id: groupId, actor_name: actorName }),
   );
   if (error) console.error("activity log failed", error);
 }

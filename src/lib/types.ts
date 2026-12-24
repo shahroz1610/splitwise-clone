@@ -82,12 +82,16 @@ export interface Activity {
   actor_name: string | null;
   amount_cents: number | null;
   created_at: string;
+  /** It says something was deleted that still is, and that can be brought back. */
+  can_restore: boolean;
 }
 
 export interface GroupState {
   settings: Settings;
   default_split: DefaultSplit | null;
   members: Member[];
+  /** Ids of everyone on an expense or payment, deleted ones included. They can be archived, but not deleted. */
+  with_history: string[];
   categories: Category[];
   expenses: Expense[];
   payments: Payment[];

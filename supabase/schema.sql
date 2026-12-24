@@ -77,6 +77,8 @@ create table if not exists expenses (
   -- 'income' is money that came back, such as a refund: its payers are who received it, and the splits say whose it is.
   -- Amounts are positive either way; expense_sign says which way they count.
   kind text not null default 'expense' check (kind in ('expense', 'income')),
+  -- Set while it's deleted. It can be restored, so it's kept with everything that belongs to it, but counts nowhere.
+  deleted_at timestamptz,
   constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id),
   -- Target for the composite foreign keys that keep what belongs to an expense inside its group.
   unique (group_id, id)
@@ -112,9 +114,12 @@ create table if not exists payments (
   note text,
   created_at timestamptz not null default now(),
   group_id uuid not null references groups (id),
+  -- As for expenses.
+  deleted_at timestamptz,
   check (from_member <> to_member),
   constraint payments_from_fkey foreign key (group_id, from_member) references members (group_id, id),
-  constraint payments_to_fkey foreign key (group_id, to_member) references members (group_id, id)
+  constraint payments_to_fkey foreign key (group_id, to_member) references members (group_id, id),
+  unique (group_id, id)
 );
 
 create table if not exists activity (
@@ -124,7 +129,13 @@ create table if not exists activity (
   actor_name text,
   amount_cents bigint,
   created_at timestamptz not null default now(),
-  group_id uuid not null references groups (id)
+  group_id uuid not null references groups (id),
+  -- The expense or payment it's about, if any. Not known for entries from before 009_restore_deleted.sql.
+  expense_id uuid,
+  payment_id uuid,
+  constraint activity_one_item_check check (expense_id is null or payment_id is null),
+  constraint activity_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id),
+  constraint activity_payment_fkey foreign key (group_id, payment_id) references payments (group_id, id)
 );
 
 create index if not exists members_auth_user_idx on members (auth_user_id);
@@ -132,7 +143,6 @@ create unique index if not exists categories_label_idx on categories (group_id, 
 create index if not exists expenses_category_idx on expenses (group_id, category);
 create index if not exists expense_payers_member_idx on expense_payers (group_id, member_id);
 create index if not exists expense_splits_member_idx on expense_splits (member_id);
-create index if not exists payments_group_idx on payments (group_id, id);
 create index if not exists payments_from_idx on payments (group_id, from_member);
 create index if not exists payments_to_idx on payments (group_id, to_member);
 create index if not exists activity_group_idx on activity (group_id, created_at desc, id desc);
@@ -163,7 +173,7 @@ as $$
 $$;
 
 -- Create or update an expense together with its payers and splits (and its activity entry) in one transaction.
--- Everything is scoped to p_group_id: an expense in another group is "not found", and splits may only
+-- Everything is scoped to p_group_id: an expense that's deleted or in another group is "not found", and splits may only
 -- name members of the same group (payers are covered by the composite foreign key).
 create or replace function save_expense(
   p_group_id uuid,
@@ -211,6 +221,7 @@ begin
            updated_at = now()
      where id = p_id
        and group_id = p_group_id
+       and deleted_at is null
     returning id into v_id;
     if v_id is null then
       raise exception 'Expense % not found', p_id;
@@ -250,8 +261,8 @@ begin
   end if;
 
   if p_activity_kind is not null then
-    insert into activity (group_id, kind, message, actor_name, amount_cents)
-    values (p_group_id, p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents);
+    insert into activity (group_id, kind, message, actor_name, amount_cents, expense_id)
+    values (p_group_id, p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents, v_id);
   end if;
 
   return v_id;
@@ -305,6 +316,7 @@ $$;
 
 -- Groups an account is an active member of, with that member's net balance in each
 -- (paid - shares, the other way round for income, + payments sent - payments received; positive means they get money back).
+-- Deleted expenses and payments don't count.
 create or replace function my_groups(p_auth_user_id uuid)
 returns table (id uuid, name text, currency text, member_count bigint, net_cents bigint)
 language sql
@@ -314,10 +326,10 @@ as $$
          g.name,
          g.currency,
          (select count(*) from members o where o.group_id = g.id and not o.archived),
-         ( (select coalesce(sum(expense_sign(e.kind) * p.paid_cents), 0) from expense_payers p join expenses e on e.id = p.expense_id where p.group_id = g.id and p.member_id = m.id)
-         - (select coalesce(sum(expense_sign(e.kind) * s.share_cents), 0) from expense_splits s join expenses e on e.id = s.expense_id where s.member_id = m.id)
-         + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id)
-         - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id)
+         ( (select coalesce(sum(expense_sign(e.kind) * p.paid_cents), 0) from expense_payers p join expenses e on e.id = p.expense_id where p.group_id = g.id and p.member_id = m.id and e.deleted_at is null)
+         - (select coalesce(sum(expense_sign(e.kind) * s.share_cents), 0) from expense_splits s join expenses e on e.id = s.expense_id where s.member_id = m.id and e.deleted_at is null)
+         + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id and p.deleted_at is null)
+         - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id and p.deleted_at is null)
          )::bigint
     from members m
     join groups g on g.id = m.group_id
@@ -354,7 +366,8 @@ begin
 end;
 $$;
 
--- Remove a category and move its expenses to 'general', in one transaction. Returns how many moved.
+-- Remove a category and move its expenses to 'general', in one transaction. Deleted ones move too, so that they can still be
+-- restored. Returns how many moved, not counting those.
 create or replace function remove_category(p_group_id uuid, p_id text, p_actor_name text)
 returns int
 language plpgsql
@@ -371,8 +384,10 @@ begin
   if v_label is null then
     raise exception 'Category % not found', p_id;
   end if;
-  update expenses set category = 'general' where group_id = p_group_id and category = p_id;
-  get diagnostics v_moved = row_count;
+  with moved as (
+    update expenses set category = 'general' where group_id = p_group_id and category = p_id returning deleted_at
+  )
+  select count(*) filter (where deleted_at is null) into v_moved from moved;
   delete from categories where group_id = p_group_id and id = p_id;
   insert into activity (group_id, kind, message, actor_name)
   select p_group_id,
@@ -385,6 +400,48 @@ begin
    where g.group_id = p_group_id and g.id = 'general';
   return v_moved;
 end;
+$$;
+
+-- Delete or restore one expense or payment, together with its activity entry, which is what it can be restored from. Returns false,
+-- and logs nothing, if there's nothing to do: it isn't in the group, or it's already deleted or restored, maybe by someone else just now.
+create or replace function set_deleted(p_group_id uuid, p_expense_id uuid, p_payment_id uuid, p_deleted boolean, p_actor_name text, p_activity_message text)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_amount bigint;
+begin
+  if p_expense_id is not null then
+    update expenses set deleted_at = case when p_deleted then now() end
+     where group_id = p_group_id and id = p_expense_id and (deleted_at is null) = p_deleted
+    returning amount_cents into v_amount;
+  else
+    update payments set deleted_at = case when p_deleted then now() end
+     where group_id = p_group_id and id = p_payment_id and (deleted_at is null) = p_deleted
+    returning amount_cents into v_amount;
+  end if;
+  if v_amount is null then
+    return false;
+  end if;
+  insert into activity (group_id, kind, message, actor_name, amount_cents, expense_id, payment_id)
+  values (p_group_id,
+          case when p_expense_id is not null then 'expense' else 'payment' end || case when p_deleted then '_deleted' else '_restored' end,
+          p_activity_message, p_actor_name, v_amount, p_expense_id, p_payment_id);
+  return true;
+end;
+$$;
+
+-- Everyone in a group who is on an expense or payment. Deleted ones count: restoring them needs the people on them.
+create or replace function members_with_history(p_group_id uuid)
+returns uuid[]
+language sql
+stable
+as $$
+  select coalesce(array_agg(member_id), '{}')
+    from (select member_id from expense_payers where group_id = p_group_id
+          union select s.member_id from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = p_group_id
+          union select from_member from payments where group_id = p_group_id
+          union select to_member from payments where group_id = p_group_id) as involved;
 $$;
 
 -- Only the server (service role) may call these.
@@ -404,3 +461,7 @@ revoke execute on function add_default_categories(uuid) from public, anon, authe
 revoke execute on function remove_category(uuid, text, text) from public, anon, authenticated;
 grant execute on function add_default_categories(uuid) to service_role;
 grant execute on function remove_category(uuid, text, text) to service_role;
+revoke execute on function set_deleted(uuid, uuid, uuid, boolean, text, text) from public, anon, authenticated;
+revoke execute on function members_with_history(uuid) from public, anon, authenticated;
+grant execute on function set_deleted(uuid, uuid, uuid, boolean, text, text) to service_role;
+grant execute on function members_with_history(uuid) to service_role;

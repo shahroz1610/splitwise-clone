@@ -20,7 +20,7 @@ export async function savePayment(id: string | null, body: Record<string, unknow
 
   const values = { from_member: from, to_member: to, amount_cents: amount, payment_date: paymentDate, note };
   const payments = db().from("payments");
-  const saving = id ? payments.update(values).eq("group_id", group.id).eq("id", id) : payments.insert({ ...values, group_id: group.id });
+  const saving = id ? payments.update(values).eq("group_id", group.id).eq("id", id).is("deleted_at", null) : payments.insert({ ...values, group_id: group.id });
   const row = check(await saving.select("id").maybeSingle()) as { id: string } | null;
   if (!row) throw new HttpError(404, "Payment not found.");
 
@@ -29,6 +29,7 @@ export async function savePayment(id: string | null, body: Record<string, unknow
     kind: id ? "payment_updated" : "payment_added",
     message: id ? `Updated payment: ${payer} → ${recipient} ${money}` : `${payer} paid ${recipient} ${money}`,
     amount_cents: amount,
+    payment_id: row.id,
   });
   return row;
 }

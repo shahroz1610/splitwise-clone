@@ -1,17 +1,20 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, Pencil, Plus, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import { Activity as ActivityIcon, Banknote, Pencil, Plus, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import { useState } from "react";
 import { useGroup } from "../store";
-import { Card, Empty } from "../ui";
+import { Button, Card, Empty, ErrorText } from "../ui";
 
 const ICONS: Record<string, typeof Plus> = {
   group_created: Plus,
   expense_added: Plus,
   expense_updated: Pencil,
   expense_deleted: Trash2,
+  expense_restored: RotateCcw,
   payment_added: Banknote,
   payment_updated: Pencil,
   payment_deleted: Trash2,
+  payment_restored: RotateCcw,
   member_added: UserCog,
   member_updated: UserCog,
   member_removed: UserCog,
@@ -60,10 +63,38 @@ export function ActivityTab() {
                   {timeAgo(a.created_at)}
                 </time>
               </p>
+              {a.can_restore && <Restore id={a.id} />}
             </div>
           </div>
         );
       })}
     </Card>
+  );
+}
+
+function Restore({ id }: { id: number }) {
+  const { api } = useGroup();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function restore() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("POST", `/activity/${id}/restore`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not restore it.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2">
+      <Button size="sm" onClick={restore} disabled={busy}>
+        <RotateCcw size={14} /> Restore
+      </Button>
+      <ErrorText>{error}</ErrorText>
+    </div>
   );
 }

@@ -162,7 +162,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
       footer={
         confirming ? (
           <>
-            <span className="mr-auto self-center text-sm text-muted">Delete this {income ? "entry" : "expense"}?</span>
+            <span className="mr-auto self-center text-sm text-muted">Delete this {income ? "entry" : "expense"}? You can restore it from Activity.</span>
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Keep
             </Button>

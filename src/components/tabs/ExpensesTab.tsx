@@ -177,7 +177,7 @@ function PaymentRow({ p }: { p: Payment }) {
           <b className="font-medium">{name(p.from_member)}</b> paid <b className="font-medium">{name(p.to_member) === "You" ? "you" : name(p.to_member)}</b>{" "}
           <span className="tabular">{fmt(p.amount_cents)}</span>
         </p>
-        {p.note && <p className="truncate text-xs text-muted">{p.note}</p>}
+        {confirm ? <p className="text-xs text-muted">You can restore it from Activity.</p> : p.note && <p className="truncate text-xs text-muted">{p.note}</p>}
       </div>
       {confirm ? (
         <div className="flex gap-1">
