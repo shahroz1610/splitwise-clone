@@ -1,6 +1,6 @@
 "use client";
 
-import { Banknote, Plus, Receipt, Search, Trash2 } from "lucide-react";
+import { Banknote, Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CATEGORIES, getCategory } from "@/lib/categories";
 import type { Expense, Payment } from "@/lib/types";
@@ -158,7 +158,7 @@ function ExpenseRow({ e }: { e: Expense }) {
 }
 
 function PaymentRow({ p }: { p: Payment }) {
-  const { member, meId, fmt, api } = useGroup();
+  const { member, meId, fmt, api, setDialog } = useGroup();
   const [confirm, setConfirm] = useState(false);
   const name = (id: string) => (id === meId ? "You" : (member(id)?.name ?? "?"));
   return (
@@ -184,9 +184,19 @@ function PaymentRow({ p }: { p: Payment }) {
           </Button>
         </div>
       ) : (
-        <button type="button" onClick={() => setConfirm(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete payment">
-          <Trash2 size={15} />
-        </button>
+        <div className="flex">
+          <button
+            type="button"
+            onClick={() => setDialog({ kind: "payment", payment: p })}
+            className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg"
+            aria-label="Edit payment"
+          >
+            <Pencil size={15} />
+          </button>
+          <button type="button" onClick={() => setConfirm(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete payment">
+            <Trash2 size={15} />
+          </button>
+        </div>
       )}
     </div>
   );

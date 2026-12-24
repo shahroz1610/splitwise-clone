@@ -10,6 +10,7 @@ const ICONS: Record<string, typeof Plus> = {
   expense_updated: Pencil,
   expense_deleted: Trash2,
   payment_added: Banknote,
+  payment_updated: Pencil,
   payment_deleted: Trash2,
   member_added: UserCog,
   member_updated: UserCog,

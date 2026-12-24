@@ -23,6 +23,7 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
+  ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
   ["add a person", () => ["POST", "/members", { name: "Mallory" }]],
   ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
@@ -76,9 +77,10 @@ describe("a group I was archived in", () => {
 
 describe("someone else's ids, sent through my own group", () => {
   /** What Mallory sends to her own group, and the answer she should get. */
-  const ATTEMPTS: [name: string, status: number, (w: World, ownExpense: string) => Request][] = [
+  const ATTEMPTS: [name: string, status: number, (w: World, ownExpense: string, ownPayment: string) => Request][] = [
     ["edit their expense", 404, ({ own: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Mallory, among: [p.Mallory] })]],
     ["delete their expense", 404, ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
+    ["edit their payment", 404, ({ own: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Mallory, p.Mike)]],
     ["delete their payment", 404, ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
@@ -90,15 +92,18 @@ describe("someone else's ids, sent through my own group", () => {
     ["record a payment to them", 400, ({ own, target }) => ["POST", "/payments", payment(own.people.Mallory, target.people.Olivia)]],
     ["record a payment from them", 400, ({ own, target }) => ["POST", "/payments", payment(target.people.Olivia, own.people.Mallory)]],
     ["record a payment between them", 400, ({ target }) => ["POST", "/payments", payment(target.people.Oscar, target.people.Olivia)]],
+    ["make my payment one to them", 400, ({ own, target }, _, id) => ["PATCH", `/payments/${id}`, payment(own.people.Mallory, target.people.Olivia)]],
+    ["make my payment one from them", 400, ({ own, target }, _, id) => ["PATCH", `/payments/${id}`, payment(target.people.Olivia, own.people.Mallory)]],
   ];
 
   test.each(ATTEMPTS)("can't %s (%i)", async (_name, status, request) => {
     const world = await twoGroups();
     const { mallory, own, target } = world;
     const ownExpense = await own.addExpense({ paidBy: own.people.Mallory, among: [own.people.Mallory] });
+    const ownPayment = await own.addPayment(own.people.Mallory, own.people.Mike, 100);
     const before = await Promise.all([groupRows(target.id), groupRows(own.id)]);
 
-    const [method, path, body] = request(world, ownExpense);
+    const [method, path, body] = request(world, ownExpense, ownPayment);
     const reply = await mallory.send(method, own.path(path), body);
 
     expect(reply.status, reply.text).toBe(status);

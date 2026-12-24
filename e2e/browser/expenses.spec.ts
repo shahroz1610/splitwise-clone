@@ -112,6 +112,31 @@ test("settle up", async ({ page }) => {
   await expect(page.getByText("You paid Ben €25.00")).toBeVisible();
 });
 
+test("correct a recorded payment", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo"]);
+  await group.addPayment(group.people.Ben, group.people.Anna, 1000);
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Edit payment" }).click();
+
+  const form = page.getByRole("dialog", { name: "Edit payment" });
+  await expect(form.getByLabel(/^Amount/)).toHaveValue("10.00");
+  await expect(form.getByLabel("Who paid")).toHaveValue(group.people.Ben);
+  await expect(form.getByLabel("Date")).toHaveValue("2026-06-02");
+  await form.getByLabel(/^Amount/).fill("12,50");
+  await form.getByLabel("Who paid").selectOption(group.people.Cleo);
+  await form.getByLabel("Date").fill("2026-06-05");
+  await form.getByLabel("Note (optional)").fill("Cash");
+  await form.getByRole("button", { name: "Save" }).click();
+
+  await expect(form).toBeHidden();
+  await expect(page.getByText("Cleo paid you €12.50")).toBeVisible();
+  await expect(page.getByText("Cash")).toBeVisible();
+  expect((await group.state()).payments).toMatchObject([{ from_member: group.people.Cleo, amount_cents: 1250, payment_date: "2026-06-05", note: "Cash" }]);
+  await openTab(page, "Activity");
+  await expect(page.getByText("Updated payment: Cleo → Anna €12.50")).toBeVisible();
+});
+
 test.describe("on a slow connection", () => {
   test.use(INTERCEPT);
 

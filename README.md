@@ -14,7 +14,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   **percentages**, or **shares**, with a live per-person preview. Amounts can be typed as `1,250.00` or `1.250,00`. Edit and delete. Search and filter by category/person.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
-- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it.
+- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
 - **People** — add, rename, delete (if they have no history) or archive (once settled up) members.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.

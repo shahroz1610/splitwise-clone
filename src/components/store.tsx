@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
-import type { Expense, GroupState, Member } from "@/lib/types";
+import type { Expense, GroupState, Member, Payment } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -12,7 +12,12 @@ export interface SettlePrefill {
   amount?: number;
 }
 
-type Dialog = { kind: "expense"; expense: Expense | null } | { kind: "expense-detail"; expense: Expense } | { kind: "settle"; prefill: SettlePrefill } | null;
+type Dialog =
+  | { kind: "expense"; expense: Expense | null }
+  | { kind: "expense-detail"; expense: Expense }
+  | { kind: "settle"; prefill: SettlePrefill }
+  | { kind: "payment"; payment: Payment }
+  | null;
 
 interface Store {
   state: GroupState | null;
