@@ -6,6 +6,13 @@ export interface Settings {
   simplify_debts: boolean;
 }
 
+/** How new expenses in a group start out. Only names people who were active when it was set. */
+export interface DefaultSplit {
+  split_type: Exclude<SplitType, "exact">;
+  /** `value` is a percentage or a number of shares, and 0 for "equal". */
+  entries: { member_id: string; value: number }[];
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -16,6 +23,15 @@ export interface Member {
   avatar_url: string | null;
   /** Whether an account has claimed this member. */
   linked: boolean;
+}
+
+/** What an expense can be filed under. Every group has its own list, and there's always one with the id "general". */
+export interface Category {
+  id: string;
+  label: string;
+  /** A key of CATEGORY_ICONS. */
+  icon: string;
+  color: string;
 }
 
 export interface ExpenseSplit {
@@ -59,7 +75,9 @@ export interface Activity {
 
 export interface GroupState {
   settings: Settings;
+  default_split: DefaultSplit | null;
   members: Member[];
+  categories: Category[];
   expenses: Expense[];
   payments: Payment[];
   activity: Activity[];

@@ -2,9 +2,10 @@
 
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
+import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
-import type { Expense, GroupState, Member } from "@/lib/types";
+import type { Category, Expense, GroupState, Member, Payment } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -12,9 +13,15 @@ export interface SettlePrefill {
   amount?: number;
 }
 
-type Dialog = { kind: "expense"; expense: Expense | null } | { kind: "expense-detail"; expense: Expense } | { kind: "settle"; prefill: SettlePrefill } | null;
+type Dialog =
+  | { kind: "expense"; expense: Expense | null }
+  | { kind: "expense-detail"; expense: Expense }
+  | { kind: "settle"; prefill: SettlePrefill }
+  | { kind: "payment"; payment: Payment }
+  | null;
 
 interface Store {
+  groupId: string;
   state: GroupState | null;
   /** Set when the group can't be shown. Not being a member looks the same as the group not existing. */
   blocked: "signed_out" | "not_found" | null;
@@ -28,6 +35,8 @@ interface Store {
   fmt: (cents: number) => string;
   member: (id: string) => Member | undefined;
   activeMembers: Member[];
+  /** The category with this id, or General if the group doesn't have it (any more). */
+  category: (id: string) => Category;
   stats: Map<string, MemberStats>;
   debts: Debt[];
   dialog: Dialog;
@@ -93,6 +102,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const value = useMemo<Store>(() => {
     const members = state?.members ?? [];
     const byId = new Map(members.map((m) => [m.id, m]));
+    const categories = new Map(state?.categories.map((c) => [c.id, c]));
     const currency = state?.settings.currency ?? "USD";
     const { stats, debts } = groupDebts(
       members.map((m) => m.id),
@@ -102,6 +112,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     );
     const meId = state?.viewer.member_id ?? null;
     return {
+      groupId,
       state,
       blocked,
       loadError,
@@ -111,13 +122,14 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       me: meId ? (byId.get(meId) ?? null) : null,
       fmt: (c: number) => formatMoney(c, currency),
       member: (id: string) => byId.get(id),
+      category: (id: string) => categories.get(id) ?? categories.get(GENERAL)!,
       activeMembers: members.filter((m) => !m.archived),
       stats,
       debts,
       dialog,
       setDialog,
     };
-  }, [state, blocked, loadError, reload, api, dialog]);
+  }, [groupId, state, blocked, loadError, reload, api, dialog]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -127,3 +139,22 @@ export function useGroup(): Store {
   if (!s) throw new Error("useGroup must be used inside GroupProvider");
   return s;
 }
+
+/**
+ * The people a form offers: everyone active, plus `alsoIds`, who are on what's being edited. Whoever is there while the form is
+ * open stays, even if someone else removes them in the meantime, shown as archived. Otherwise a list would show another person
+ * than the one that's chosen and saved, and a split would silently change.
+ */
+export function usePeople(alsoIds: (string | undefined)[] = []): Member[] {
+  const { activeMembers, member } = useGroup();
+  const [seen, setSeen] = useState(() => [...activeMembers, ...[...new Set(alsoIds)].flatMap((id) => (id && member(id)?.archived ? [member(id)!] : []))]);
+  const joined = activeMembers.filter((m) => !seen.some((s) => s.id === m.id));
+  if (joined.length) setSeen([...seen, ...joined]);
+  return useMemo(() => {
+    const active = new Set(activeMembers.map((m) => m.id));
+    return [...activeMembers, ...seen.filter((m) => !active.has(m.id)).map((m) => ({ ...m, archived: true }))];
+  }, [activeMembers, seen]);
+}
+
+/** Their name in a form, saying so if they're no longer in the group. */
+export const personName = (m: Member) => (m.archived ? `${m.name} (former member)` : m.name);

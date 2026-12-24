@@ -94,4 +94,40 @@ describe("payments", () => {
     }
     expect((await group.state()).payments).toEqual([]);
   });
+
+  test("can be edited: people, amount, date and note", async () => {
+    const { anna, group, p } = await flat();
+    const [id, other] = [await group.addPayment(p.Ben, p.Anna, 1234), await group.addPayment(p.Ben, p.Anna, 1)];
+    await anna.must("PATCH", group.path(`/payments/${id}`), { from_member: p.Anna, to_member: p.Cleo, amount_cents: 2000, payment_date: "2026-05-31", note: " Cash " });
+
+    const { payments, activity } = await group.state();
+    expect(payments).toHaveLength(2);
+    expect(payments.find((x) => x.id === id)).toMatchObject({ from_member: p.Anna, to_member: p.Cleo, amount_cents: 2000, payment_date: "2026-05-31", note: "Cash" });
+    expect(payments.find((x) => x.id === other)).toMatchObject({ from_member: p.Ben, to_member: p.Anna, amount_cents: 1 });
+    expect(activity[0]).toMatchObject({ kind: "payment_updated", actor_name: "Anna", message: "Updated payment: Anna → Cleo $20.00", amount_cents: 2000 });
+  });
+
+  test("an edit has to pass the same checks, and a refused one changes nothing", async () => {
+    const { anna, group, p } = await flat();
+    const id = await group.addPayment(p.Ben, p.Anna, 1234);
+    const before = await group.state();
+    const good = payment(p.Anna, p.Ben);
+    for (const body of [
+      payment(p.Anna, p.Anna),
+      payment(p.Anna, p.Ben, 0),
+      payment(p.Anna, NO_SUCH_ID),
+      { ...good, payment_date: "soon" },
+      { ...good, note: "x".repeat(301) },
+      {},
+    ]) {
+      expect((await anna.send("PATCH", group.path(`/payments/${id}`), body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await group.state()).toEqual(before);
+  });
+
+  test.each([NO_SUCH_ID, "zzz"])("editing the missing payment %s is a 404", async (id) => {
+    const { anna, group, p } = await flat();
+    expect((await anna.send("PATCH", group.path(`/payments/${id}`), payment(p.Anna, p.Ben))).status).toBe(404);
+    expect((await group.state()).payments).toEqual([]);
+  });
 });

@@ -2,11 +2,13 @@
 
 import { ArrowRight, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { getCategory } from "@/lib/categories";
-import { ambiguousAmount, centsToInput, toCents } from "@/lib/money";
-import type { Expense } from "@/lib/types";
+import { readAmount } from "@/lib/calculator";
+import { categoryIcon } from "@/lib/categories";
+import { centsToInput } from "@/lib/money";
+import type { Expense, Payment } from "@/lib/types";
+import { AmountInput } from "./AmountInput";
 import { ExpenseForm } from "./ExpenseForm";
-import { type SettlePrefill, useGroup } from "./store";
+import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
 export function Dialogs() {
@@ -19,36 +21,47 @@ export function Dialogs() {
     case "expense-detail":
       return <ExpenseDetail expense={dialog.expense} onClose={close} />;
     case "settle":
-      return <SettleForm prefill={dialog.prefill} onClose={close} />;
+      return <PaymentForm payment={null} prefill={dialog.prefill} onClose={close} />;
+    case "payment": {
+      const { payment } = dialog;
+      return <PaymentForm payment={payment} prefill={{ from: payment.from_member, to: payment.to_member, amount: payment.amount_cents }} onClose={close} />;
+    }
   }
 }
 
-function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () => void }) {
+function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; prefill: SettlePrefill; onClose: () => void }) {
   const { activeMembers, meId, api, debts, member, fmt, state } = useGroup();
+  const people = usePeople([prefill.from, prefill.to]);
   const [from, setFrom] = useState(prefill.from ?? meId ?? activeMembers[0]?.id ?? "");
-  const [to, setTo] = useState(prefill.to ?? activeMembers.find((m) => m.id !== (prefill.from ?? meId))?.id ?? "");
+  const [to, setTo] = useState(prefill.to ?? activeMembers.find((m) => m.id !== (prefill.from ?? meId))?.id ?? meId ?? "");
   const [amount, setAmount] = useState(prefill.amount ? centsToInput(prefill.amount) : "");
-  const [date, setDate] = useState(today());
-  const [note, setNote] = useState("");
+  const [date, setDate] = useState(payment?.payment_date ?? today());
+  const [note, setNote] = useState(payment?.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Suggested amount for the currently selected pair, if they have an outstanding debt.
-  const suggested = debts.find((d) => d.from === from && d.to === to)?.amount;
-  const people = [...activeMembers, ...[prefill.from, prefill.to].map((id) => (id ? member(id) : undefined)).filter((m) => m?.archived)] as typeof activeMembers;
+  // Suggested amount for the currently selected pair, if they have an outstanding debt. Not when editing: that debt is
+  // what's left after this payment, not what the payment should have been.
+  const suggested = payment ? undefined : debts.find((d) => d.from === from && d.to === to)?.amount;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const cents = toCents(amount);
+    const { cents, error: unclear } = readAmount(amount);
     if (from === to) return setError("Choose two different people.");
-    if (!(cents > 0)) return setError(ambiguousAmount(amount) ?? "Enter an amount greater than zero.");
+    if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
     setSaving(true);
     try {
-      await api("POST", "/payments", { from_member: from, to_member: to, amount_cents: cents, payment_date: date, note: note.trim() || null });
+      await api(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
+        from_member: from,
+        to_member: to,
+        amount_cents: cents,
+        payment_date: date,
+        note: note.trim() || null,
+      });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record the payment.");
+      setError(err instanceof Error ? err.message : "Could not save the payment.");
     } finally {
       setSaving(false);
     }
@@ -58,30 +71,30 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
     <Modal
       open
       onClose={onClose}
-      title="Settle up"
+      title={payment ? "Edit payment" : "Settle up"}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="settle-form" variant="primary" disabled={saving}>
-            {saving ? "Saving…" : "Record payment"}
+            {saving ? "Saving…" : payment ? "Save" : "Record payment"}
           </Button>
         </>
       }
     >
       <form id="settle-form" onSubmit={submit} className="space-y-4">
         <div className="flex items-center justify-center gap-4 py-2">
-          <Avatar member={member(from)} size={48} />
+          <Avatar member={people.find((m) => m.id === from)} size={48} />
           <ArrowRight className="text-muted" />
-          <Avatar member={member(to)} size={48} />
+          <Avatar member={people.find((m) => m.id === to)} size={48} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Who paid">
             <Select value={from} onChange={(e) => setFrom(e.target.value)}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.id === meId ? `${m.name} (you)` : m.name}
+                  {m.id === meId ? `${m.name} (you)` : personName(m)}
                 </option>
               ))}
             </Select>
@@ -90,7 +103,7 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
             <Select value={to} onChange={(e) => setTo(e.target.value)}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.id === meId ? `${m.name} (you)` : m.name}
+                  {m.id === meId ? `${m.name} (you)` : personName(m)}
                 </option>
               ))}
             </Select>
@@ -106,7 +119,7 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
             ) : undefined
           }
         >
-          <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="tabular text-lg" autoFocus />
+          <AmountInput label={`Amount (${state?.settings.currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-lg" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
@@ -123,11 +136,11 @@ function SettleForm({ prefill, onClose }: { prefill: SettlePrefill; onClose: () 
 }
 
 function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
-  const { member, fmt, meId, api, setDialog } = useGroup();
+  const { member, category, fmt, meId, api, setDialog } = useGroup();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cat = getCategory(expense.category);
-  const Icon = cat.icon;
+  const cat = category(expense.category);
+  const Icon = categoryIcon(cat.icon);
 
   async function remove() {
     try {

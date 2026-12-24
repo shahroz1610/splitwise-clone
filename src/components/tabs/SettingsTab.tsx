@@ -1,16 +1,18 @@
 "use client";
 
-import { Copy, LogOut, RefreshCw } from "lucide-react";
+import { Copy, Download, LogOut, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CURRENCIES } from "@/lib/money";
 import { useLatest } from "@/lib/request";
 import type { GroupState, Settings } from "@/lib/types";
+import { CategoriesCard } from "../Categories";
+import { DefaultSplitCard } from "../DefaultSplit";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
-import { Avatar, Button, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
+import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
 
 export function SettingsTab() {
-  const { state, api, me } = useGroup();
+  const { groupId, state, api, me } = useGroup();
   const { signOut, signOutError } = useSignOut();
   // Values the server has accepted but the group on screen doesn't show yet. They stand in for the old ones until the
   // next refresh, which may be the one after a save or, if that failed, a later one. `over` is the state they cover.
@@ -84,6 +86,20 @@ export function SettingsTab() {
           <p className="text-xs text-muted">Minimise the number of payments needed to settle the group.</p>
         </div>
         <Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => api("PATCH", "/settings", { simplify_debts: v }).catch(() => {})} />
+      </Card>
+
+      <DefaultSplitCard />
+
+      <CategoriesCard />
+
+      <Card className="flex items-center gap-4 p-5">
+        <div className="flex-1">
+          <p className="text-sm font-medium">Export</p>
+          <p className="text-xs text-muted">All expenses and payments as a CSV file, for Excel, Google Sheets or Numbers.</p>
+        </div>
+        <a href={`/api/groups/${groupId}/export`} download className={buttonClass()}>
+          <Download size={15} /> Download
+        </a>
       </Card>
 
       <Card className="flex items-center gap-4 p-5">

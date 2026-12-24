@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import type { Account, Member, Settings } from "../types";
+import type { Account, DefaultSplit, Member, Settings } from "../types";
 import { check } from "./check";
 import { timed } from "./http-timing";
 import { allGroupRows, compare, isUuid } from "./rows";
@@ -62,6 +62,7 @@ export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
 export interface GroupContext {
   id: string;
   settings: Settings;
+  defaultSplit: DefaultSplit | null;
   /** Everyone in the group, archived people included, oldest first. */
   members: Map<string, Member>;
 }
@@ -82,9 +83,9 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   // One wave: the group plus every member (the viewer is among them), so mutations need no further lookups.
   const [groupRes, rows] = await timed(
     "viewer group+members",
-    Promise.all([db().from("groups").select("name, currency, simplify_debts").eq("id", groupId).maybeSingle(), allGroupRows<MemberRow>("members", "*", groupId)]),
+    Promise.all([db().from("groups").select("name, currency, simplify_debts, default_split").eq("id", groupId).maybeSingle(), allGroupRows<MemberRow>("members", "*", groupId)]),
   );
-  const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean } | null;
+  const group = check(groupRes) as { name: string; currency: string; simplify_debts: boolean; default_split: DefaultSplit | null } | null;
   const own = rows.find((m) => m.auth_user_id === user.id);
   if (!group || !own || own.archived) return null;
 
@@ -96,6 +97,7 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
     group: {
       id: groupId,
       settings: { group_name: group.name, currency: group.currency, simplify_debts: group.simplify_debts },
+      defaultSplit: group.default_split,
       members,
     },
   };
