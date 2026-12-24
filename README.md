@@ -106,7 +106,7 @@ address and keys come from the local Supabase stack each time, and every command
 
 ```bash
 bun install
-bun run db:start     # Postgres, Auth and a test mailbox in Docker, with the migrations applied
+bun run db:start     # Postgres, Auth, Storage and a test mailbox in Docker, with the migrations applied
 bun run db:seed      # demo users and groups; safe to run again
 bun run dev:local    # the app on http://localhost:3000, using the local database
 ```
@@ -131,7 +131,8 @@ bun run test:browser                              # phone-sized Chromium, with P
 ```
 
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
-make stays in the local database until `db:reset`. They run the app on port 3100. To run a few of them:
+make stays in the local database until `db:reset`. One of them upgrades a filled database from the single-group version with every migration
+there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
