@@ -3,7 +3,7 @@
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CATEGORIES } from "@/lib/categories";
-import { centsToInput, toCents } from "@/lib/money";
+import { ambiguousAmount, centsToInput, parseDecimal, toCents } from "@/lib/money";
 import { computeSplits } from "@/lib/splits";
 import type { Expense, ExpenseInput, SplitType } from "@/lib/types";
 import { useGroup } from "./store";
@@ -15,6 +15,12 @@ const SPLIT_TABS: { id: SplitType; label: string; hint: string }[] = [
   { id: "percent", label: "Percent", hint: "Enter each person's percentage." },
   { id: "shares", label: "Shares", hint: "e.g. 2 shares for a couple, 1 for a single." },
 ];
+
+/** What someone typed next to a person: 0 when blank, NaN when it isn't a number (or, for money, not a clear one). */
+function entryValue(text: string | undefined, type: SplitType) {
+  if (!text?.trim()) return 0;
+  return type === "exact" ? toCents(text) / 100 : parseDecimal(text);
+}
 
 export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onClose: () => void }) {
   const { activeMembers, state, member, meId, api, fmt } = useGroup();
@@ -38,9 +44,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const [date, setDate] = useState(expense?.expense_date ?? today());
   const [notes, setNotes] = useState(expense?.notes ?? "");
   const [splitType, setSplitType] = useState<SplitType>(expense?.split_type ?? "equal");
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(expense ? expense.splits.map((s) => s.member_id) : activeMembers.map((m) => m.id)),
-  );
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(expense ? expense.splits.map((s) => s.member_id) : activeMembers.map((m) => m.id)));
   const [values, setValues] = useState<Record<string, string>>(() => {
     if (!expense || expense.split_type === "equal") return {};
     return Object.fromEntries(expense.splits.map((s) => [s.member_id, s.input_value == null ? "" : String(s.input_value)]));
@@ -52,15 +56,11 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
 
   const entries = useMemo(() => {
     if (splitType === "equal") return people.filter((p) => selected.has(p.id)).map((p) => ({ member_id: p.id, value: 0 }));
-    return people
-      .map((p) => ({ member_id: p.id, value: Number(values[p.id] || 0) }))
-      .filter((e) => Number.isFinite(e.value) && e.value > 0);
+    // Only blank or zero leaves someone out. Unreadable text stays in as NaN, which computeSplits reports.
+    return people.map((p) => ({ member_id: p.id, value: entryValue(values[p.id], splitType) })).filter((e) => e.value !== 0);
   }, [splitType, people, selected, values]);
 
-  const preview = useMemo(
-    () => (amountCents > 0 ? computeSplits(amountCents, splitType, entries) : null),
-    [amountCents, splitType, entries],
-  );
+  const preview = useMemo(() => (amountCents > 0 ? computeSplits(amountCents, splitType, entries) : null), [amountCents, splitType, entries]);
   const shareOf = (id: string) => (preview?.ok ? preview.shares.find((s) => s.member_id === id)?.share_cents : undefined);
 
   function changeType(t: SplitType) {
@@ -74,6 +74,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
 
   const remaining = (() => {
     const sum = entries.reduce((a, e) => a + e.value, 0);
+    if (Number.isNaN(sum)) return null;
     if (splitType === "exact" && amountCents > 0) {
       const left = amountCents - Math.round(sum * 100);
       return left === 0 ? null : `${fmt(Math.abs(left))} ${left > 0 ? "left" : "over"}`;
@@ -89,8 +90,10 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     e.preventDefault();
     setError(null);
     if (!description.trim()) return setError("Add a description.");
-    if (!(amountCents > 0)) return setError("Enter an amount greater than zero.");
+    if (!(amountCents > 0)) return setError(ambiguousAmount(amount) ?? "Enter an amount greater than zero.");
     if (!paidBy) return setError("Choose who paid.");
+    const unclear = splitType === "exact" && people.map((p) => ambiguousAmount(values[p.id] ?? "")).find(Boolean);
+    if (unclear) return setError(unclear);
     if (preview && !preview.ok) return setError(preview.error);
 
     const payload: ExpenseInput = {
@@ -105,7 +108,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     };
     setSaving(true);
     try {
-      await api(expense ? "PUT" : "POST", expense ? `/api/expenses/${expense.id}` : "/api/expenses", { ...payload });
+      await api(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
@@ -178,10 +181,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                 key={t.id}
                 type="button"
                 onClick={() => changeType(t.id)}
-                className={cx(
-                  "rounded-md py-1.5 font-medium transition-colors",
-                  splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg",
-                )}
+                className={cx("rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
               >
                 {t.label}
               </button>
@@ -192,7 +192,8 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
           <ul className="divide-y divide-border rounded-lg border border-border">
             {people.map((p) => {
               const share = shareOf(p.id);
-              const isIn = splitType === "equal" ? selected.has(p.id) : Number(values[p.id] || 0) > 0;
+              const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType);
+              const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
               return (
                 <li key={p.id} className="flex items-center gap-3 px-3 py-2">
                   {splitType === "equal" ? (
@@ -208,12 +209,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                       }
                       className="flex flex-1 items-center gap-3 text-left"
                     >
-                      <span
-                        className={cx(
-                          "flex h-5 w-5 items-center justify-center rounded-md border",
-                          isIn ? "border-fg bg-fg text-bg" : "border-border",
-                        )}
-                      >
+                      <span className={cx("flex h-5 w-5 items-center justify-center rounded-md border", isIn ? "border-fg bg-fg text-bg" : "border-border")}>
                         {isIn && <Check size={13} strokeWidth={3} />}
                       </span>
                       <Avatar member={p} size={26} />
@@ -229,7 +225,8 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                           value={values[p.id] ?? ""}
                           onChange={(e) => setValues((v) => ({ ...v, [p.id]: e.target.value }))}
                           placeholder="0"
-                          className={cx(inputClass, "h-8 pr-8 text-right tabular")}
+                          className={cx(inputClass, "h-8 pr-8 text-right tabular", Number.isNaN(value) && "border-owe text-owe")}
+                          aria-invalid={Number.isNaN(value)}
                           aria-label={`${p.name} ${splitType}`}
                         />
                         <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">

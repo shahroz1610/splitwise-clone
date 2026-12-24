@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -10,12 +10,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
-export function Button({
-  variant = "secondary",
-  size = "md",
-  className,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
+export function Button({ variant = "secondary", size = "md", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
   return (
     <button
       {...props}
@@ -35,13 +30,15 @@ export function Button({
 export const inputClass =
   "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base outline-none transition-colors placeholder:text-muted focus:border-fg/40 focus:ring-2 focus:ring-fg/10 md:h-10 md:text-sm";
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input {...props} className={cx(inputClass, className)} />;
 }
 
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...props} className={cx(inputClass, "appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-8", className)}
+    <select
+      {...props}
+      className={cx(inputClass, "appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-8", className)}
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -54,6 +51,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as children
     <label className="block space-y-1.5">
       <span className="text-[13px] font-medium text-muted">{label}</span>
       {children}
@@ -66,11 +64,11 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cx("rounded-xl border border-border bg-surface", className)}>{children}</div>;
 }
 
-export function Avatar({ member, size = 32 }: { member?: Member | null; size?: number }) {
+export function Avatar({ member, size = 32 }: { member?: (Pick<Member, "name"> & Partial<Pick<Member, "color" | "avatar_url">>) | null; size?: number }) {
   const [broken, setBroken] = useState(false);
   if (member?.avatar_url && !broken) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
+      // biome-ignore lint/performance/noImgElement: a tiny Google profile picture, already sized and served by Google
       <img
         src={member.avatar_url}
         alt=""
@@ -130,17 +128,21 @@ export function Modal({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal aria-label={title}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for the Close button, which is next to it */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the dialog, see above */}
       <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
       <div
-        className={cx(
-          "relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-border bg-surface shadow-xl sm:rounded-2xl",
-          wide ? "sm:max-w-xl" : "sm:max-w-md",
-        )}
+        className={cx("relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-border bg-surface shadow-xl sm:rounded-2xl", wide ? "sm:max-w-xl" : "sm:max-w-md")}
       >
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border sm:hidden" aria-hidden />
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <h2 className="text-base font-semibold">{title}</h2>
-          <button onClick={onClose} className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label="Close">
+          <button
+            type="button"
+            onClick={onClose}
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg"
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>
@@ -176,6 +178,30 @@ export function Empty({ icon, title, children }: { icon: ReactNode; title: strin
       <div className="mb-3 rounded-full bg-subtle p-3 text-muted">{icon}</div>
       <p className="font-medium">{title}</p>
       {children && <div className="mt-1 max-w-sm text-sm text-muted">{children}</div>}
+    </div>
+  );
+}
+
+/** Full-screen spinner. */
+export function Loading() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center p-6">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-fg" role="status" aria-label="Loading" />
+    </div>
+  );
+}
+
+/** Full-screen error with a way to retry. */
+export function LoadFailed({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center p-6">
+      <Card className="max-w-md p-6 text-center">
+        <p className="font-medium">{title}</p>
+        <p className="mt-1 text-sm text-muted">{message}</p>
+        <Button className="mt-4" onClick={onRetry}>
+          Try again
+        </Button>
+      </Card>
     </div>
   );
 }

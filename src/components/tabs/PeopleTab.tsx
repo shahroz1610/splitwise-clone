@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useGroup } from "../store";
 import { Avatar, Button, Card, cx, Empty, ErrorText, Input } from "../ui";
 
-export function PeopleTab() {
+export function PeopleTab({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { state, stats, fmt, api, meId } = useGroup();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +19,7 @@ export function PeopleTab() {
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/api/members", { name: name.trim() });
+      await api("POST", "/members", { name: name.trim() });
       setName("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add.");
@@ -37,6 +37,13 @@ export function PeopleTab() {
             <UserPlus size={16} /> Add
           </Button>
         </form>
+        <p className="mt-3 text-xs text-muted">
+          To let someone sign in and see the group, send them the{" "}
+          <button type="button" onClick={onOpenSettings} className="font-medium text-fg underline underline-offset-2">
+            invite link in Settings
+          </button>
+          .
+        </p>
         {error && (
           <div className="mt-3">
             <ErrorText>{error}</ErrorText>
@@ -67,7 +74,7 @@ export function PeopleTab() {
               <div key={m.id} className="flex items-center gap-3 px-4 py-2.5">
                 <Avatar member={m} size={26} />
                 <span className="flex-1 text-sm text-muted">{m.name}</span>
-                <Button size="sm" variant="ghost" onClick={() => api("PATCH", `/api/members/${m.id}`, { archived: false }).catch(() => {})}>
+                <Button size="sm" variant="ghost" onClick={() => api("PATCH", `/members/${m.id}`, { archived: false }).catch(() => {})}>
                   <RotateCcw size={14} /> Restore
                 </Button>
               </div>
@@ -87,8 +94,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
   const [error, setError] = useState<string | null>(null);
 
   const referenced =
-    state!.expenses.some((e) => e.paid_by === id || e.splits.some((s) => s.member_id === id)) ||
-    state!.payments.some((p) => p.from_member === id || p.to_member === id);
+    state!.expenses.some((e) => e.paid_by === id || e.splits.some((s) => s.member_id === id)) || state!.payments.some((p) => p.from_member === id || p.to_member === id);
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);
@@ -109,7 +115,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
-                await api("PATCH", `/api/members/${id}`, { name });
+                await api("PATCH", `/members/${id}`, { name });
                 setEditing(false);
               });
             }}
@@ -118,7 +124,17 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
             <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name">
               <Check size={15} />
             </Button>
-            <Button size="sm" type="button" variant="ghost" className="h-9" onClick={() => (setEditing(false), setName(m.name))} aria-label="Cancel">
+            <Button
+              size="sm"
+              type="button"
+              variant="ghost"
+              className="h-9"
+              onClick={() => {
+                setEditing(false);
+                setName(m.name);
+              }}
+              aria-label="Cancel"
+            >
               <X size={15} />
             </Button>
           </form>
@@ -134,12 +150,13 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </p>
               <p className="truncate text-[11px] text-muted">{m.linked ? m.email : "Hasn't signed in yet"}</p>
             </div>
-            <button onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
+            <button type="button" onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
               <Pencil size={15} />
             </button>
             {isMe ? null : referenced ? (
               <button
-                onClick={() => run(() => api("PATCH", `/api/members/${id}`, { archived: true }))}
+                type="button"
+                onClick={() => run(() => api("PATCH", `/members/${id}`, { archived: true }))}
                 disabled={net !== 0}
                 title={net !== 0 ? "Settle up before removing" : "Remove from group (keeps history)"}
                 className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg disabled:opacity-30"
@@ -149,7 +166,8 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </button>
             ) : (
               <button
-                onClick={() => run(() => api("DELETE", `/api/members/${id}`))}
+                type="button"
+                onClick={() => run(() => api("DELETE", `/members/${id}`))}
                 className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger"
                 aria-label={`Delete ${m.name}`}
               >

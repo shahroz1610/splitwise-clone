@@ -1,8 +1,12 @@
 "use client";
 
-import { Activity, BarChart3, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
+import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AuthScreen, CenteredCard } from "./AuthScreen";
 import { Dialogs } from "./Dialogs";
+import { InstallPrompt } from "./Pwa";
+import { useSignOut } from "./SignOut";
 import { GroupProvider, useGroup } from "./store";
 import { ActivityTab } from "./tabs/ActivityTab";
 import { BalancesTab } from "./tabs/BalancesTab";
@@ -10,9 +14,7 @@ import { ExpensesTab } from "./tabs/ExpensesTab";
 import { InsightsTab } from "./tabs/InsightsTab";
 import { PeopleTab } from "./tabs/PeopleTab";
 import { SettingsTab } from "./tabs/SettingsTab";
-import { AuthScreen } from "./AuthScreen";
-import { InstallPrompt } from "./Pwa";
-import { Avatar, Button, Card, cx } from "./ui";
+import { Avatar, Button, Card, cx, LoadFailed, Loading } from "./ui";
 
 const TABS = [
   { id: "expenses", label: "Expenses", icon: Receipt },
@@ -24,9 +26,9 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-export default function App() {
+export default function App({ groupId }: { groupId: string }) {
   return (
-    <GroupProvider>
+    <GroupProvider groupId={groupId}>
       <Shell />
       <Dialogs />
     </GroupProvider>
@@ -44,35 +46,36 @@ function useHashTab(): [TabId, (t: TabId) => void] {
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
-  return [tab, (t) => (window.location.hash = t)];
+  const select = (t: TabId) => {
+    if (t === tab) return;
+    // Not location.hash: that adds a history entry Next doesn't recognise, so Back from another page would
+    // change the URL without changing the screen.
+    window.history.pushState(null, "", `#${t}`);
+    setTab(t);
+  };
+  return [tab, select];
 }
 
 function Shell() {
-  const { state, gate, loadError, reload, setDialog, activeMembers } = useGroup();
+  const { state, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
   const [tab, setTab] = useHashTab();
 
-  if (gate) return <AuthScreen gate={gate} />;
-
-  if (!state) {
+  if (blocked === "signed_out") return <AuthScreen />;
+  if (blocked === "not_found") {
     return (
-      <div className="flex min-h-dvh items-center justify-center p-6">
-        {loadError ? (
-          <Card className="max-w-md p-6 text-center">
-            <p className="font-medium">Couldn&apos;t load the group</p>
-            <p className="mt-1 text-sm text-muted">{loadError}</p>
-            <Button className="mt-4" onClick={reload}>
-              Try again
-            </Button>
-          </Card>
-        ) : (
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-fg" aria-label="Loading" />
-        )}
-      </div>
+      <CenteredCard>
+        <p className="font-medium">Group not found</p>
+        <p className="mt-1 text-sm text-muted">It doesn&apos;t exist, or you&apos;re not a member. If you were invited, open the invite link again.</p>
+        <Link href="/" className="mt-4 inline-block text-sm font-medium underline underline-offset-2">
+          Your groups
+        </Link>
+      </CenteredCard>
     );
   }
 
-  const addExpense = () =>
-    (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
+  if (!state) return loadError ? <LoadFailed title="Couldn't load the group" message={loadError} onRetry={reload} /> : <Loading />;
+
+  const addExpense = () => (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
   const settleUp = () => setDialog({ kind: "settle", prefill: {} });
 
   return (
@@ -87,6 +90,7 @@ function Shell() {
             {TABS.map((t) => (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setTab(t.id)}
                 className={cx(
                   "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
@@ -102,7 +106,7 @@ function Shell() {
 
         {tab === "expenses" && <ExpensesTab onAdd={addExpense} />}
         {tab === "balances" && <BalancesTab />}
-        {tab === "people" && <PeopleTab />}
+        {tab === "people" && <PeopleTab onOpenSettings={() => setTab("settings")} />}
         {tab === "activity" && <ActivityTab />}
         {tab === "insights" && <InsightsTab />}
         {tab === "settings" && <SettingsTab />}
@@ -144,12 +148,21 @@ function BottomNav({ tab, setTab }: { tab: TabId; setTab: (t: TabId) => void }) 
 }
 
 function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }) {
-  const { state, activeMembers, me, signOut } = useGroup();
+  const { state, activeMembers, me } = useGroup();
+  const { signOut, signOutError } = useSignOut();
   const s = state!;
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-bg/90 backdrop-blur md:static md:border-b-0 md:bg-transparent">
       <div className="flex items-center gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 md:px-6 md:pt-7 md:pb-7">
+        <Link
+          href="/"
+          className="-mr-1 -ml-3 flex h-11 w-9 shrink-0 touch-manipulation items-center justify-center rounded-lg text-muted hover:bg-subtle hover:text-fg"
+          aria-label="Back to your groups"
+          title="Your groups"
+        >
+          <ChevronLeft size={22} />
+        </Link>
         <div className="mr-auto min-w-0">
           <h1 className="truncate text-lg font-semibold tracking-tight md:text-2xl">{s.settings.group_name}</h1>
           <div className="mt-1.5 flex items-center gap-2">
@@ -178,7 +191,13 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
           <div className="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pr-1 pl-1">
             <Avatar member={me} size={28} />
             <span className="hidden max-w-32 truncate text-[13px] font-medium md:inline">{me?.name}</span>
-            <button onClick={signOut} className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8" title={`Sign out ${s.viewer.email}`} aria-label="Sign out">
+            <button
+              type="button"
+              onClick={signOut}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8"
+              title={`Sign out ${s.viewer.email}`}
+              aria-label="Sign out"
+            >
               <LogOut size={16} />
             </button>
           </div>
@@ -190,6 +209,7 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
           </div>
         </div>
       </div>
+      {signOutError}
     </header>
   );
 }

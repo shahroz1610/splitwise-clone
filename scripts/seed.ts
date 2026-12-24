@@ -1,0 +1,152 @@
+import { SQL } from "bun";
+import { formatMoney } from "../src/lib/money";
+import { computeSplits } from "../src/lib/splits";
+import type { SplitType } from "../src/lib/types";
+import { authAdmin } from "./auth-admin";
+import type { LocalStack } from "./local-stack";
+
+/** Only ever used on the local stack, so it's fine for these to be public. */
+export const PASSWORD = "splitwisely-local";
+export const USERS = [
+  { name: "Anna", email: "anna@example.com" },
+  { name: "Ben", email: "ben@example.com" },
+  { name: "Carla", email: "carla@example.com" },
+];
+
+interface SeedGroup {
+  /** Fixed, so a second run can tell the group is already there. */
+  id: string;
+  name: string;
+  currency: string;
+  simplify: boolean;
+  /** `user` links the person to one of USERS. */
+  people: { name: string; user?: string; color: string; archived?: boolean }[];
+  expenses: {
+    daysAgo: number;
+    description: string;
+    category: string;
+    cents: number;
+    paidBy: string;
+    split: SplitType;
+    /** What was typed next to each person; ignored for "equal". */
+    entries: Record<string, number>;
+    notes?: string;
+  }[];
+  payments: { daysAgo: number; from: string; to: string; cents: number; note?: string }[];
+}
+
+const GROUPS: SeedGroup[] = [
+  {
+    id: "5eed0000-0000-4000-8000-000000000001",
+    name: "Flat 12",
+    currency: "EUR",
+    simplify: true,
+    people: [
+      { name: "Anna", user: "anna@example.com", color: "#6366f1" },
+      { name: "Ben", user: "ben@example.com", color: "#f59e0b" },
+      { name: "Dora", color: "#10b981" }, // hasn't joined yet
+      { name: "Emil", color: "#ef4444", archived: true }, // moved out, all settled
+    ],
+    expenses: [
+      { daysAgo: 62, description: "Internet setup", category: "utilities", cents: 6000, paidBy: "Anna", split: "equal", entries: { Anna: 0, Ben: 0, Emil: 0 } },
+      { daysAgo: 33, description: "Rent", category: "rent", cents: 144000, paidBy: "Anna", split: "percent", entries: { Anna: 40, Ben: 35, Dora: 25 } },
+      { daysAgo: 20, description: "Weekly shop", category: "groceries", cents: 8437, paidBy: "Ben", split: "equal", entries: { Anna: 0, Ben: 0, Dora: 0 } },
+      { daysAgo: 9, description: "Electricity", category: "utilities", cents: 7250, paidBy: "Dora", split: "shares", entries: { Anna: 2, Ben: 1, Dora: 1 } },
+      {
+        daysAgo: 3,
+        description: "Pizza night",
+        category: "food",
+        cents: 4180,
+        paidBy: "Ben",
+        split: "exact",
+        entries: { Anna: 15.8, Ben: 14, Dora: 12 },
+        notes: "Dora had the small one",
+      },
+    ],
+    payments: [
+      { daysAgo: 58, from: "Emil", to: "Anna", cents: 2000, note: "Internet" },
+      { daysAgo: 30, from: "Ben", to: "Anna", cents: 40000, note: "Bank transfer" },
+    ],
+  },
+  {
+    id: "5eed0000-0000-4000-8000-000000000002",
+    name: "Goa trip",
+    currency: "INR",
+    simplify: false,
+    people: [
+      { name: "Carla", user: "carla@example.com", color: "#ec4899" },
+      { name: "Anna", user: "anna@example.com", color: "#6366f1" },
+      { name: "Farid", color: "#0ea5e9" }, // hasn't joined yet
+    ],
+    expenses: [
+      { daysAgo: 48, description: "Beach house", category: "travel", cents: 1850000, paidBy: "Carla", split: "equal", entries: { Carla: 0, Anna: 0, Farid: 0 } },
+      { daysAgo: 47, description: "Scooters", category: "transport", cents: 240000, paidBy: "Anna", split: "shares", entries: { Carla: 1, Anna: 2 } },
+      { daysAgo: 46, description: "Seafood dinner", category: "food", cents: 367500, paidBy: "Farid", split: "exact", entries: { Carla: 1200, Anna: 1175, Farid: 1300 } },
+    ],
+    payments: [{ daysAgo: 40, from: "Anna", to: "Carla", cents: 300000, note: "UPI" }],
+  },
+];
+
+/**
+ * Add the demo users and groups. What's already there is left alone, including anything changed since.
+ * Returns what was added.
+ */
+export async function seed(stack: LocalStack): Promise<string[]> {
+  const added: string[] = [];
+  const auth = authAdmin(stack);
+  const sql = new SQL(stack.dbUrl, { max: 1 });
+  try {
+    for (const user of USERS) {
+      if (await auth.createUser({ ...user, password: PASSWORD })) added.push(user.email);
+    }
+    const accounts: { id: string; email: string }[] = await sql`select id, email from auth.users where email in ${sql(USERS.map((u) => u.email))}`;
+    const accountId = new Map(accounts.map((a) => [a.email, a.id]));
+
+    for (const group of GROUPS) {
+      // All or nothing, so an interrupted run can simply be repeated.
+      await sql.begin(async (tx) => {
+        const inserted = await tx`
+          insert into groups (id, name, currency, simplify_debts)
+          values (${group.id}, ${group.name}, ${group.currency}, ${group.simplify})
+          on conflict (id) do nothing returning id`;
+        if (inserted.length === 0) return;
+        await addLedger(tx, group, accountId);
+        added.push(`"${group.name}"`);
+      });
+    }
+  } finally {
+    await sql.close();
+  }
+  return added;
+}
+
+async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, string>) {
+  const ids = new Map<string, string>();
+  for (const [i, person] of group.people.entries()) {
+    const [row] = await tx`
+      insert into members (group_id, name, color, archived, auth_user_id, email, created_at)
+      values (${group.id}, ${person.name}, ${person.color}, ${person.archived ?? false}, ${person.user ? accountId.get(person.user)! : null},
+              ${person.user ?? null}, now() - interval '90 days' + ${i} * interval '1 minute')
+      returning id`;
+    ids.set(person.name, row.id);
+  }
+
+  for (const e of group.expenses) {
+    // The same split code as the app, so the seeded shares are what it would have saved.
+    const split = computeSplits(
+      e.cents,
+      e.split,
+      Object.entries(e.entries).map(([name, value]) => ({ member_id: ids.get(name)!, value })),
+    );
+    if (!split.ok) throw new Error(`Seed expense "${e.description}": ${split.error}`);
+    await tx`
+      select save_expense(${group.id}, null, ${e.description}, ${e.cents}, ${ids.get(e.paidBy)!}, ${e.category}, ${e.split},
+        current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(split.shares)}::text::jsonb,
+        'expense_added', ${`Added “${e.description}” — ${formatMoney(e.cents, group.currency)} paid by ${e.paidBy}`}, ${e.paidBy}, ${e.cents})`;
+  }
+  for (const p of group.payments) {
+    await tx`
+      insert into payments (group_id, from_member, to_member, amount_cents, payment_date, note)
+      values (${group.id}, ${ids.get(p.from)!}, ${ids.get(p.to)!}, ${p.cents}, current_date - ${p.daysAgo}::int, ${p.note ?? null})`;
+  }
+}

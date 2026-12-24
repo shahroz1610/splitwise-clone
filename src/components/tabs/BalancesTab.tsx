@@ -16,7 +16,7 @@ export function BalancesTab() {
   async function toggleSimplify(v: boolean) {
     setBusy(true);
     try {
-      await api("PATCH", "/api/settings", { simplify_debts: v });
+      await api("PATCH", "/settings", { simplify_debts: v });
     } finally {
       setBusy(false);
     }
@@ -36,7 +36,10 @@ export function BalancesTab() {
             <p className="text-xs text-muted">
               Combines debts so everyone settles with the fewest payments. Nobody ends up paying more in total.
               {simplify && unsimplifiedCount > debts.length && (
-                <> Currently saving {unsimplifiedCount - debts.length} payment{unsimplifiedCount - debts.length === 1 ? "" : "s"}.</>
+                <>
+                  {" "}
+                  Currently saving {unsimplifiedCount - debts.length} payment{unsimplifiedCount - debts.length === 1 ? "" : "s"}.
+                </>
               )}
             </p>
           </div>
@@ -68,11 +71,7 @@ export function BalancesTab() {
                     <span className="hidden sm:inline-flex">
                       <Avatar member={member(d.to)} size={36} />
                     </span>
-                    <Button
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}
-                    >
+                    <Button size="sm" className="shrink-0" onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}>
                       Settle
                     </Button>
                   </div>

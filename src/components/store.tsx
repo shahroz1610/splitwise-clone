@@ -1,9 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { groupDebts, type Debt, type MemberStats } from "@/lib/balances";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { formatMoney } from "@/lib/money";
-import type { AuthGate, Expense, GroupState, Member } from "@/lib/types";
+import { ApiError, request, useLatest } from "@/lib/request";
+import type { Expense, GroupState, Member } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -11,19 +12,15 @@ export interface SettlePrefill {
   amount?: number;
 }
 
-type Dialog =
-  | { kind: "expense"; expense: Expense | null }
-  | { kind: "expense-detail"; expense: Expense }
-  | { kind: "settle"; prefill: SettlePrefill }
-  | null;
+type Dialog = { kind: "expense"; expense: Expense | null } | { kind: "expense-detail"; expense: Expense } | { kind: "settle"; prefill: SettlePrefill } | null;
 
 interface Store {
   state: GroupState | null;
-  /** Set when the user is signed out or hasn't joined the group yet. */
-  gate: AuthGate | null;
+  /** Set when the group can't be shown. Not being a member looks the same as the group not existing. */
+  blocked: "signed_out" | "not_found" | null;
   loadError: string | null;
   reload: () => Promise<void>;
-  signOut: () => Promise<void>;
+  /** Call an endpoint of this group; `path` is relative to it, like "/expenses". */
   api: <T = unknown>(method: string, path: string, body?: Record<string, unknown>) => Promise<T>;
   /** The signed-in user's member id. */
   meId: string | null;
@@ -39,44 +36,35 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-export function GroupProvider({ children }: { children: ReactNode }) {
+export function GroupProvider({ groupId, children }: { groupId: string; children: ReactNode }) {
   const [state, setState] = useState<GroupState | null>(null);
-  const [gate, setGate] = useState<AuthGate | null>(null);
+  const [blocked, setBlocked] = useState<Store["blocked"]>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
 
+  const start = useLatest();
+
   const reload = useCallback(async () => {
+    const isLatest = start();
     try {
-      const res = await fetch("/api/state", { cache: "no-store" });
-      const data = await res.json();
-      if (res.status === 401 || res.status === 403) {
-        setGate(data as AuthGate);
+      const next = await request<GroupState>("GET", `/api/groups/${groupId}/state`);
+      if (!isLatest()) return;
+      setState(next);
+      setBlocked(null);
+      setLoadError(null);
+    } catch (err) {
+      if (!isLatest()) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        setBlocked(err.status === 401 ? "signed_out" : "not_found");
         setState(null);
         setDialog(null);
         setLoadError(null);
-        return;
-      }
-      if (!res.ok) throw new Error(data.error ?? "Could not load the group.");
-      setState(data);
-      setGate(null);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load the group.");
+      } else setLoadError(err instanceof Error ? err.message : "Could not load the group.");
     }
-  }, []);
+  }, [groupId, start]);
 
   useEffect(() => {
     // reload() only sets state after the fetch resolves, so this doesn't cascade renders.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     // Pick up changes made by other people when the tab regains focus.
     const onFocus = () => reload();
@@ -84,29 +72,22 @@ export function GroupProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("focus", onFocus);
   }, [reload]);
 
-  const signOut = useCallback(async () => {
-    await fetch("/auth/signout", { method: "POST" });
-    await reload();
-  }, [reload]);
-
   const api = useCallback(
     async <T,>(method: string, path: string, body?: Record<string, unknown>): Promise<T> => {
       const started = performance.now();
-      const res = await fetch(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body ?? {}),
-      });
-      const data = await res.json().catch(() => ({}));
-      // Session expired, or this member was removed from the group: re-check access.
-      if (res.status === 401 || res.status === 403) await reload();
-      if (!res.ok) throw new ApiError(res.status, data.error ?? "Something went wrong.");
-      console.log(`[timing] ${method} ${path} ${(performance.now() - started).toFixed(0)}ms`);
-      // Refresh in the background so the dialog closes as soon as the save lands.
-      void reload();
-      return data as T;
+      try {
+        const data = await request<T>(method, `/api/groups/${groupId}${path}`, body);
+        console.log(`[timing] ${method} ${path} ${(performance.now() - started).toFixed(0)}ms`);
+        // Refresh in the background so the dialog closes as soon as the save lands.
+        if (method !== "GET") void reload();
+        return data;
+      } catch (err) {
+        // Session expired, this member was removed from the group, or the item is already gone: re-check.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) await reload();
+        throw err;
+      }
     },
-    [reload],
+    [groupId, reload],
   );
 
   const value = useMemo<Store>(() => {
@@ -122,10 +103,9 @@ export function GroupProvider({ children }: { children: ReactNode }) {
     const meId = state?.viewer.member_id ?? null;
     return {
       state,
-      gate,
+      blocked,
       loadError,
       reload,
-      signOut,
       api,
       meId,
       me: meId ? (byId.get(meId) ?? null) : null,
@@ -137,7 +117,7 @@ export function GroupProvider({ children }: { children: ReactNode }) {
       dialog,
       setDialog,
     };
-  }, [state, gate, loadError, reload, signOut, api, dialog]);
+  }, [state, blocked, loadError, reload, api, dialog]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

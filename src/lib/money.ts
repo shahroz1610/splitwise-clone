@@ -13,9 +13,40 @@ export function formatMoney(cents: number, currency: string): string {
   return f.format(cents / 100);
 }
 
-/** Parse a user-entered amount like "12.5" into cents. Returns NaN for invalid input. */
+// The number formats people type. Anything else is rejected rather than guessed at.
+const PLAIN = /^(\d+\.?\d*|\.\d+)$/; // 12  12.5  1.250  .5
+const DECIMAL_COMMA = /^(\d+,\d{0,2}|,\d{1,2})$/; // 12,5  12,50
+const COMMA_GROUPS = /^([1-9]\d{0,2}(,\d{3})+|[1-9]\d?(,\d{2})*,\d{3})(\.\d*)?$/; // 1,250.00  1,00,000 (Indian)
+const DOT_GROUPS = /^[1-9]\d{0,2}((\.\d{3})+,\d{1,2}|(\.\d{3}){2,})$/; // 1.250,00  1.250.000
+
+/**
+ * Parse a number typed with either decimal convention. Returns NaN for malformed input.
+ * A lone comma before exactly three digits groups thousands ("1,250" is 1250); a lone dot is always a decimal point.
+ */
+export function parseDecimal(text: string): number {
+  const [, sign, s] = /^([+-]?)(.*)$/.exec(text.trim()) ?? ["", "", ""];
+  let digits: string;
+  if (PLAIN.test(s)) digits = s;
+  else if (DECIMAL_COMMA.test(s)) digits = s.replace(",", ".");
+  else if (COMMA_GROUPS.test(s)) digits = s.replace(/,/g, "");
+  else if (DOT_GROUPS.test(s)) digits = s.replace(/\./g, "").replace(",", ".");
+  else return NaN;
+  return Number(sign + digits);
+}
+
+// "12.500" is 12.50 to some people and 12500 to others.
+const AMBIGUOUS = /^[1-9]\d{0,2}\.\d{3}$/;
+
+/** For an amount that could be read two ways, a message asking for a clearer spelling. Null for anything else. */
+export function ambiguousAmount(text: string): string | null {
+  const s = text.trim();
+  if (!AMBIGUOUS.test(s)) return null;
+  return `“${s}” could mean two different amounts. Type ${s.replace(".", "")} or ${Number(s).toFixed(2)}.`;
+}
+
+/** Parse a user-entered amount like "12.5" or "12,50" into cents. Returns NaN for invalid or ambiguous input. */
 export function toCents(value: string | number): number {
-  const n = typeof value === "number" ? value : Number(String(value).replace(/,/g, "").trim());
+  const n = typeof value === "number" ? value : ambiguousAmount(value) ? NaN : parseDecimal(value);
   if (!Number.isFinite(n)) return NaN;
   return Math.round(n * 100);
 }

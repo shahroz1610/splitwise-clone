@@ -1,19 +1,26 @@
-import { check, HttpError, json } from "@/lib/server/http";
-import { verifyJoin } from "@/lib/server/join";
-import { db } from "@/lib/server/supabase";
+import { publicAccount } from "@/lib/server/auth";
+import { errorResponse, json, readBody, requireUser } from "@/lib/server/http";
+import { openInvite } from "@/lib/server/join";
+import type { InviteDetails } from "@/lib/types";
 
-/** Step 1 of joining: verify the passcode and list members nobody has claimed yet. */
+/** Step 1 of joining: open the invite and list members nobody has claimed yet. */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json().catch(() => ({}))) as { passcode?: unknown };
-    const user = await verifyJoin(body.passcode);
-    const members = check(
-      await db().from("members").select("id, name, color").is("auth_user_id", null).eq("archived", false).order("created_at"),
-    );
-    return json({ members, suggested_name: user.name });
+    const user = await requireUser();
+    const { group, members, own } = await openInvite((await readBody(req)).code, user);
+    const viewer = publicAccount(user);
+    const details: InviteDetails = !own
+      ? {
+          status: "open",
+          group_name: group.name,
+          viewer,
+          members: members.filter((m) => !m.auth_user_id && !m.archived).map(({ id, name, color }) => ({ id, name, color })),
+        }
+      : own.archived
+        ? { status: "removed", group_name: group.name, viewer }
+        : { status: "member", group_id: group.id };
+    return json(details);
   } catch (err) {
-    if (err instanceof HttpError) return json({ error: err.message }, err.status);
-    console.error(err);
-    return json({ error: "Something went wrong." }, 500);
+    return errorResponse(err);
   }
 }

@@ -64,13 +64,38 @@ export interface GroupState {
   payments: Payment[];
   activity: Activity[];
   /** The signed-in user, always linked to a member by the time state is returned. */
-  viewer: { member_id: string; email: string; name: string; avatar_url: string | null };
+  viewer: Account & { member_id: string };
 }
 
-/** Returned by /api/state when the user can't see the group yet. */
-export type AuthGate =
-  | { code: "signed_out" }
-  | { code: "not_joined"; email: string; name: string; avatar_url: string | null; removed: boolean };
+/** The signed-in account, as shown in the UI. */
+export interface Account {
+  email: string;
+  name: string;
+  avatar_url: string | null;
+}
+
+/** One row of the group list. */
+export interface GroupSummary {
+  id: string;
+  name: string;
+  currency: string;
+  member_count: number;
+  /** The viewer's balance in this group. Positive: they get money back. */
+  net_cents: number;
+}
+
+export interface GroupList {
+  viewer: Account;
+  groups: GroupSummary[];
+  /** What the viewer needs to create a group: nothing, the passcode, or it's switched off for them. */
+  create: "open" | "passcode" | "disabled";
+}
+
+/** What an invite link leads to, once signed in. */
+export type InviteDetails =
+  | { status: "member"; group_id: string }
+  | { status: "removed"; group_name: string; viewer: Account }
+  | { status: "open"; group_name: string; viewer: Account; members: Pick<Member, "id" | "name" | "color">[] };
 
 /** Payload the client sends to create/update an expense. Shares are computed on the server. */
 export interface ExpenseInput {

@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: "Splitwisely",
     short_name: "Splitwisely",
-    description: "Track shared expenses, balances and settle-ups for the group.",
+    description: "Track shared expenses, balances and settle-ups for your groups.",
     start_url: "/",
     scope: "/",
     display: "standalone",
@@ -16,10 +16,6 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
-    ],
-    shortcuts: [
-      { name: "Expenses", short_name: "Expenses", url: "/#expenses", description: "Shared expenses" },
-      { name: "Balances", short_name: "Balances", url: "/#balances", description: "Who owes whom" },
     ],
   };
 }

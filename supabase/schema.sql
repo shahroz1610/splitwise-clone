@@ -1,4 +1,4 @@
--- Splitwise clone schema (single group).
+-- Splitwise clone schema (multiple groups).
 -- Run this once in the Supabase SQL editor (new projects). Existing projects: run migrations/ instead.
 -- All money is stored as integer cents to avoid floating point drift.
 -- RLS is enabled with no policies: the anon key cannot read or write anything.
@@ -6,6 +6,7 @@
 
 create extension if not exists pgcrypto;
 
+-- Unused, and empty on new installs. Projects upgraded from the single-group version keep their old row here.
 create table if not exists settings (
   id int primary key default 1 check (id = 1),
   group_name text not null default 'Our Group',
@@ -13,33 +14,50 @@ create table if not exists settings (
   simplify_debts boolean not null default true,
   updated_at timestamptz not null default now()
 );
-insert into settings (id) values (1) on conflict (id) do nothing;
+comment on table settings is 'Unused since 004_multi_group.sql: name, currency and simplify_debts live in groups. Kept as a backup.';
 
+create table if not exists groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default 'Our Group' check (char_length(name) between 1 and 80),
+  currency text not null default 'USD',
+  simplify_debts boolean not null default true,
+  -- Whoever has this can join the group at /join/<invite_code>. 128 random bits.
+  invite_code text not null unique default encode(gen_random_bytes(16), 'hex'),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- A person is a separate row in each group they belong to.
 create table if not exists members (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(name) between 1 and 60),
   color text not null default '#6366f1',
   archived boolean not null default false,
-  -- The Google account (Supabase Auth user) that has claimed this member, if any.
-  auth_user_id uuid unique references auth.users (id) on delete set null,
+  -- The account (Supabase Auth user) that has claimed this member, if any.
+  auth_user_id uuid references auth.users (id) on delete set null,
   email text,
   avatar_url text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  group_id uuid not null references groups (id),
+  unique (group_id, auth_user_id),
+  -- Target for the composite foreign keys that keep payers and payments inside one group.
+  unique (group_id, id)
 );
 
 create table if not exists expenses (
   id uuid primary key default gen_random_uuid(),
   description text not null check (char_length(description) between 1 and 120),
   amount_cents bigint not null check (amount_cents > 0),
-  paid_by uuid not null references members (id),
+  paid_by uuid not null,
   category text not null default 'general',
   split_type text not null check (split_type in ('equal', 'exact', 'percent', 'shares')),
   expense_date date not null default current_date,
   notes text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  group_id uuid not null references groups (id),
+  constraint expenses_payer_fkey foreign key (group_id, paid_by) references members (group_id, id)
 );
-create index if not exists expenses_date_idx on expenses (expense_date desc, created_at desc);
 
 create table if not exists expense_splits (
   expense_id uuid not null references expenses (id) on delete cascade,
@@ -52,13 +70,16 @@ create table if not exists expense_splits (
 
 create table if not exists payments (
   id uuid primary key default gen_random_uuid(),
-  from_member uuid not null references members (id),
-  to_member uuid not null references members (id),
+  from_member uuid not null,
+  to_member uuid not null,
   amount_cents bigint not null check (amount_cents > 0),
   payment_date date not null default current_date,
   note text,
   created_at timestamptz not null default now(),
-  check (from_member <> to_member)
+  group_id uuid not null references groups (id),
+  check (from_member <> to_member),
+  constraint payments_from_fkey foreign key (group_id, from_member) references members (group_id, id),
+  constraint payments_to_fkey foreign key (group_id, to_member) references members (group_id, id)
 );
 
 create table if not exists activity (
@@ -67,19 +88,38 @@ create table if not exists activity (
   message text not null,
   actor_name text,
   amount_cents bigint,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  group_id uuid not null references groups (id)
 );
-create index if not exists activity_created_idx on activity (created_at desc);
+
+create index if not exists members_auth_user_idx on members (auth_user_id);
+create index if not exists expenses_group_idx on expenses (group_id, id);
+create index if not exists expenses_payer_idx on expenses (group_id, paid_by);
+create index if not exists expense_splits_member_idx on expense_splits (member_id);
+create index if not exists payments_group_idx on payments (group_id, id);
+create index if not exists payments_from_idx on payments (group_id, from_member);
+create index if not exists payments_to_idx on payments (group_id, to_member);
+create index if not exists activity_group_idx on activity (group_id, created_at desc, id desc);
 
 alter table settings enable row level security;
+alter table groups enable row level security;
 alter table members enable row level security;
 alter table expenses enable row level security;
 alter table expense_splits enable row level security;
 alter table payments enable row level security;
 alter table activity enable row level security;
 
+-- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
+revoke all on table settings, groups, members, expenses, expense_splits, payments, activity from anon, authenticated;
+revoke all on sequence activity_id_seq from anon, authenticated;
+grant select, insert, update, delete on table settings, groups, members, expenses, expense_splits, payments, activity to service_role;
+grant usage, select on sequence activity_id_seq to service_role;
+
 -- Create or update an expense together with its splits (and its activity entry) in one transaction.
+-- Everything is scoped to p_group_id: an expense in another group is "not found", and splits may only
+-- name members of the same group (the payer is covered by the composite foreign key).
 create or replace function save_expense(
+  p_group_id uuid,
   p_id uuid,
   p_description text,
   p_amount_cents bigint,
@@ -101,8 +141,8 @@ declare
   v_total bigint;
 begin
   if p_id is null then
-    insert into expenses (description, amount_cents, paid_by, category, split_type, expense_date, notes)
-    values (p_description, p_amount_cents, p_paid_by, p_category, p_split_type, p_expense_date, p_notes)
+    insert into expenses (group_id, description, amount_cents, paid_by, category, split_type, expense_date, notes)
+    values (p_group_id, p_description, p_amount_cents, p_paid_by, p_category, p_split_type, p_expense_date, p_notes)
     returning id into v_id;
   else
     update expenses
@@ -115,6 +155,7 @@ begin
            notes = p_notes,
            updated_at = now()
      where id = p_id
+       and group_id = p_group_id
     returning id into v_id;
     if v_id is null then
       raise exception 'Expense % not found', p_id;
@@ -129,18 +170,113 @@ begin
          nullif(s ->> 'input_value', '')::numeric
     from jsonb_array_elements(p_splits) as s;
 
+  if exists (
+    select 1
+      from expense_splits s
+     where s.expense_id = v_id
+       and not exists (select 1 from members m where m.id = s.member_id and m.group_id = p_group_id)
+  ) then
+    raise exception 'Splits include someone from outside the group';
+  end if;
+
   select coalesce(sum(share_cents), 0) into v_total from expense_splits where expense_id = v_id;
   if v_total <> p_amount_cents then
     raise exception 'Splits (%) do not add up to the total (%)', v_total, p_amount_cents;
   end if;
 
   if p_activity_kind is not null then
-    insert into activity (kind, message, actor_name, amount_cents)
-    values (p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents);
+    insert into activity (group_id, kind, message, actor_name, amount_cents)
+    values (p_group_id, p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents);
   end if;
 
   return v_id;
 end;
 $$;
 
-revoke execute on function save_expense(uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+-- Create a group with its first member and activity entry, so a group can never exist with nobody in it.
+create or replace function create_group(
+  p_name text,
+  p_currency text,
+  p_member_name text,
+  p_member_color text,
+  p_auth_user_id uuid,
+  p_email text,
+  p_avatar_url text,
+  p_activity_message text
+) returns uuid
+language plpgsql
+as $$
+declare
+  v_id uuid;
+begin
+  insert into groups (name, currency) values (p_name, p_currency) returning id into v_id;
+  insert into members (group_id, name, color, auth_user_id, email, avatar_url)
+  values (v_id, p_member_name, p_member_color, p_auth_user_id, p_email, p_avatar_url);
+  insert into activity (group_id, kind, message, actor_name)
+  values (v_id, 'group_created', p_activity_message, p_member_name);
+  return v_id;
+end;
+$$;
+
+-- Groups an account is an active member of, with that member's net balance in each
+-- (paid - shares + payments sent - payments received; positive means they get money back).
+create or replace function my_groups(p_auth_user_id uuid)
+returns table (id uuid, name text, currency text, member_count bigint, net_cents bigint)
+language sql
+stable
+as $$
+  select g.id,
+         g.name,
+         g.currency,
+         (select count(*) from members o where o.group_id = g.id and not o.archived),
+         ( (select coalesce(sum(e.amount_cents), 0) from expenses e where e.group_id = g.id and e.paid_by = m.id)
+         - (select coalesce(sum(s.share_cents), 0) from expense_splits s where s.member_id = m.id)
+         + (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.from_member = m.id)
+         - (select coalesce(sum(p.amount_cents), 0) from payments p where p.group_id = g.id and p.to_member = m.id)
+         )::bigint
+    from members m
+    join groups g on g.id = m.group_id
+   where m.auth_user_id = p_auth_user_id
+     and not m.archived
+   order by lower(g.name), g.id;
+$$;
+
+-- Look up a group by invite code. A function rather than a table filter so the code travels in the
+-- request body and never shows up in API request logs.
+create or replace function group_by_invite(p_invite_code text)
+returns table (id uuid, name text)
+language sql
+stable
+as $$
+  select g.id, g.name from groups g where g.invite_code = p_invite_code;
+$$;
+
+-- Replace a group's invite code with a fresh one from the column default; the old link stops working.
+create or replace function regenerate_invite(p_group_id uuid, p_actor_name text)
+returns text
+language plpgsql
+as $$
+declare
+  v_code text;
+begin
+  update groups set invite_code = default, updated_at = now() where id = p_group_id returning invite_code into v_code;
+  if v_code is null then
+    raise exception 'Group % not found', p_group_id;
+  end if;
+  insert into activity (group_id, kind, message, actor_name)
+  values (p_group_id, 'settings_updated', 'Regenerated the invite link', p_actor_name);
+  return v_code;
+end;
+$$;
+
+-- Only the server (service role) may call these.
+revoke execute on function save_expense(uuid, uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
+revoke execute on function my_groups(uuid) from public, anon, authenticated;
+revoke execute on function group_by_invite(text) from public, anon, authenticated;
+revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
+grant execute on function save_expense(uuid, uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
+grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
+grant execute on function my_groups(uuid) to service_role;
+grant execute on function group_by_invite(text) to service_role;
+grant execute on function regenerate_invite(uuid, text) to service_role;

@@ -1,4 +1,4 @@
-import type { Expense, Payment } from "./types";
+import type { Expense, GroupSummary, Payment } from "./types";
 
 /** A single "from owes to" edge, in cents. */
 export interface Debt {
@@ -112,13 +112,20 @@ export function simplifyDebts(nets: Map<string, number>): Debt[] {
   return debts;
 }
 
-export function groupDebts(
-  memberIds: string[],
-  expenses: Expense[],
-  payments: Payment[],
-  simplify: boolean,
-): { stats: Map<string, MemberStats>; debts: Debt[] } {
+export function groupDebts(memberIds: string[], expenses: Expense[], payments: Payment[], simplify: boolean): { stats: Map<string, MemberStats>; debts: Debt[] } {
   const stats = memberStats(memberIds, expenses, payments);
   const nets = new Map([...stats].map(([id, s]) => [id, s.net]));
   return { stats, debts: simplify ? simplifyDebts(nets) : pairwiseDebts(expenses, payments) };
+}
+
+/** What the viewer owes and is owed across groups. Kept per currency: amounts in different currencies never mix. */
+export function totalsByCurrency(groups: Pick<GroupSummary, "currency" | "net_cents">[]) {
+  const totals = new Map<string, { currency: string; owed: number; owe: number }>();
+  for (const g of groups) {
+    const t = totals.get(g.currency) ?? { currency: g.currency, owed: 0, owe: 0 };
+    if (g.net_cents > 0) t.owed += g.net_cents;
+    else t.owe -= g.net_cents;
+    totals.set(g.currency, t);
+  }
+  return [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }

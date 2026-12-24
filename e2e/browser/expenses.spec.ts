@@ -1,0 +1,159 @@
+import { expect, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
+import { newGroup, newUser } from "../support/fixtures";
+
+async function flat(people = ["Ben"]) {
+  const anna = await newUser("Anna");
+  return { anna, group: await newGroup(anna, { name: "Flat", currency: "EUR", people }) };
+}
+
+test("add, edit and delete an expense", async ({ page }) => {
+  const { anna, group } = await flat();
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  const main = page.getByRole("main");
+
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Corner shop");
+  await form.getByLabel("Amount (EUR)").fill("20,50");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  await expect(main.getByRole("button", { name: /Corner shop/ })).toContainText("€20.50");
+  await expect(stat(page, "Your balance")).toHaveText("+€10.25");
+
+  await main.getByRole("button", { name: /Corner shop/ }).click();
+  const details = page.getByRole("dialog", { name: "Expense details" });
+  await expect(details).toContainText("Ben owes €10.25");
+  await details.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit expense" });
+  await expect(edit.getByLabel("Amount (EUR)")).toHaveValue("20.50");
+  await edit.getByLabel("Description").fill("Big shop");
+  await edit.getByLabel("Amount (EUR)").fill("1.250,00");
+  await edit.getByRole("button", { name: "Exact" }).click();
+  await edit.getByLabel("Anna exact").fill("250");
+  await edit.getByLabel("Ben exact").fill("1.000,00");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  await expect(main.getByRole("button", { name: /Big shop/ })).toContainText("€1,250.00");
+  await expect(stat(page, "Your balance")).toHaveText("+€1,000.00");
+  await expect(main.getByText("Corner shop")).toHaveCount(0);
+
+  await main.getByRole("button", { name: /Big shop/ }).click();
+  await details.getByRole("button", { name: "Delete" }).click();
+  await details.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("No expenses yet")).toBeVisible();
+  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+});
+
+test("an amount that could be read two ways is refused until it's clear", async ({ page }) => {
+  const { anna, group } = await flat();
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Lamp");
+  await form.getByLabel("Amount (EUR)").fill("12.500");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("Type 12500 or 12.50.")).toBeVisible();
+  // The same in a split.
+  await form.getByLabel("Amount (EUR)").fill("12.50");
+  await form.getByRole("button", { name: "Exact" }).click();
+  await form.getByLabel("Anna exact").fill("12.500");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("Type 12500 or 12.50.")).toBeVisible();
+  expect((await group.state()).expenses).toEqual([]);
+
+  await form.getByLabel("Anna exact").fill("12,50");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  expect((await group.state()).expenses).toMatchObject([{ amount_cents: 1250 }]);
+});
+
+test("percentages can have three decimals", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo"]);
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Thirds");
+  await form.getByLabel("Amount (EUR)").fill("90");
+  await form.getByRole("button", { name: "Percent" }).click();
+  await form.getByLabel("Anna percent").fill("33.333");
+  await form.getByLabel("Ben percent").fill("33.333");
+  await form.getByLabel("Cleo percent").fill("33.334");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  expect((await group.state()).expenses[0].splits.map((s) => s.share_cents)).toEqual([3000, 3000, 3000]);
+});
+
+test("settle up", async ({ page }) => {
+  const { anna, group } = await flat();
+  await group.addExpense({ paidBy: group.people.Ben, among: [group.people.Anna, group.people.Ben], cents: 5000 });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await expect(stat(page, "You owe")).toHaveText("€25.00");
+
+  await openTab(page, "Balances");
+  await expect(page.getByText("You owe Ben")).toBeVisible();
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Settle up" });
+  await expect(form.getByLabel(/^Amount/)).toHaveValue("25.00");
+  await form.getByLabel(/^Amount/).fill("12.500");
+  await form.getByRole("button", { name: "Record payment" }).click();
+  await expect(form.getByText("Type 12500 or 12.50.")).toBeVisible();
+  await form.getByLabel(/^Amount/).fill("25,00");
+  await form.getByRole("button", { name: "Record payment" }).click();
+
+  await expect(form).toBeHidden();
+  await expect(page.getByText("Everyone is settled up")).toBeVisible();
+  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await openTab(page, "Expenses");
+  await expect(page.getByText("You paid Ben €25.00")).toBeVisible();
+});
+
+test.describe("on a slow connection", () => {
+  test.use(INTERCEPT);
+
+  test("a slow, older refresh can't undo a newer one", async ({ page }) => {
+    const { anna, group } = await flat();
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}`);
+    await expect(page.getByText("No expenses yet")).toBeVisible();
+
+    // Hold the answer to the next refresh, which doesn't have the expense yet.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const delivered = new Promise<void>((resolve) => {
+      void page.route(
+        "**/state",
+        async (route) => {
+          const old = await route.fetch();
+          await held;
+          await route.fulfill({ response: old });
+          resolve();
+        },
+        { times: 1 },
+      );
+    });
+    const asked = page.waitForRequest("**/state");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await asked;
+
+    await page.getByRole("button", { name: "Add expense" }).first().click();
+    const form = page.getByRole("dialog", { name: "Add an expense" });
+    await form.getByLabel("Description").fill("Fresh");
+    await form.getByLabel("Amount (EUR)").fill("10");
+    await form.getByRole("button", { name: "Save" }).click();
+    const row = page.getByRole("button", { name: /Fresh/ });
+    await expect(row).toBeVisible();
+
+    const response = page.waitForResponse("**/state");
+    release();
+    await delivered;
+    await (await response).finished();
+    // Two frames, for React to have shown it if it was going to.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(row).toBeVisible();
+  });
+});

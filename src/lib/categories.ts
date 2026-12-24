@@ -1,17 +1,4 @@
-import {
-  Car,
-  Film,
-  Home,
-  Lightbulb,
-  Plane,
-  Receipt,
-  ShoppingBag,
-  ShoppingCart,
-  Utensils,
-  HeartPulse,
-  Gift,
-  type LucideIcon,
-} from "lucide-react";
+import { Car, Film, Gift, HeartPulse, Home, Lightbulb, type LucideIcon, Plane, Receipt, ShoppingBag, ShoppingCart, Utensils } from "lucide-react";
 
 export interface Category {
   id: string;
@@ -41,3 +28,9 @@ export function getCategory(id: string): Category {
 }
 
 export const MEMBER_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#0ea5e9", "#a855f7", "#ec4899", "#14b8a6", "#f97316", "#64748b"];
+
+/** A colour nobody in the group has yet, or the next one round once they're all taken. */
+export function pickColor(members: { color: string }[]): string {
+  const used = new Set(members.map((m) => m.color));
+  return MEMBER_COLORS.find((c) => !used.has(c)) ?? MEMBER_COLORS[members.length % MEMBER_COLORS.length];
+}
