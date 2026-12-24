@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { LOOPBACK } from "../src/lib/loopback";
 
 /** Connection details of the local Supabase stack. Only `parseStack` makes one, so holding one means it's local. */
 export interface LocalStack {
@@ -24,8 +25,6 @@ export const STACK_ENV = "SPLITWISELY_LOCAL_STACK";
 
 /** Something the developer can fix, shown without a stack trace. */
 export class SetupError extends Error {}
-
-const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
 
 /**
  * The one check that keeps the seed, the reset and the tests away from a hosted project.

@@ -3,6 +3,7 @@ import type { Comment } from "../types";
 import type { Viewer } from "./auth";
 import { requireExpense } from "./expense";
 import { check, HttpError, str } from "./http";
+import { expenseTouched } from "./notify";
 import { allGroupRows, compare, isUuid } from "./rows";
 import { db } from "./supabase";
 
@@ -13,12 +14,14 @@ export async function loadComments(expenseId: string, viewer: Viewer): Promise<C
   return rows.sort((a, b) => compare(a.created_at, b.created_at) || compare(a.id, b.id));
 }
 
-export async function addComment(expenseId: string, body: Record<string, unknown>, { group, member }: Viewer) {
+export async function addComment(expenseId: string, body: Record<string, unknown>, viewer: Viewer) {
+  const { group, member } = viewer;
   const text = str(body.body, "Comment", { max: 1000 });
   const id = isUuid(expenseId)
     ? (check(await db().rpc("add_comment", { p_group_id: group.id, p_expense_id: expenseId, p_member_id: member.id, p_body: text, p_actor_name: member.name })) as string | null)
     : null;
   if (!id) throw new HttpError(404, "Expense not found.");
+  expenseTouched(viewer, expenseId, "commented on");
   return { id };
 }
 

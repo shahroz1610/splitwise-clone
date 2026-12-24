@@ -1,4 +1,4 @@
-const CACHE = "splitwisely-v2";
+const CACHE = "splitwisely-v3";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {
@@ -62,4 +62,60 @@ async function cacheFirst(request) {
     cache.put(request, response.clone());
   }
   return response;
+}
+
+// What src/lib/server/push.ts sends. A browser takes the permission away if a message isn't shown, so there's always something.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {}
+  event.waitUntil(
+    self.registration.showNotification(message.title || "Splitwisely", {
+      body: message.body || "Something changed in one of your groups.",
+      tag: message.tag,
+      icon: "/icons/icon-192.png",
+      data: { url: message.url },
+    }),
+  );
+});
+
+/** Only ever a page of a group in this app, whatever a message says. */
+function pageOf(url) {
+  return typeof url === "string" && /^\/groups\/[0-9a-f-]{36}(\?expense=[0-9a-f-]{36})?(#[a-z]+)?$/.test(url) ? url : "/";
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openPage(pageOf(event.notification.data?.url)));
+});
+
+/** In a window that's already open if there is one, and otherwise in a new one. */
+async function openPage(url) {
+  const [open] = await self.clients.matchAll({ type: "window" });
+  if (open) {
+    try {
+      // Focus first: that's only allowed right after the tap.
+      const focused = await open.focus().catch(() => open);
+      if (await focused.navigate(url)) return;
+    } catch {}
+  }
+  await self.clients.openWindow(url);
+}
+
+// The browser or its push service replaced this device's address. If nobody is signed in, nothing is saved, and the old address stops working.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(renew(event));
+});
+
+async function renew({ oldSubscription, newSubscription }) {
+  const options = oldSubscription?.options ?? newSubscription?.options;
+  const subscription =
+    newSubscription ?? (options && (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: options.applicationServerKey })));
+  if (!subscription) return;
+  await fetch("/api/push", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ subscription: subscription.toJSON(), replaces: oldSubscription?.endpoint }),
+  });
 }

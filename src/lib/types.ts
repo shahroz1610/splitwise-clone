@@ -136,7 +136,13 @@ export interface GroupState {
   photos: Record<string, string[]>;
   activity: Activity[];
   /** The signed-in user, always linked to a member by the time state is returned. */
-  viewer: Account & { member_id: string };
+  viewer: Account & {
+    member_id: string;
+    /** Whether they want notifications about this group, on devices where they're on. */
+    notifications: boolean;
+    /** Whether the app can send any at all. */
+    push: boolean;
+  };
 }
 
 /** The signed-in account, as shown in the UI. */

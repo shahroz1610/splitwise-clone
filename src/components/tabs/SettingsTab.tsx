@@ -8,6 +8,7 @@ import type { GroupState, Settings } from "@/lib/types";
 import { CategoriesCard } from "../Categories";
 import { DefaultSplitCard } from "../DefaultSplit";
 import { ImportCard } from "../Import";
+import { NotificationsCard } from "../Notifications";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
@@ -80,6 +81,8 @@ export function SettingsTab() {
       </Card>
 
       <InviteCard />
+
+      <NotificationsCard />
 
       <Card className="flex items-center gap-4 p-5">
         <div className="flex-1">

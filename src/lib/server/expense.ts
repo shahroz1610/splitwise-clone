@@ -8,6 +8,7 @@ import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, str } from "./http";
 import { timed } from "./http-timing";
+import { expenseSaved, peopleOnExpense } from "./notify";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
@@ -60,11 +61,13 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
 }
 
 /** Validate an expense payload, save it atomically and log the activity. */
-export async function saveExpense(id: string | null, body: Record<string, unknown>, { group, member }: Viewer) {
+export async function saveExpense(id: string | null, body: Record<string, unknown>, viewer: Viewer) {
+  const { group, member } = viewer;
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
   const { members, settings } = group;
   const { kind, description, amount, payers, category, splitType, notes, shares } = readExpense(body, members);
   const expenseDate = date(body.expense_date, "Date");
+  const before = id === null ? null : await peopleOnExpense(group.id, id);
 
   const result = await timed(
     "save_expense rpc",
@@ -87,7 +90,9 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     }),
   );
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  return { id: check(result) as string };
+  const saved = check(result) as string;
+  expenseSaved(viewer, saved, { kind, description, amount_cents: amount, payers, splits: shares }, before);
+  return { id: saved };
 }
 
 /** Make sure the group has this expense, and that it isn't deleted. */

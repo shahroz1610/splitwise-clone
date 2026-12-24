@@ -6,12 +6,14 @@ import { check } from "./check";
 import { describeExpense, readExpense } from "./expense";
 import { date, HttpError } from "./http";
 import { timed } from "./http-timing";
+import { expensesRepeated } from "./notify";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
 /** Create the expenses that repeat and are due, see create_due_expenses in the database. Returns how many it made. */
 export async function createDueExpenses(groupId: string): Promise<number> {
   const ids = check(await timed("create_due_expenses rpc", db().rpc("create_due_expenses", { p_group_id: groupId }))) as string[];
+  expensesRepeated(groupId, ids);
   return ids.length;
 }
 

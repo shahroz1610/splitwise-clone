@@ -72,6 +72,8 @@ export interface GroupContext {
 export interface Viewer {
   user: AuthUser;
   member: Member;
+  /** Whether they want notifications about this group. */
+  notifications: boolean;
   group: GroupContext;
 }
 
@@ -98,6 +100,7 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   return {
     user,
     member: members.get(own.id)!,
+    notifications: own.notifications,
     group: {
       id: groupId,
       settings: { group_name: group.name, currency: group.currency, simplify_debts: group.simplify_debts },
@@ -108,7 +111,7 @@ export async function getViewer(user: AuthUser, groupId: string): Promise<Viewer
   };
 }
 
-type MemberRow = Omit<Member, "linked"> & { auth_user_id: string | null; group_id: string };
+type MemberRow = Omit<Member, "linked"> & { auth_user_id: string | null; group_id: string; notifications: boolean };
 
 /** Drop the auth user id: the browser only needs to know who has joined. */
 function publicMember({ id, name, color, archived, created_at, email, avatar_url, auth_user_id }: MemberRow): Member {

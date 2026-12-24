@@ -9,6 +9,7 @@ import { CURRENCIES, formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
 import type { GroupList, GroupSummary } from "@/lib/types";
 import { AuthScreen } from "./AuthScreen";
+import { usePushOwner } from "./Notifications";
 import { InstallPrompt } from "./Pwa";
 import { useSignOut } from "./SignOut";
 import { Avatar, Button, Card, cx, Empty, ErrorText, Field, Input, LoadFailed, Loading, Modal, Select } from "./ui";
@@ -20,6 +21,7 @@ export function Groups() {
   const [creating, setCreating] = useState(false);
 
   const { signOut, signOutError } = useSignOut();
+  usePushOwner(list?.viewer.email);
   const start = useLatest();
 
   const reload = useCallback(async () => {

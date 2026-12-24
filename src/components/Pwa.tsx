@@ -2,6 +2,7 @@
 
 import { Share, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isInstalled, isIos } from "@/lib/device";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -47,9 +48,7 @@ export function InstallPrompt({ className }: { className?: string }) {
 
   useEffect(() => {
     if (localStorage.getItem(DISMISS_KEY)) return;
-    const standalone =
-      window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
-    if (standalone) return;
+    if (isInstalled()) return;
 
     const onPrompt = (event: Event) => {
       event.preventDefault();
@@ -57,10 +56,9 @@ export function InstallPrompt({ className }: { className?: string }) {
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
 
-    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const safari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
     // Depends on the browser, so it can only be decided after mounting.
-    if (ios && safari) setIosHint(true);
+    if (isIos() && safari) setIosHint(true);
 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);

@@ -4,6 +4,7 @@ import type { Activity, DeletedItems, Expense, Payment } from "../types";
 import type { Viewer } from "./auth";
 import { describeExpense } from "./expense";
 import { check, HttpError } from "./http";
+import { expenseTouched, paymentTouched } from "./notify";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
@@ -45,9 +46,17 @@ async function setDeleted(item: Item, deletedAt: string | null, viewer: Viewer):
       }),
     ) as boolean | null;
     // Null: someone edited it since it was described.
-    if (done !== null) return done;
+    if (done !== null) {
+      if (done) tell(item, described.seen, deletedAt === null ? "deleted" : "restored", viewer);
+      return done;
+    }
   }
   throw new HttpError(409, "Someone else is changing this. Try again.");
+}
+
+function tell(item: Item, seen: object, how: "deleted" | "restored", viewer: Viewer) {
+  if (item.expense_id !== null) expenseTouched(viewer, item.expense_id, how);
+  else paymentTouched(viewer, item.payment_id, seen as Pick<Payment, "from_member" | "to_member" | "amount_cents">, how);
 }
 
 export async function deleteExpense(id: string, viewer: Viewer) {

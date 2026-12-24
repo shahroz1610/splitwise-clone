@@ -2,6 +2,7 @@ import "server-only";
 import type { Activity, Category, Expense, GroupState, Payment } from "../types";
 import { publicAccount, type Viewer } from "./auth";
 import { check } from "./check";
+import { pushKeys } from "./push";
 import { allGroupRows, compare } from "./rows";
 import { catchUp, loadSchedules } from "./schedule";
 import { db } from "./supabase";
@@ -60,6 +61,7 @@ export async function loadState(viewer: Viewer): Promise<GroupState> {
       .order("id", { ascending: false })
       .limit(200),
   ]);
+  const order = new Map([...group.members.keys()].map((id, i) => [id, i]));
   return {
     settings: group.settings,
     default_split: group.defaultSplit,
@@ -67,7 +69,9 @@ export async function loadState(viewer: Viewer): Promise<GroupState> {
     with_history: check(withHistory) as string[],
     categories,
     schedules,
-    ...ledger,
+    payments: ledger.payments,
+    // The database gives the shares in any order, and not always the same one.
+    expenses: ledger.expenses.map((e) => ({ ...e, splits: e.splits.sort((a, b) => order.get(a.member_id)! - order.get(b.member_id)!) })),
     comment_counts: check(commentCounts) as Record<string, number>,
     photos: check(photos) as Record<string, string[]>,
     activity: ((check(activity) ?? []) as unknown as ActivityRow[]).map(({ expenses, payments, ...a }) => ({
@@ -76,6 +80,6 @@ export async function loadState(viewer: Viewer): Promise<GroupState> {
       can_restore: a.kind.endsWith("_deleted") && (expenses ?? payments)?.deleted_at === a.created_at,
       amount_cents: a.amount_cents == null ? null : Number(a.amount_cents),
     })),
-    viewer: { member_id: member.id, ...publicAccount(user) },
+    viewer: { member_id: member.id, notifications: viewer.notifications, push: pushKeys() !== null, ...publicAccount(user) },
   };
 }

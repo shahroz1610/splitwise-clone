@@ -1,8 +1,10 @@
 /** Builds the app, starts it against the local Supabase stack, and runs `api`, `browser` or both suites on it. */
 import { mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { generateVAPIDKeys } from "web-push";
 import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
-import { BASE_URL, PORT } from "./support/app";
+import { BASE_URL, PORT, PUSH_URL } from "./support/app";
+import { startFakePush } from "./support/fake-push";
 
 const OUTPUT = join(ROOT, "e2e/.output");
 const SERVER_LOG = join(OUTPUT, "server.log");
@@ -21,7 +23,7 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 
 /** The stack can be up but unusable, for example after switching to a branch with other migrations. */
 async function checkSchema(stack: LocalStack) {
-  const res = await fetch(`${stack.apiUrl}/rest/v1/splitwise_rows?select=row_key&limit=1`, {
+  const res = await fetch(`${stack.apiUrl}/rest/v1/members?select=notifications&limit=1`, {
     headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` },
   }).catch(() => null);
   if (!res?.ok)
@@ -73,7 +75,16 @@ await main(async () => {
   await checkSchema(stack);
   mkdirSync(OUTPUT, { recursive: true });
 
-  const server = await startApp(appEnv(stack));
+  const push = startFakePush();
+  // New ones each time. The app only sends to PUSH_TEST_ORIGIN while its database is local, see src/lib/server/push-address.ts.
+  const { publicKey, privateKey } = generateVAPIDKeys();
+  const server = await startApp({
+    ...appEnv(stack),
+    VAPID_PUBLIC_KEY: publicKey,
+    VAPID_PRIVATE_KEY: privateKey,
+    VAPID_SUBJECT: "mailto:nobody@example.com",
+    PUSH_TEST_ORIGIN: PUSH_URL,
+  });
   const stop = () => {
     server.kill();
     process.exit(130);
@@ -92,6 +103,7 @@ await main(async () => {
   } finally {
     server.kill();
     await server.exited;
+    await push.stop(true);
   }
   if (failed.length) console.log(`What the app printed: ${SERVER_LOG}`);
   return failed.length ? 1 : 0;

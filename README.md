@@ -31,6 +31,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
+- **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
+  expense that repeats is added; never about what you did yourself. Turn single groups off, or hide the details for a phone whose lock screen others can see.
+  On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
+- **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
+  have no notifications for the group, it says so instead.
 - **People** — add, rename, delete (if they have no history, such as a comment or something deleted) or archive (once settled up) members.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it. Deleted expenses and payments can be **restored** from here, exactly as they
@@ -75,6 +80,9 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
+- **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
+  server only sends to those, because the address comes from the browser. Signing out turns them off on that device, and when someone else signs in
+  where an account was left signed in, that account's are turned off there.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total.
 
@@ -121,7 +129,8 @@ changed on Splitwise after an import, or someone is renamed there, it's a new ro
    before the group relies on it.
 5. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
    `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to _Redirect URLs_.
-6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app.
+6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app, and the `VAPID_` ones are for
+   [notifications](#notifications), which work in the built app (`bun run build`, then `bun run start`) but not with `bun run dev`.
 7. **Run locally**:
 
    ```bash
@@ -177,7 +186,13 @@ there is, and compares it with a new install; it works in databases of its own a
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site.
+phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Notifications are tested with a stand-in for the push services, so also check on a real
+phone, on Android and on an iPhone from the installed app:
+
+- Turn them on, have someone else add an expense with you, and tap the notification while the app is closed and while it's open: it opens that expense.
+- **Hide details**, and what the lock screen shows then.
+- Sign out: the next change doesn't arrive.
+- An app that was installed before this version still opens, also without a connection, and can turn them on.
 
 ## Deploy to Vercel
 
@@ -188,6 +203,11 @@ phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deploy
    `openssl rand -hex 32`) under **Project → Settings → Environment Variables**. After changing one, deploy again.
 3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
    your group and share its invite link.
+
+<a id="notifications"></a>
+**Notifications** are off until you add three more variables: run `bunx web-push generate-vapid-keys` once, put the two keys in `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to `mailto:` and an address where you can be reached, or your site's `https:` address. Push services see that one, and
+Apple's refuses made-up ones. Keep the keys: with new ones, everyone has to turn notifications on again. Never put the private key in Git.
 
 **About the daily call.** Repeating expenses are created when someone opens the group or the list of groups. For groups nobody opens,
 Vercel calls `/api/cron/daily` once a day, between 5 and 6 in the morning UTC, with `CRON_SECRET` to show that it's Vercel. Without that
@@ -223,6 +243,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 8. [`012_recurring_expenses.sql`](supabase/migrations/012_recurring_expenses.sql) — repeating expenses. Add `CRON_SECRET` in Vercel before you
    deploy, see [Deploy to Vercel](#deploy-to-vercel).
 9. [`013_splitwise_import.sql`](supabase/migrations/013_splitwise_import.sql) — importing from Splitwise.
+10. [`014_push_notifications.sql`](supabase/migrations/014_push_notifications.sql) — notifications and reminders. They stay off until you add the
+    `VAPID_` variables, see [Notifications](#notifications).
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
@@ -295,6 +317,7 @@ src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
 src/lib/schedules.ts         how often expenses can repeat (when exactly is up to `occurrence_date` in the database)
 src/lib/splitwise.ts         reads Splitwise's spreadsheet
+src/lib/browser-push.ts      turns notifications on and off in the browser
 src/lib/scale-photo.ts       makes photos smaller in the browser
 src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
@@ -307,8 +330,10 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import (active members only)
+src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
 src/app/api/cron/daily/      the daily call from Vercel
+src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join
+public/sw.js                 service worker: offline page, and showing notifications
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

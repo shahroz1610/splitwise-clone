@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { currentSubscription, inTime } from "@/lib/browser-push";
 import { request } from "@/lib/request";
 import { ErrorText } from "./ui";
 
@@ -14,12 +15,15 @@ export function useSignOut({ stay = false } = {}) {
 
   async function signOut() {
     setFailed(false);
+    // The next person on this device mustn't get this account's notifications.
+    const subscription = await inTime(currentSubscription());
     try {
-      await request("POST", "/auth/signout");
+      await request("POST", "/auth/signout", { endpoint: subscription?.endpoint });
     } catch {
       setFailed(true);
       return;
     }
+    if (subscription) await inTime(subscription.unsubscribe());
     if (stay || window.location.pathname === "/") window.location.reload();
     // A full page load on purpose: client-side navigation would keep this account's pages in memory.
     else window.location.assign("/");

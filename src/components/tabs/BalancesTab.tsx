@@ -9,6 +9,8 @@ import { Avatar, Button, Card, cx, Empty, Toggle } from "../ui";
 export function BalancesTab() {
   const { state, members, stats, debts, fmt, member, meId, api, setDialog } = useBalances();
   const [busy, setBusy] = useState(false);
+  const [reminding, setReminding] = useState(false);
+  const [reminder, setReminder] = useState<{ text: string; failed?: boolean } | null>(null);
   const simplify = state.settings.simplify_debts;
   const unsimplifiedCount = pairwiseDebts(state.expenses, state.payments).length;
   const maxAbs = Math.max(1, ...members.map((m) => Math.abs(stats.get(m.id)?.net ?? 0)));
@@ -19,6 +21,19 @@ export function BalancesTab() {
       await api("PATCH", "/settings", { simplify_debts: v });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function remind(id: string) {
+    setReminding(true);
+    setReminder(null);
+    try {
+      await api("POST", "/reminders", { member_id: id });
+      setReminder({ text: `Reminded ${member(id)?.name}.` });
+    } catch (err) {
+      setReminder({ text: err instanceof Error ? err.message : "Could not send the reminder.", failed: true });
+    } finally {
+      setReminding(false);
     }
   }
 
@@ -71,6 +86,11 @@ export function BalancesTab() {
                     <span className="hidden sm:inline-flex">
                       <Avatar member={member(d.to)} size={36} />
                     </span>
+                    {state.viewer.push && d.to === meId && member(d.from)?.linked && (
+                      <Button size="sm" className="shrink-0" variant="ghost" onClick={() => remind(d.from)} disabled={reminding}>
+                        Remind
+                      </Button>
+                    )}
                     <Button size="sm" className="shrink-0" onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}>
                       Settle
                     </Button>
@@ -79,6 +99,11 @@ export function BalancesTab() {
               })
             )}
           </Card>
+          {reminder && (
+            <p role="status" className={cx("mt-2 text-sm", reminder.failed ? "text-owe" : "text-owed")}>
+              {reminder.text}
+            </p>
+          )}
         </section>
       </div>
 
