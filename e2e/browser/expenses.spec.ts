@@ -148,6 +148,48 @@ test("percentages can have three decimals", async ({ page }) => {
   expect((await group.state()).expenses[0].splits.map((s) => s.share_cents)).toEqual([3000, 3000, 3000]);
 });
 
+test("share what's left of an exact or percent split", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo"]);
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  const field = (name: string) => form.getByLabel(name, { exact: true });
+  await field("Description").fill("Hotel");
+  await form.getByRole("button", { name: "Exact" }).click();
+  await expect(form.getByRole("button", { name: /^Split the remaining/ })).toBeDisabled();
+  await expect(form.getByText("Enter the amount first.")).toBeVisible();
+
+  // To the empty fields, then on top of everyone's.
+  await field("Amount (EUR)").fill("100");
+  await field("Anna exact").fill("49,99");
+  await form.getByRole("button", { name: "Split the remaining €50.01 between 2 people" }).click();
+  await expect(field("Ben exact")).toHaveValue("25.01");
+  await expect(field("Cleo exact")).toHaveValue("25.00");
+  await expect(form.getByRole("button", { name: /remaining/ })).toHaveCount(0);
+  await field("Amount (EUR)").fill("130");
+  await form.getByRole("button", { name: "Split the remaining €30.00 between 3 people" }).click();
+  await expect(field("Anna exact")).toHaveValue("59.99");
+
+  // Over the total there's nothing to share, and it says why.
+  await field("Ben exact").fill("90");
+  await expect(form.getByRole("button", { name: /^Split the remaining/ })).toBeDisabled();
+  await expect(form.getByText("Already over the total, so there's nothing left to split.")).toBeVisible();
+
+  // Someone unticked under "Equally" gets nothing.
+  await form.getByRole("button", { name: "Equally" }).click();
+  await form.getByRole("button", { name: "Cleo" }).click();
+  await form.getByRole("button", { name: "Percent" }).click();
+  await field("Anna percent").fill("33.333");
+  await form.getByRole("button", { name: "Give the remaining 66.667% to Ben" }).click();
+  await expect(field("Ben percent")).toHaveValue("66.667");
+  await expect(field("Cleo percent")).toHaveValue("");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  const { splits } = (await group.state()).expenses[0];
+  expect(Object.fromEntries(splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [group.people.Anna]: 4333, [group.people.Ben]: 8667 });
+});
+
 test("settle up", async ({ page }) => {
   const { anna, group } = await flat();
   await group.addExpense({ paidBy: group.people.Ben, among: [group.people.Anna, group.people.Ben], cents: 5000 });

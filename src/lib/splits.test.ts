@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseDecimal } from "./money";
-import { allocate, computeSplits } from "./splits";
+import { allocate, computeSplits, splitRemaining } from "./splits";
 import type { SplitType } from "./types";
 
 /** Small deterministic generator, so a failure can be reproduced. */
@@ -63,6 +63,70 @@ test("comma amounts typed per person count in full", () => {
 test("unreadable text is an error in every per-person split, not a skipped person", () => {
   for (const type of ["exact", "percent", "shares"] as const) {
     expect(error(1000, type, [parseDecimal("abc"), 10])).toMatch(/valid number/);
+  }
+});
+
+/** What each person has after sharing out the rest. `null` is nothing typed. */
+function filled(type: "exact" | "percent", amount: number, typed: (number | null)[]) {
+  const result = splitRemaining(
+    type,
+    amount,
+    typed.map((value, i) => ({ member_id: `m${i}`, value })),
+  );
+  if (!result.ok) return result.error;
+  return typed.map((value, i) => result.values.get(`m${i}`) ?? value ?? 0);
+}
+
+test("what's left goes to the people with nothing typed", () => {
+  expect(filled("exact", 1000, [5, null, null])).toEqual([5, 2.5, 2.5]);
+  expect(filled("exact", 1000, [null, null, null])).toEqual([3.34, 3.33, 3.33]);
+  expect(filled("exact", 1000, [9.99, null, null])).toEqual([9.99, 0.01, 0]);
+  expect(filled("percent", 1000, [50, null, null])).toEqual([50, 25, 25]);
+  expect(filled("percent", 1000, [null, null, null])).toEqual([33.34, 33.33, 33.33]);
+  // A typed 0 leaves someone out.
+  expect(filled("exact", 1000, [5, 0, null])).toEqual([5, 0, 5]);
+});
+
+test("if everyone has something, what's left is added on top evenly", () => {
+  expect(filled("exact", 1000, [5, 2])).toEqual([6.5, 3.5]);
+  expect(filled("exact", 1000, [5, 2, 0])).toEqual([6.5, 3.5, 0]);
+  expect(filled("exact", 1000, [5, 4.99])).toEqual([5.01, 4.99]);
+  expect(filled("percent", 1000, [50, 20])).toEqual([65, 35]);
+});
+
+test("percentages finer than hundredths still come to exactly 100", () => {
+  expect(filled("percent", 1000, [33.333, null, null])).toEqual([33.333, 33.334, 33.333]);
+  expect(filled("percent", 1000, [33.333, 33.333])).toEqual([50, 50]);
+});
+
+test("nothing is shared out when it can't be, and the reason is given", () => {
+  expect(filled("exact", 1000, [5, 5])).toEqual([5, 5]);
+  expect(filled("exact", 1000, [5, 5, null])).toEqual([5, 5, 0]);
+  expect(filled("exact", 1000, [11, null])).toMatch(/over the total/);
+  expect(filled("percent", 1000, [60, 40.01])).toMatch(/over 100%/);
+  expect(filled("exact", NaN, [null])).toMatch(/amount first/);
+  expect(filled("exact", 1000, [NaN, null])).toMatch(/can't be read/);
+  expect(filled("exact", 1000, [-5, null])).toMatch(/negative/);
+  expect(filled("exact", 1000, [0, 0])).toMatch(/Clear someone's 0/);
+});
+
+test("after sharing out the rest, the split is always accepted", () => {
+  const rand = random(11);
+  for (let i = 0; i < 3000; i++) {
+    const count = 1 + Math.floor(rand() * 9);
+    const amount = 1 + Math.floor(rand() ** 4 * 1e9);
+    for (const type of ["exact", "percent"] as const) {
+      const [total, unit] = type === "exact" ? [amount / 100, 100] : [100, [100, 1000][i % 2]];
+      const typed = Array.from({ length: count }, () => (rand() < 0.4 ? null : Math.floor(((rand() * total) / count) * unit) / unit));
+      const values = filled(type, amount, typed);
+      if (typeof values === "string") {
+        expect(values).toMatch(/Clear someone's 0/);
+        continue;
+      }
+      expect(typed.every((before, m) => values[m] >= (before ?? 0))).toBe(true);
+      expect(sum(shares(amount, type, values))).toBe(amount);
+      expect(sum(values.map((v) => Math.round(v * 1000)))).toBe(Math.round(total * 1000));
+    }
   }
 });
 

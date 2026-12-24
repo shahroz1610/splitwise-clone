@@ -11,7 +11,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   (different currencies are never added together). Each group has its own people, currency and settings.
 - **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
 - **Expenses** — description, amount, payer, date, category, notes. Split **equally**, by **exact amounts**,
-  **percentages**, or **shares**, with a live per-person preview. Amounts can be typed as `1,250.00` or `1.250,00`,
+  **percentages**, or **shares**, with a live per-person preview and a button that shares
+  out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.

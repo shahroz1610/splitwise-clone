@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { CATEGORIES } from "@/lib/categories";
 import { centsToInput, parseDecimal } from "@/lib/money";
-import { computeSplits } from "@/lib/splits";
+import { computeSplits, splitRemaining } from "@/lib/splits";
 import type { Expense, ExpenseInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { useGroup } from "./store";
@@ -87,6 +87,28 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     }
     return null;
   })();
+
+  // Sharing out what's left, for the splits where every number is typed. Chosen people are the ones ticked under "Equally",
+  // plus anyone who has something next to them.
+  const rest =
+    splitType === "exact" || splitType === "percent"
+      ? splitRemaining(
+          splitType,
+          amountCents,
+          people
+            .filter((p) => selected.has(p.id) || values[p.id]?.trim())
+            .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType) : null })),
+        )
+      : null;
+
+  function giveRest(to: Map<string, number>) {
+    setValues((v) => ({ ...v, ...Object.fromEntries([...to].map(([id, value]) => [id, splitType === "exact" ? value.toFixed(2) : String(value)])) }));
+  }
+
+  function restLabel(left: number, to: string[]) {
+    const amount = splitType === "exact" ? fmt(Math.round(left * 100)) : `${left}%`;
+    return to.length === 1 ? `Give the remaining ${amount} to ${member(to[0])?.name}` : `Split the remaining ${amount} between ${to.length} people`;
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -250,6 +272,14 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
               );
             })}
           </ul>
+          {rest && !(rest.ok && rest.left === 0) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && giveRest(rest.values)}>
+                {rest.ok ? restLabel(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
+              </Button>
+              {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
+            </div>
+          )}
         </div>
 
         <Field label="Notes (optional)">
