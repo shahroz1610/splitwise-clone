@@ -11,7 +11,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   (different currencies are never added together). Each group has its own people, currency and settings.
 - **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
 - **Expenses** — description, amount, payer, date, category, notes. Split **equally**, by **exact amounts**,
-  **percentages**, or **shares**, with a live per-person preview. Amounts can be typed as `1,250.00` or `1.250,00`. Edit and delete. Search and filter by category/person.
+  **percentages**, or **shares**, with a live per-person preview. Amounts can be typed as `1,250.00` or `1.250,00`,
+  or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
@@ -202,6 +203,7 @@ supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/money.ts             parsing and formatting amounts
+src/lib/calculator.ts        sums typed into amount fields
 src/lib/*.test.ts            unit tests (bun test)
 scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
 e2e/                         API, database and browser tests, and the script that runs them

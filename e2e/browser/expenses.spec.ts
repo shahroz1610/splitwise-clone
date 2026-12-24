@@ -70,6 +70,67 @@ test("an amount that could be read two ways is refused until it's clear", async 
   expect((await group.state()).expenses).toMatchObject([{ amount_cents: 1250 }]);
 });
 
+test("sums can be typed as amounts, with buttons for the signs a phone keypad lacks", async ({ page }) => {
+  const { anna, group } = await flat();
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByLabel("Description").fill("Market");
+  await expect(form.getByRole("button", { name: "Plus" })).toBeHidden();
+
+  // Only digits from the keyboard, as on a phone. The buttons type at the cursor and leave the field focused.
+  const amount = form.getByLabel("Amount (EUR)");
+  await amount.tap();
+  await expect(amount).toHaveAttribute("inputmode", "decimal");
+  await page.keyboard.type("12,50");
+  await form.getByRole("button", { name: "Plus" }).tap();
+  await expect(form.getByText("That sum isn't finished yet.")).toBeVisible();
+  await page.keyboard.type("8");
+  await form.getByRole("button", { name: "Times" }).tap();
+  await page.keyboard.type("2");
+  await expect(amount).toHaveValue("12,50+8×2");
+  await expect(form.getByText("= €28.50")).toBeVisible();
+  await page.keyboard.press("Home");
+  await form.getByRole("button", { name: "Open bracket" }).tap();
+  await page.keyboard.type("1");
+  await expect(amount).toHaveValue("(112,50+8×2");
+
+  await amount.fill("12.500 + 8");
+  await form.getByRole("button", { name: "Save" }).tap();
+  await expect(form.getByText("Type 12500 or 12.50.")).toHaveCount(2);
+  await amount.fill("12,50 + 8 * 2");
+  await form.getByRole("button", { name: "Exact" }).tap();
+  // Gone once the field isn't in use.
+  await expect(form.getByRole("button", { name: "Plus" })).toBeHidden();
+  await form.getByLabel("Anna exact").fill("5 / 0");
+  await form.getByRole("button", { name: "Save" }).tap();
+  await expect(form.getByText("You can't divide by zero.").last()).toBeVisible();
+  await form.getByLabel("Anna exact").fill("28,50 / 3");
+  await form.getByLabel("Ben exact").fill("28,50 / 3 * 2");
+  await form.getByRole("button", { name: "Save" }).tap();
+  await expect(form).toBeHidden();
+  const [saved] = (await group.state()).expenses;
+  expect(saved.amount_cents).toBe(2850);
+  expect(Object.fromEntries(saved.splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [group.people.Anna]: 950, [group.people.Ben]: 1900 });
+});
+
+test("a payment can be typed as a sum", async ({ page }) => {
+  const { anna, group } = await flat();
+  const id = await group.addPayment(group.people.Ben, group.people.Anna, 1000);
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Edit payment" }).click();
+  const form = page.getByRole("dialog", { name: "Edit payment" });
+  await form.getByLabel(/^Amount/).fill("10 - 12");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("That sum has to come to more than zero.")).toHaveCount(2);
+  await form.getByLabel(/^Amount/).fill("(10 - 4) * 2");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  expect((await group.state()).payments).toMatchObject([{ id, amount_cents: 1200 }]);
+});
+
 test("percentages can have three decimals", async ({ page }) => {
   const { anna, group } = await flat(["Ben", "Cleo"]);
   await signInAs(page, anna);

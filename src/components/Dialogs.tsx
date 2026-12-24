@@ -2,9 +2,11 @@
 
 import { ArrowRight, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { readAmount } from "@/lib/calculator";
 import { getCategory } from "@/lib/categories";
-import { ambiguousAmount, centsToInput, toCents } from "@/lib/money";
+import { centsToInput } from "@/lib/money";
 import type { Expense, Payment } from "@/lib/types";
+import { AmountInput } from "./AmountInput";
 import { ExpenseForm } from "./ExpenseForm";
 import { type SettlePrefill, useGroup } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
@@ -45,9 +47,9 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const cents = toCents(amount);
+    const { cents, error: unclear } = readAmount(amount);
     if (from === to) return setError("Choose two different people.");
-    if (!(cents > 0)) return setError(ambiguousAmount(amount) ?? "Enter an amount greater than zero.");
+    if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
     setSaving(true);
     try {
       await api(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
@@ -117,7 +119,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             ) : undefined
           }
         >
-          <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="tabular text-lg" autoFocus />
+          <AmountInput label={`Amount (${state?.settings.currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-lg" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">

@@ -20,18 +20,22 @@ const COMMA_GROUPS = /^([1-9]\d{0,2}(,\d{3})+|[1-9]\d?(,\d{2})*,\d{3})(\.\d*)?$/
 const DOT_GROUPS = /^[1-9]\d{0,2}((\.\d{3})+,\d{1,2}|(\.\d{3}){2,})$/; // 1.250,00  1.250.000
 
 /**
- * Parse a number typed with either decimal convention. Returns NaN for malformed input.
+ * The digits of an unsigned number typed with either decimal convention, as "1250.5", or null if it's malformed.
  * A lone comma before exactly three digits groups thousands ("1,250" is 1250); a lone dot is always a decimal point.
  */
+export function parseDigits(s: string): string | null {
+  if (PLAIN.test(s)) return s;
+  if (DECIMAL_COMMA.test(s)) return s.replace(",", ".");
+  if (COMMA_GROUPS.test(s)) return s.replace(/,/g, "");
+  if (DOT_GROUPS.test(s)) return s.replace(/\./g, "").replace(",", ".");
+  return null;
+}
+
+/** Parse a number typed with either decimal convention, see above. Returns NaN for malformed input. */
 export function parseDecimal(text: string): number {
   const [, sign, s] = /^([+-]?)(.*)$/.exec(text.trim()) ?? ["", "", ""];
-  let digits: string;
-  if (PLAIN.test(s)) digits = s;
-  else if (DECIMAL_COMMA.test(s)) digits = s.replace(",", ".");
-  else if (COMMA_GROUPS.test(s)) digits = s.replace(/,/g, "");
-  else if (DOT_GROUPS.test(s)) digits = s.replace(/\./g, "").replace(",", ".");
-  else return NaN;
-  return Number(sign + digits);
+  const digits = parseDigits(s);
+  return digits === null ? NaN : Number(sign + digits);
 }
 
 // "12.500" is 12.50 to some people and 12500 to others.

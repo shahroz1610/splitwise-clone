@@ -2,10 +2,12 @@
 
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
+import { readAmount } from "@/lib/calculator";
 import { CATEGORIES } from "@/lib/categories";
-import { ambiguousAmount, centsToInput, parseDecimal, toCents } from "@/lib/money";
+import { centsToInput, parseDecimal } from "@/lib/money";
 import { computeSplits } from "@/lib/splits";
 import type { Expense, ExpenseInput, SplitType } from "@/lib/types";
+import { AmountInput } from "./AmountInput";
 import { useGroup } from "./store";
 import { Avatar, Button, cx, ErrorText, Field, Input, inputClass, Modal, Select, today } from "./ui";
 
@@ -19,7 +21,7 @@ const SPLIT_TABS: { id: SplitType; label: string; hint: string }[] = [
 /** What someone typed next to a person: 0 when blank, NaN when it isn't a number (or, for money, not a clear one). */
 function entryValue(text: string | undefined, type: SplitType) {
   if (!text?.trim()) return 0;
-  return type === "exact" ? toCents(text) / 100 : parseDecimal(text);
+  return type === "exact" ? readAmount(text).cents / 100 : parseDecimal(text);
 }
 
 export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onClose: () => void }) {
@@ -52,7 +54,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const amountCents = toCents(amount);
+  const { cents: amountCents, error: unclearAmount } = readAmount(amount);
 
   const entries = useMemo(() => {
     if (splitType === "equal") return people.filter((p) => selected.has(p.id)).map((p) => ({ member_id: p.id, value: 0 }));
@@ -90,9 +92,9 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
     e.preventDefault();
     setError(null);
     if (!description.trim()) return setError("Add a description.");
-    if (!(amountCents > 0)) return setError(ambiguousAmount(amount) ?? "Enter an amount greater than zero.");
+    if (!(amountCents > 0)) return setError(unclearAmount ?? "Enter an amount greater than zero.");
     if (!paidBy) return setError("Choose who paid.");
-    const unclear = splitType === "exact" && people.map((p) => ambiguousAmount(values[p.id] ?? "")).find(Boolean);
+    const unclear = splitType === "exact" && people.map((p) => readAmount(values[p.id] ?? "").error).find(Boolean);
     if (unclear) return setError(unclear);
     if (preview && !preview.ok) return setError(preview.error);
 
@@ -140,7 +142,7 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
             <Input autoFocus value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Dinner, groceries, rent…" maxLength={120} />
           </Field>
           <Field label={`Amount (${currency})`}>
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="tabular text-right" />
+            <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
           </Field>
         </div>
 
@@ -194,8 +196,20 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
               const share = shareOf(p.id);
               const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType);
               const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
+              const field = {
+                value: values[p.id] ?? "",
+                placeholder: "0",
+                className: cx("h-8 text-right tabular", splitType === "exact" ? "pr-10" : "pr-8", Number.isNaN(value) && "border-owe text-owe"),
+                "aria-invalid": Number.isNaN(value),
+              };
+              const setValue = (text: string) => setValues((v) => ({ ...v, [p.id]: text }));
+              const unit = (
+                <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
+                  {splitType === "percent" ? "%" : splitType === "shares" ? "sh" : currency}
+                </span>
+              );
               return (
-                <li key={p.id} className="flex items-center gap-3 px-3 py-2">
+                <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
                   {splitType === "equal" ? (
                     <button
                       type="button"
@@ -218,21 +232,15 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
                   ) : (
                     <>
                       <Avatar member={p} size={26} />
-                      <span className={cx("flex-1 text-sm", !isIn && "text-muted")}>{p.name}</span>
-                      <div className="relative w-24 shrink-0">
-                        <input
-                          inputMode="decimal"
-                          value={values[p.id] ?? ""}
-                          onChange={(e) => setValues((v) => ({ ...v, [p.id]: e.target.value }))}
-                          placeholder="0"
-                          className={cx(inputClass, "h-8 pr-8 text-right tabular", Number.isNaN(value) && "border-owe text-owe")}
-                          aria-invalid={Number.isNaN(value)}
-                          aria-label={`${p.name} ${splitType}`}
-                        />
-                        <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
-                          {splitType === "percent" ? "%" : splitType === "shares" ? "sh" : currency}
-                        </span>
-                      </div>
+                      <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{p.name}</span>
+                      {splitType === "exact" ? (
+                        <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={fmt} suffix={unit} wrapperClassName="w-32 shrink-0" />
+                      ) : (
+                        <div className="relative w-24 shrink-0">
+                          <Input {...field} inputMode="decimal" onChange={(e) => setValue(e.target.value)} aria-label={`${p.name} ${splitType}`} />
+                          {unit}
+                        </div>
+                      )}
                     </>
                   )}
                   <span className={cx("w-16 shrink-0 text-right text-xs tabular sm:w-20 sm:text-sm", isIn ? "" : "text-muted")}>
