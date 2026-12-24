@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from "react";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -24,7 +24,7 @@ export function buttonClass(variant: Variant = "secondary", size: Size = "md") {
   );
 }
 
-export function Button({ variant, size, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size }) {
+export function Button({ variant, size, className, ...props }: ComponentProps<"button"> & { variant?: Variant; size?: Size }) {
   return <button {...props} className={cx(buttonClass(variant, size), className)} />;
 }
 

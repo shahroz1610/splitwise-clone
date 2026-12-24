@@ -24,7 +24,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
 - **Activity feed** — every change is logged with who made it.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
-- **Export** — every expense and payment as a CSV file that opens in Excel, with a column for each person's share.
+- **Export** — every expense and payment as a CSV file, with a column for each person's share. If Excel shows it all in
+  one column, it's set to a region that separates with semicolons: import the file with **Data → From Text/CSV** instead.
 - **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
 
 ## Access: sign-in, groups and invites

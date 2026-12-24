@@ -17,9 +17,10 @@ export const PATCH = mutation<Ctx>(async (body, ctx, { group, member }) => {
   if (!renamed && after.icon === before.icon && after.color === before.color) return;
 
   const { label, icon, color } = after;
-  const result = await db().from("categories").update({ label, icon, color }).eq("group_id", group.id).eq("id", id);
+  const result = await db().from("categories").update({ label, icon, color }).eq("group_id", group.id).eq("id", id).select("id").maybeSingle();
   checkLabelIsFree(result.error, label);
-  check(result);
+  // Someone else may have removed it since it was read.
+  if (!check(result)) throw new HttpError(404, "Category not found.");
   await logActivity(group.id, member.name, {
     kind: "category_updated",
     message: renamed ? `Renamed the category “${before.label}” to “${label}”` : `Changed how the category “${label}” looks`,

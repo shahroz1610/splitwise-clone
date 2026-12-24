@@ -19,6 +19,7 @@ test("set a default split, use it for a new expense, and clear it", async ({ pag
   await expect(page.getByText("Percentages add up to 60%, they need to total 100%.")).toBeVisible();
   await page.getByLabel("Ben percent").fill("40");
   await page.getByRole("button", { name: "Save default" }).click();
+  await expect(page.getByRole("button", { name: /^(Set a default|Change)$/ })).toBeFocused();
   await expect(page.getByText("Anna 60%, Ben 40%")).toBeVisible();
 
   // Someone who joins later isn't slipped into it.
@@ -52,6 +53,28 @@ test("set a default split, use it for a new expense, and clear it", async ({ pag
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.getByText("Equally between everyone")).toBeVisible();
   expect((await group.state()).default_split).toBeNull();
+});
+
+test("tapping the kind of split that's already chosen keeps the numbers, and what's chosen is announced", async ({ page }) => {
+  const anna = await newUser("Anna");
+  const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
+  const { Anna, Ben } = group.people;
+  const entries = [
+    { member_id: Anna, value: 2 },
+    { member_id: Ben, value: 1 },
+  ];
+  await anna.must("PATCH", group.path("/settings"), { default_split: { split_type: "shares", entries } });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByRole("button", { name: "Shares", pressed: true }).click();
+  await expect(form.getByLabel("Anna shares")).toHaveValue("2");
+
+  await form.getByRole("button", { name: "Equally", pressed: false }).click();
+  await expect(form.getByRole("button", { name: "Equally", pressed: true })).toBeVisible();
+  await form.getByRole("button", { name: "Ben", pressed: true }).click();
+  await expect(form.getByRole("button", { name: "Ben", pressed: false })).toBeVisible();
 });
 
 test("a default with someone who has left isn't used, and Settings says so", async ({ page }) => {

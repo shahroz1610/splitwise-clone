@@ -98,7 +98,7 @@ test("sums can be typed as amounts, with buttons for the signs a phone keypad la
 
   await amount.fill("12.500 + 8");
   await form.getByRole("button", { name: "Save" }).tap();
-  await expect(form.getByText("Type 12500 or 12.50.")).toHaveCount(2);
+  await expect(form.getByText("Type 12500 or 12.5000.")).toHaveCount(2);
   await amount.fill("12,50 + 8 * 2");
   await form.getByRole("button", { name: "Exact" }).tap();
   // Gone once the field isn't in use.
@@ -163,7 +163,11 @@ test("share what's left of an exact or percent split", async ({ page }) => {
   // To the empty fields, then on top of everyone's.
   await field("Amount (EUR)").fill("100");
   await field("Anna exact").fill("49,99");
-  await form.getByRole("button", { name: "Split the remaining €50.01 between 2 people" }).click();
+  await form.getByRole("button", { name: "Split the remaining €50.01 between 2 people" }).press("Enter");
+  // The button is gone, but the focus is still where it was.
+  await expect(page.locator(":focus")).toHaveText("Nothing is left to split.");
+  await page.keyboard.press("Tab");
+  await expect(field("Notes (optional)")).toBeFocused();
   await expect(field("Ben exact")).toHaveValue("25.01");
   await expect(field("Cleo exact")).toHaveValue("25.00");
   await expect(form.getByRole("button", { name: /remaining/ })).toHaveCount(0);
@@ -213,6 +217,85 @@ test("settle up", async ({ page }) => {
   await expect(stat(page, "Your balance")).toHaveText("Settled up");
   await openTab(page, "Expenses");
   await expect(page.getByText("You paid Ben €25.00")).toBeVisible();
+});
+
+test("an expense and a payment of someone who was archived can still be edited", async ({ page }) => {
+  const { anna, group } = await flat(["Ben"]);
+  const { Anna, Ben } = group.people;
+  await group.addExpense({ paidBy: Anna, among: { [Anna]: 1, [Ben]: 1 }, split: "shares", description: "Lunch" });
+  await group.addPayment(Ben, Anna, 500);
+  await anna.must("PATCH", group.path(`/members/${Ben}`), { archived: true });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+
+  await page.getByRole("button", { name: /Lunch/ }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Edit expense" });
+  await expect(form.getByText("Ben (former member)")).toBeVisible();
+  await expect(form.getByLabel("Ben shares")).toHaveValue("1");
+  await form.getByLabel("Paid by").selectOption(Ben);
+  await form.getByLabel("Description").fill("Brunch");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+
+  await page.getByRole("button", { name: "Edit payment" }).click();
+  const payment = page.getByRole("dialog", { name: "Edit payment" });
+  await expect(payment.getByLabel("Who paid")).toHaveValue(Ben);
+  await payment.getByLabel("Note (optional)").fill("Cash");
+  await payment.getByRole("button", { name: "Save" }).click();
+  await expect(payment).toBeHidden();
+
+  const { expenses, payments } = await group.state();
+  expect(expenses).toMatchObject([{ description: "Brunch", paid_by: Ben }]);
+  expect(Object.fromEntries(expenses[0].splits.map((s) => [s.member_id, s.share_cents]))).toEqual({ [Anna]: 500, [Ben]: 500 });
+  expect(payments).toMatchObject([{ from_member: Ben, to_member: Anna, amount_cents: 500, note: "Cash" }]);
+});
+
+test("someone removed from the group while a form is open stays in its split", async ({ page }) => {
+  const { anna, group } = await flat(["Ben", "Cleo", "Dan"]);
+  const { Anna, Ben, Cleo, Dan } = group.people;
+  const shares = Object.fromEntries([Anna, Ben, Cleo].map((id) => [id, 1]));
+  await anna.must("PATCH", group.path("/settings"), { default_split: { split_type: "shares", entries: [Anna, Ben, Cleo].map((member_id) => ({ member_id, value: 1 })) } });
+  await signInAs(page, anna);
+  await page.goto(`/groups/${group.id}`);
+  const form = page.getByRole("dialog");
+  const refreshed = async (people: number) => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText(`${people} ${people === 1 ? "person" : "people"}`)).toBeVisible();
+  };
+  const saved = async (description: string) => {
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toBeHidden();
+    const { splits } = (await group.state()).expenses.find((e) => e.description === description)!;
+    return Object.fromEntries(splits.map((s) => [s.member_id, s.share_cents]));
+  };
+
+  // A new expense, while Cleo is archived and, without any history, Dan is deleted.
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  await form.getByLabel("Description").fill("Taxi");
+  await form.getByLabel("Amount (EUR)").fill("9");
+  await form.getByLabel("Dan shares").fill("3");
+  await anna.must("PATCH", group.path(`/members/${Cleo}`), { archived: true });
+  await anna.must("DELETE", group.path(`/members/${Dan}`));
+  await refreshed(2);
+  await expect(form.getByText("Cleo (former member)")).toBeVisible();
+  // Someone deleted can't be in an expense any more. Leaving them out is up to the person filling it in.
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("One of the selected people no longer exists.")).toBeVisible();
+  await form.getByLabel("Dan shares").fill("");
+  expect(await saved("Taxi")).toEqual({ [Anna]: 300, [Ben]: 300, [Cleo]: 300 });
+
+  // An existing one, while Ben is.
+  const id = await group.addExpense({ paidBy: Anna, among: shares, cents: 600, split: "shares", description: "Bus" });
+  await group.addPayment(Ben, Anna, 500);
+  await refreshed(2);
+  await page.getByRole("button", { name: /Bus/ }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await anna.must("PATCH", group.path(`/members/${Ben}`), { archived: true });
+  await refreshed(1);
+  await form.getByLabel("Amount (EUR)").fill("12");
+  expect(await saved("Bus")).toEqual({ [Anna]: 400, [Ben]: 400, [Cleo]: 400 });
+  expect((await group.state()).expenses.map((e) => e.id)).toContain(id);
 });
 
 test("correct a recorded payment", async ({ page }) => {

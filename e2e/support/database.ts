@@ -18,6 +18,16 @@ export async function groupRows(groupId: string) {
   return row as Record<string, unknown>;
 }
 
+/** Wait until some statement is held up by the transaction `tx`. */
+export async function untilWaitingFor(tx: typeof sql) {
+  const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
+    const [{ waiting }] = await sql`select exists (select 1 from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))) as waiting`;
+    if (waiting) return;
+  }
+  throw new Error("Nothing had to wait.");
+}
+
 export async function userId(email: string): Promise<string> {
   const [row] = await sql`select id from auth.users where email = ${email}`;
   return row.id;

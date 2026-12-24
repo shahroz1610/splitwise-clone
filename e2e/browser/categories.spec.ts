@@ -17,6 +17,8 @@ test("add a category, file an expense under it, rename it, and remove it", async
   await page.getByRole("button", { name: "Pink" }).click();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("button", { name: "Edit Pets" })).toBeVisible();
+  // The editor is gone, and the keyboard is back at what opened it.
+  await expect(page.getByRole("button", { name: "Add category" })).toBeFocused();
   expect((await group.state()).categories.at(-1)).toMatchObject({ label: "Pets", icon: "pet", color: "#ec4899" });
 
   // Usable straight away.
@@ -31,7 +33,7 @@ test("add a category, file an expense under it, rename it, and remove it", async
   await page.getByRole("button", { name: "Edit Pets" }).click();
   await page.getByLabel("Category name").fill("Animals");
   await page.getByRole("button", { name: "Save category" }).click();
-  await expect(page.getByRole("button", { name: "Edit Animals" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit Animals" })).toBeFocused();
 
   // The list's filter, the details and the chart all follow.
   await openTab(page, "Expenses");
@@ -46,10 +48,14 @@ test("add a category, file an expense under it, rename it, and remove it", async
   await openTab(page, "Settings");
   await expect(page.getByRole("button", { name: "Remove General" })).toHaveCount(0);
   await page.getByRole("button", { name: "Remove Animals" }).click();
+  await page.getByRole("button", { name: "Keep" }).click();
+  await expect(page.getByRole("button", { name: "Remove Animals" })).toBeFocused();
+  await page.getByRole("button", { name: "Remove Animals" }).click();
   await expect(page.getByText("1 expense will move to “General”.")).toBeVisible();
   expect((await group.state()).categories).toHaveLength(12);
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("button", { name: "Edit Animals" })).toHaveCount(0);
+  await expect(page.getByText("Categories", { exact: true })).toBeFocused();
   expect((await group.state()).expenses.find((e) => e.description === "Cat food")!.category).toBe("general");
   await openTab(page, "Expenses");
   await page.getByRole("button", { name: /Cat food/ }).click();

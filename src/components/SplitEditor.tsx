@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import { type Dispatch, type SetStateAction, useRef } from "react";
 import { readAmount } from "@/lib/calculator";
 import { parseDecimal } from "@/lib/money";
 import { computeSplits, splitRemaining } from "@/lib/splits";
@@ -73,6 +73,7 @@ export function SplitEditor({
   amountCents?: number;
 }) {
   const { state, member, fmt } = useGroup();
+  const restArea = useRef<HTMLDivElement>(null);
   const currency = state!.settings.currency;
   const tabs = SPLIT_TABS.filter((t) => t.id !== "exact" || amountCents !== undefined);
   const { type: splitType, selected, values } = draft;
@@ -82,6 +83,8 @@ export function SplitEditor({
   const shareOf = (id: string) => (preview?.ok ? preview.shares.find((s) => s.member_id === id)?.share_cents : undefined);
 
   function changeType(type: SplitType) {
+    // Tapping the current one must not reset what's typed.
+    if (type === splitType) return;
     onChange((d) => {
       if (type === "equal") return { ...d, type };
       return { ...d, type, values: type === "shares" ? Object.fromEntries(people.map((p) => [p.id, d.selected.has(p.id) ? "1" : ""])) : {} };
@@ -115,9 +118,13 @@ export function SplitEditor({
         )
       : null;
 
+  const allSplit = rest?.ok && rest.left === 0;
+
   function giveRest(to: Map<string, number>) {
     const shared = Object.fromEntries([...to].map(([id, value]) => [id, splitType === "exact" ? value.toFixed(2) : String(value)]));
     onChange((d) => ({ ...d, values: { ...d.values, ...shared } }));
+    // The button disappears now that nothing is left. This keeps keyboards and screen readers in the same place.
+    restArea.current?.focus();
   }
 
   function restLabel(left: number, to: string[]) {
@@ -137,6 +144,7 @@ export function SplitEditor({
             key={t.id}
             type="button"
             onClick={() => changeType(t.id)}
+            aria-pressed={splitType === t.id}
             className={cx("rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
           >
             {t.label}
@@ -148,6 +156,7 @@ export function SplitEditor({
       <ul className="divide-y divide-border rounded-lg border border-border">
         {people.map((p) => {
           const share = shareOf(p.id);
+          const name = p.archived ? `${p.name} (former member)` : p.name;
           const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType);
           const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
           const field = {
@@ -175,18 +184,19 @@ export function SplitEditor({
                       return { ...d, selected: n };
                     })
                   }
+                  aria-pressed={isIn}
                   className="flex flex-1 items-center gap-3 text-left"
                 >
                   <span className={cx("flex h-5 w-5 items-center justify-center rounded-md border", isIn ? "border-fg bg-fg text-bg" : "border-border")}>
                     {isIn && <Check size={13} strokeWidth={3} />}
                   </span>
                   <Avatar member={p} size={26} />
-                  <span className="text-sm">{p.name}</span>
+                  <span className="text-sm">{name}</span>
                 </button>
               ) : (
                 <>
                   <Avatar member={p} size={26} />
-                  <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{p.name}</span>
+                  <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{name}</span>
                   {splitType === "exact" ? (
                     <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={fmt} suffix={unit} wrapperClassName="w-32 shrink-0" />
                   ) : (
@@ -206,12 +216,18 @@ export function SplitEditor({
           );
         })}
       </ul>
-      {rest && !(rest.ok && rest.left === 0) && (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && giveRest(rest.values)}>
-            {rest.ok ? restLabel(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
-          </Button>
-          {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
+      {rest && (
+        <div ref={restArea} tabIndex={-1} className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 outline-none", !allSplit && "mt-2")}>
+          {allSplit ? (
+            <span className="sr-only">Nothing is left to split.</span>
+          ) : (
+            <>
+              <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && giveRest(rest.values)}>
+                {rest.ok ? restLabel(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
+              </Button>
+              {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
+            </>
+          )}
         </div>
       )}
     </div>

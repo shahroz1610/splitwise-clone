@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_CATEGORIES } from "../../src/lib/categories";
-import { sql } from "../support/database";
+import { sql, untilWaitingFor } from "../support/database";
 import { expense, NO_SUCH_ID, newGroup, newUser } from "../support/fixtures";
 
 async function flat() {
@@ -44,6 +44,19 @@ test("can be added, used, renamed and removed, and each is logged", async () => 
     ["category_added", "Added the category “Pets”", "Anna"],
   ]);
   expect((await anna.send("DELETE", group.path(`/categories/${id}`))).status).toBe(404);
+});
+
+test("renaming a category someone else is just removing is a 404, and isn't logged", async () => {
+  const { anna, group } = await flat();
+  const renaming = await sql.begin(async (tx) => {
+    await tx`select remove_category(${group.id}, 'food', 'Ben')`;
+    // It still finds the category, then has to wait to change it.
+    const reply = anna.send("PATCH", group.path("/categories/food"), { label: "Meals" });
+    await untilWaitingFor(tx);
+    return { reply };
+  });
+  expect((await renaming.reply).status).toBe(404);
+  expect((await group.state()).activity[0].kind).toBe("category_deleted");
 });
 
 test("General can be renamed but not removed", async () => {

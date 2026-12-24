@@ -1,7 +1,8 @@
 "use client";
 
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIcon, DEFAULT_ICON, GENERAL, MAX_CATEGORIES, pickColor } from "@/lib/categories";
 import type { Category } from "@/lib/types";
 import { useGroup } from "./store";
@@ -12,11 +13,24 @@ export function CategoriesCard() {
   const { categories, expenses } = state!;
   /** The category being changed or removed, or "new". */
   const [open, setOpen] = useState<{ id: string; action: "edit" | "remove" } | null>(null);
-  const close = () => setOpen(null);
+  const heading = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+
+  function start(button: HTMLButtonElement, id: string, action: "edit" | "remove") {
+    opener.current = button;
+    setOpen({ id, action });
+  }
+  /** Closing takes the focused button away, so put the keyboard back at what opened it, or at the heading if that goes too. */
+  function close(removed = false) {
+    flushSync(() => setOpen(null));
+    (removed ? heading : opener).current?.focus();
+  }
 
   return (
     <Card className="p-5">
-      <p className="text-sm font-medium">Categories</p>
+      <p ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
+        Categories
+      </p>
       <p className="text-xs text-muted">What expenses in this group can be filed under. Changes apply to everyone.</p>
       <ul className="mt-3 divide-y divide-border">
         {categories.map((c) => {
@@ -31,7 +45,7 @@ export function CategoriesCard() {
                 <span className="min-w-0 flex-1 truncate text-sm">{c.label}</span>
                 <button
                   type="button"
-                  onClick={() => setOpen({ id: c.id, action: "edit" })}
+                  onClick={(e) => start(e.currentTarget, c.id, "edit")}
                   className="rounded-md p-2 text-muted hover:bg-subtle hover:text-fg"
                   aria-label={`Edit ${c.label}`}
                 >
@@ -42,7 +56,7 @@ export function CategoriesCard() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setOpen({ id: c.id, action: "remove" })}
+                    onClick={(e) => start(e.currentTarget, c.id, "remove")}
                     className="rounded-md p-2 text-muted hover:bg-subtle hover:text-danger"
                     aria-label={`Remove ${c.label}`}
                   >
@@ -50,22 +64,20 @@ export function CategoriesCard() {
                   </button>
                 )}
               </div>
-              {action === "edit" && <CategoryEditor category={c} onClose={close} />}
+              {action === "edit" && <CategoryEditor category={c} onClose={() => close()} />}
               {action === "remove" && <RemoveCategory category={c} count={expenses.filter((e) => e.category === c.id).length} general={category(GENERAL).label} onClose={close} />}
             </li>
           );
         })}
       </ul>
-      {open?.id === "new" ? (
-        <CategoryEditor category={null} onClose={close} />
-      ) : (
-        <div className="mt-3 flex items-center gap-3">
-          <Button size="sm" onClick={() => setOpen({ id: "new", action: "edit" })} disabled={categories.length >= MAX_CATEGORIES}>
-            <Plus size={14} /> Add category
-          </Button>
-          {categories.length >= MAX_CATEGORIES && <span className="text-xs text-muted">{MAX_CATEGORIES} is the most a group can have.</span>}
-        </div>
-      )}
+      {open?.id === "new" && <CategoryEditor category={null} onClose={() => close()} />}
+      {/* Hidden rather than gone while adding one, so it can have the focus back. */}
+      <div className={cx("mt-3 flex items-center gap-3", open?.id === "new" && "hidden")}>
+        <Button size="sm" onClick={(e) => start(e.currentTarget, "new", "edit")} disabled={categories.length >= MAX_CATEGORIES}>
+          <Plus size={14} /> Add category
+        </Button>
+        {categories.length >= MAX_CATEGORIES && <span className="text-xs text-muted">{MAX_CATEGORIES} is the most a group can have.</span>}
+      </div>
     </Card>
   );
 }
@@ -88,15 +100,15 @@ function useSave(onClose: () => void) {
   return { error, busy, run };
 }
 
-function RemoveCategory({ category, count, general, onClose }: { category: Category; count: number; general: string; onClose: () => void }) {
+function RemoveCategory({ category, count, general, onClose }: { category: Category; count: number; general: string; onClose: (removed?: boolean) => void }) {
   const { api } = useGroup();
-  const { error, busy, run } = useSave(onClose);
+  const { error, busy, run } = useSave(() => onClose(true));
   return (
     <div className="space-y-2 py-2">
       <p className="text-sm text-muted">{count === 0 ? "No expenses use this category." : `${count} ${count === 1 ? "expense" : "expenses"} will move to “${general}”.`}</p>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={() => onClose()}>
           Keep
         </Button>
         <Button size="sm" variant="danger" disabled={busy} onClick={() => run(() => api("DELETE", `/categories/${category.id}`))}>

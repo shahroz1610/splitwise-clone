@@ -4,9 +4,13 @@ import type { Expense, GroupState, Member, Payment } from "./types";
 const BEFORE = ["Date", "Type", "Description", "Category", "Currency", "Amount", "Paid by", "Paid to"];
 const AFTER = ["Notes"];
 
-/** Text someone typed. Spreadsheets run a cell that starts with one of these as a formula; a leading ' makes it plain text. */
+/**
+ * Text someone typed. Spreadsheets run a cell that starts with = + - or @ as a formula; a ' in front makes it plain text. Where
+ * Excel splits on semicolons it doesn't see the quotes around a value either, so a cell can start in the middle of one too.
+ */
 function text(value: string) {
-  return /^[=+\-@\t\r\n]/.test(value) ? `'${value}` : value;
+  const safe = value.replace(/(^|[;\t\r\n])([\s"]*)(?=[=+\-@])/g, "$1$2'");
+  return /^[\t\r\n]/.test(safe) ? `'${safe}` : safe;
 }
 
 function line(cells: string[]) {

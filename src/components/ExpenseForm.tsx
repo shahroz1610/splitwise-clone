@@ -16,16 +16,16 @@ export function ExpenseForm({ expense, onClose }: { expense: Expense | null; onC
   const { activeMembers, state, member, category: categoryOf, meId, api, fmt } = useGroup();
   const currency = state?.settings.currency ?? "USD";
 
-  // People shown in the form: everyone active, plus archived people already on this expense.
+  // Who the form opened with: everyone active, plus archived people already on this expense.
+  const [initialPeople] = useState(() => {
+    const onExpense = new Set(expense ? [...expense.splits.map((s) => s.member_id), expense.paid_by] : []);
+    return [...activeMembers, ...[...onExpense].map((id) => member(id)).filter((m) => m?.archived)] as typeof activeMembers;
+  });
+  // They stay in it if someone else removes them in the meantime. Otherwise their part would silently go to the others.
   const people = useMemo(() => {
-    const ids = new Set(activeMembers.map((m) => m.id));
-    const extra = (expense?.splits.map((s) => s.member_id) ?? [])
-      .concat(expense ? [expense.paid_by] : [])
-      .filter((id) => !ids.has(id))
-      .map((id) => member(id))
-      .filter((m): m is NonNullable<typeof m> => Boolean(m));
-    return [...activeMembers, ...extra.filter((m, i, a) => a.findIndex((x) => x.id === m.id) === i)];
-  }, [activeMembers, expense, member]);
+    const active = new Set(activeMembers.map((m) => m.id));
+    return [...activeMembers, ...initialPeople.filter((m) => !active.has(m.id)).map((m) => ({ ...m, archived: true }))];
+  }, [activeMembers, initialPeople]);
 
   const [description, setDescription] = useState(expense?.description ?? "");
   const [amount, setAmount] = useState(expense ? centsToInput(expense.amount_cents) : "");

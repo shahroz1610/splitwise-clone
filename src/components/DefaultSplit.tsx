@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { describeSplit, usableDefault } from "@/lib/default-split";
 import { computeSplits } from "@/lib/splits";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
@@ -13,16 +14,23 @@ export function DefaultSplitCard() {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const changeButton = useRef<HTMLButtonElement>(null);
   const usable = usableDefault(current, activeMembers);
   // Someone without any history can be deleted altogether, and then has no name any more.
   const gone = current?.entries.filter((e) => !activeMembers.some((m) => m.id === e.member_id)).map((e) => member(e.member_id)?.name ?? "someone");
+
+  /** Closing the editor takes the focused button away, so put the keyboard back at what opened it. */
+  function close() {
+    flushSync(() => setEditing(false));
+    changeButton.current?.focus();
+  }
 
   async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null) {
     setBusy(true);
     setError(null);
     try {
       await api("PATCH", "/settings", { default_split: split });
-      setEditing(false);
+      close();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save.");
     } finally {
@@ -44,12 +52,13 @@ export function DefaultSplitCard() {
         </ErrorText>
       )}
       {editing ? (
-        <Editor busy={busy} error={error} onSave={save} onCancel={() => setEditing(false)} />
+        <Editor busy={busy} error={error} onSave={save} onCancel={close} />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
           <div className="flex gap-2">
             <Button
+              ref={changeButton}
               size="sm"
               onClick={() => {
                 setError(null);

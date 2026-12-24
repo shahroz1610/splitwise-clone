@@ -41,11 +41,14 @@ export function parseDecimal(text: string): number {
 // "12.500" is 12.50 to some people and 12500 to others.
 const AMBIGUOUS = /^[1-9]\d{0,2}\.\d{3}$/;
 
-/** For an amount that could be read two ways, a message asking for a clearer spelling. Null for anything else. */
-export function ambiguousAmount(text: string): string | null {
+/**
+ * For an amount that could be read two ways, a message asking for a clearer spelling. Null for anything else.
+ * In a sum, unlike in an amount by itself, the third decimal counts, so there the suggestion keeps it.
+ */
+export function ambiguousAmount(text: string, inSum = false): string | null {
   const s = text.trim();
   if (!AMBIGUOUS.test(s)) return null;
-  return `“${s}” could mean two different amounts. Type ${s.replace(".", "")} or ${Number(s).toFixed(2)}.`;
+  return `“${s}” could mean two different amounts. Type ${s.replace(".", "")} or ${Number(s).toFixed(inSum ? 4 : 2)}.`;
 }
 
 /** Parse a user-entered amount like "12.5" or "12,50" into cents. Returns NaN for invalid or ambiguous input. */

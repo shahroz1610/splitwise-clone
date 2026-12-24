@@ -76,6 +76,25 @@ test("typed text can't run as a formula, and our own numbers are left alone", ()
   expect(lines(csv([anna], [expense({ description: "2-1=1" })]))[1]).toContain(",2-1=1,");
 });
 
+// Where Excel splits on semicolons it doesn't see our quotes either, so any of these can start a cell of its own.
+test("nor can text after a semicolon, tab or line break inside it", () => {
+  for (const [typed, safe] of [
+    ["Lunch;=1+1", "Lunch;'=1+1"],
+    ["hi\n=1+1", "hi\n'=1+1"],
+    ["hi\r\n+1", "hi\r\n'+1"],
+    ["a\t-1", "a\t'-1"],
+    ["a; \u00a0@x", "a; \u00a0'@x"],
+    ['a;"=1+1"', `a;"'=1+1"`],
+    ['a; " =1', `a; " '=1`],
+    ["=1;=2;;=3", "'=1;'=2;;'=3"],
+    ["a;b=1; c-d\ne+f", "a;b=1; c-d\ne+f"],
+  ]) {
+    const row = csv([anna], [expense({ description: "x", notes: typed })]).slice(0, -2);
+    const cell = /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+    expect(row, typed).toEndWith(`,10.00,${cell}`);
+  }
+});
+
 test("former members are there if they're in the data", () => {
   const people = [anna, member("b", "Payer", true), member("c", "Sharer", true), member("d", "Sender", true), member("e", "Bystander", true)];
   const shares = [{ member_id: "c", share_cents: 1000, input_value: null }];

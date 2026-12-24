@@ -51,8 +51,13 @@ const refused = (text: string) => {
   return error;
 };
 
-test("an amount that could be read two ways is refused inside a sum too", () => {
-  for (const text of ["12.500 + 1", "1 + 12.500", "2 * (12.500 - 3)", "12.500 +"]) expect(refused(text), text).toBe(ambiguousAmount("12.500"));
+test("an amount that could be read two ways is refused inside a sum too, suggesting spellings that keep its value", () => {
+  for (const text of ["12.500 + 1", "1 + 12.500", "2 * (12.500 - 3)", "12.500 +"])
+    expect(refused(text), text).toBe("“12.500” could mean two different amounts. Type 12500 or 12.5000.");
+  // Two decimals would do for an amount, but not for a factor.
+  expect(refused("100 * 1.085")).toEndWith("Type 1085 or 1.0850.");
+  expect(readAmount("100 * 1085").cents).toBe(10850000);
+  expect(readAmount("100 * 1.0850").cents).toBe(10850);
 });
 
 test("dividing by zero is refused", () => {

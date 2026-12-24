@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { groupRows, sql, userId } from "../support/database";
+import { groupRows, sql, untilWaitingFor, userId } from "../support/database";
 import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
@@ -122,10 +122,22 @@ describe("categories", () => {
       await tx`select remove_category(${a.id}, 'food', 'Anna')`;
       // Has to wait for the removal. Wrapped, so that returning it doesn't wait for it in here.
       const save = sql`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`.execute();
-      await Bun.sleep(200);
+      await untilWaitingFor(tx);
       return { save };
     });
     const [{ id }] = await saving.save;
+    expect(await filedUnder(id)).toBe("general");
+  });
+
+  test("removing a category waits for an expense that's being saved with it, and moves that too", async () => {
+    const { a } = await twoGroups();
+    const { id, removal } = await sql.begin(async (tx) => {
+      const [saved] = await tx`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`;
+      const removal = sql`select remove_category(${a.id}, 'food', 'Anna') as moved`.execute();
+      await untilWaitingFor(tx);
+      return { id: saved.id, removal: { done: removal } };
+    });
+    expect((await removal.done)[0].moved).toBe(1);
     expect(await filedUnder(id)).toBe("general");
   });
 });

@@ -74,7 +74,7 @@ function evaluate(text: string): number {
 
   function number(): Fraction {
     const token = tokens[at] ?? "";
-    const unclear = ambiguousAmount(token);
+    const unclear = ambiguousAmount(token, true);
     if (unclear) throw new SumError(unclear);
     const digits = parseDigits(token);
     if (digits === null) throw unreadable();
