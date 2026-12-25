@@ -1,6 +1,6 @@
 import "server-only";
 import type { Activity, Category, Expense, GroupState, Payment } from "../types";
-import { publicAccount, type Viewer } from "./auth";
+import { accountKey, publicAccount, type Viewer } from "./auth";
 import { check } from "./check";
 import { pushKeys } from "./push";
 import { allGroupRows, compare } from "./rows";
@@ -97,6 +97,6 @@ export async function loadState(viewer: Viewer): Promise<GroupState> {
       can_restore: a.kind.endsWith("_deleted") && (expenses ?? payments)?.deleted_at === a.created_at,
       amount_cents: a.amount_cents == null ? null : Number(a.amount_cents),
     })),
-    viewer: { member_id: member.id, notifications: viewer.notifications, push: pushKeys() !== null, scan: scanKey() !== null, ...publicAccount(user) },
+    viewer: { member_id: member.id, account: accountKey(user), notifications: viewer.notifications, push: pushKeys() !== null, scan: scanKey() !== null, ...publicAccount(user) },
   };
 }

@@ -26,6 +26,7 @@ export function AmountInput({
   className,
   wrapperClassName,
   readOnly,
+  onSymbolsGone,
   ...props
 }: {
   label: string;
@@ -38,6 +39,8 @@ export function AmountInput({
   placeholder?: string;
   autoFocus?: boolean;
   readOnly?: boolean;
+  /** The buttons are about to go, a moment after the field was left. */
+  onSymbolsGone?: () => void;
   "aria-invalid"?: boolean;
 } & Pick<ComponentProps<"input">, "onKeyDown" | "enterKeyHint">) {
   const input = useRef<HTMLInputElement>(null);
@@ -73,7 +76,10 @@ export function AmountInput({
           }}
           onBlur={() => {
             // Not straight away: what's below moves up, and the tap that caused this would land on something else.
-            leaving.current = setTimeout(() => setActive(false), 300);
+            leaving.current = setTimeout(() => {
+              onSymbolsGone?.();
+              setActive(false);
+            }, 300);
           }}
           className={className}
         />

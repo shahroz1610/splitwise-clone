@@ -1,12 +1,13 @@
 "use client";
 
 import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { openExpenses, owedAtMost, spread } from "@/lib/payback";
+import { dropDraft, dropDraftsTo, keepDraft, onDraftDropped } from "@/lib/payment-draft";
 import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
@@ -17,6 +18,7 @@ import { ExpensePicker, PaidBack } from "./PaymentParts";
 import { ExpensePhotos } from "./Photos";
 import { PickLink } from "./PickLink";
 import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
+import { PayWithUpi } from "./Upi";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
 export function Dialogs() {
@@ -43,49 +45,101 @@ export function Dialogs() {
 
 const NONE: ReadonlySet<string> = new Set();
 
+/** Have a notice or an error be seen when it appears, wherever someone had scrolled to. */
+const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
+/** Put the list back to where it was on the screen, after a tick changed what's around it: by scrolling, or else with a shorter form or some empty space. */
+function putBack(list: HTMLElement, top: number) {
+  const scroller = list.closest<HTMLElement>(".overflow-y-auto")!;
+  const moved = () => list.getBoundingClientRect().top - top;
+  let [above, below] = [0, 0];
+  list.style.margin = "0";
+  scroller.style.maxHeight = "";
+  // In a few steps, because a form in the middle of the screen moves by only half of what's added.
+  for (let i = 0; i < 12; i++) {
+    scroller.scrollTop += moved();
+    const rest = moved();
+    if (Math.abs(rest) < 1) return;
+    if (rest > 0) below += rest;
+    else if (scroller.scrollHeight > scroller.clientHeight) above -= rest;
+    // On a phone it stands on the bottom edge, so what's added below the list pushes that up.
+    else scroller.style.maxHeight = `${scroller.clientHeight + rest}px`;
+    list.style.margin = `${above}px 0 ${below}px`;
+  }
+}
+
+/** Payments recorded from this page. The next form may be open before the group has been loaded again with them. */
+const recordedHere = new Set<string>();
+
 function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; prefill: SettlePrefill; onClose: () => void }) {
-  const { activeMembers, meId, api, debts, member, fmt, state, reload } = useGroup();
+  const { draft } = prefill;
+  const { groupId, activeMembers, meId, api, debts, member, fmt, state, reload } = useGroup();
   const people = usePeople([prefill.from, prefill.to]);
   const [from, setFrom] = useState(prefill.from ?? meId ?? activeMembers[0]?.id ?? "");
   const [to, setTo] = useState(prefill.to ?? activeMembers.find((m) => m.id !== (prefill.from ?? meId))?.id ?? meId ?? "");
   /** The amount someone entered, now or when the payment was saved. Null as long as it's only a suggestion. */
-  const [typed, setTyped] = useState(payment ? centsToInput(payment.amount_cents) : null);
+  const [typed, setTyped] = useState(draft ? draft.typed : payment ? centsToInput(payment.amount_cents) : null);
   const pair = `${from}>${to}`;
   /** Ids of the expenses it's for, by who pays whom: between other people it's about others. */
   const [ticks, setTicks] = useState<Record<string, ReadonlySet<string>>>(() => ({
-    [pair]: new Set(payment ? payment.parts.map((p) => p.expense_id) : prefill.expense ? [prefill.expense] : []),
+    [pair]: new Set(draft?.expenses ?? (payment ? payment.parts.map((p) => p.expense_id) : prefill.expense ? [prefill.expense] : [])),
   }));
   const [toggled, setToggled] = useState(false);
-  const [date, setDate] = useState(payment?.payment_date ?? today());
-  const [note, setNote] = useState(payment?.note ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [date, setDate] = useState(draft?.date ?? payment?.payment_date ?? today());
+  const [note, setNote] = useState(draft?.note ?? payment?.note ?? "");
+  /** A new object each time, so that the same one is scrolled to again. */
+  const [error, setError] = useState<{ text: string } | null>(null);
+  /** What the notices said when saving started. They stay like that until it's done: they'd be about this payment itself, and one that goes and comes back moves the form. */
+  const [held, setHeld] = useState<{ recorded: boolean; dueChanged: boolean; dueNow: number } | null>(null);
+  const saving = held !== null;
+  /** Whether they went to another app to pay. From then on what's filled in here is kept, because a phone may drop the page meanwhile. */
+  const [leaving, setLeaving] = useState(draft !== undefined);
+  /** When the newest payment there was when this was opened was recorded. */
+  const [since] = useState(
+    () =>
+      draft?.since ??
+      state!.payments
+        .map((p) => p.created_at)
+        .toSorted()
+        .at(-1) ??
+      "",
+  );
 
   // Suggested amount for the currently selected pair, if they have an outstanding debt. Not when editing: that debt is
   // what's left after this payment, not what the payment should have been.
-  const suggested = payment ? undefined : debts.find((d) => d.from === from && d.to === to)?.amount;
+  const debt = (from: string, to: string) => debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
+  const suggested = payment ? 0 : debt(from, to);
 
   // This payment itself left out, so that what it's for now can be chosen again.
-  const { open, owed } = useMemo(() => {
-    const { members, expenses, payments, settings } = state!;
-    const others = payments.filter((p) => p.id !== payment?.id);
-    const ids = members.map((m) => m.id);
-    return {
-      open: from === to ? [] : openExpenses(ids, expenses, others, from, to),
-      owed: owedAtMost(ids, expenses, others, settings.simplify_debts, from, to),
-    };
-  }, [state, payment, from, to]);
+  const between = useCallback(
+    (from: string, to: string) => {
+      const { members, expenses, payments, settings } = state!;
+      const others = payments.filter((p) => p.id !== payment?.id);
+      const ids = members.map((m) => m.id);
+      return {
+        open: from === to ? [] : openExpenses(ids, expenses, others, from, to),
+        owed: owedAtMost(ids, expenses, others, settings.simplify_debts, from, to),
+      };
+    },
+    [state, payment],
+  );
+  const { open, owed } = useMemo(() => between(from, to), [between, from, to]);
   const ticked = ticks[pair] ?? NONE;
   const chosen = open.filter((o) => ticked.has(o.expense.id));
   const sum = (list: typeof open) => list.reduce((a, o) => a + o.open, 0);
-  const suggestion = sum(chosen) || prefill.amount;
+  /** What's open now on the ones that are ticked, or if none is, what Balances says is owed. */
+  const due = (from: string, to: string, ticked: ReadonlySet<string>) => (ticked.size ? sum(between(from, to).open.filter((o) => ticked.has(o.expense.id))) : debt(from, to));
+  /** The same when someone last chose people or expenses here. */
+  const [basis, setBasis] = useState(() => draft?.basis ?? due(from, to, ticked));
+  // It only changes when they change something here: the group is loaded again when they come back from paying, and what they paid is what it was.
+  const suggestion = (ticked.size && basis) || prefill.amount;
   const amount = typed ?? (suggestion ? centsToInput(suggestion) : "");
   const { cents, error: unclear } = readAmount(amount);
   /** Nothing that decides what it's for has been changed. Then that stays exactly as it was saved. */
   const asSaved = payment !== null && !toggled && cents === payment.amount_cents && from === payment.from_member && to === payment.to_member;
   const parts = asSaved ? payment.parts : spread(cents, chosen);
 
-  const payer = from === meId ? "you" : member(from)?.name;
+  const payer = from === meId ? "you" : people.find((m) => m.id === from)?.name;
   const listedSum = sum(chosen.length ? chosen : open);
   /** Someone chose an amount that's really owed. Then it doesn't matter that the expenses come to more. */
   const fine = typed !== null && cents > 0 && cents <= owed.cents;
@@ -94,10 +148,67 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
       ? `${fmt(listedSum)} is more than ${payer} ${from === meId ? "owe" : "owes"} ${owed.inAll ? "in all" : to === meId ? "you" : member(to)?.name}${payment ? " without this payment" : ""} (${fmt(owed.cents)}), so some of it may be settled already.`
       : null;
 
+  /** Who to pay, if it's the viewer who pays and UPI can do it. From `people`, who are also there once they've left the group. */
+  const payeeWithUpi = !payment && from === meId && to !== meId && state!.settings.currency === "INR" ? people.find((m) => m.id === to) : undefined;
+  const payee = to === meId ? "you" : people.find((m) => m.id === to)?.name;
+
+  /** Whether the same payment has been recorded since: by someone else, or by a request whose answer never got here. */
+  const recordedNow =
+    !payment && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents && !recordedHere.has(p.id));
+
+  const dueByNow = due(from, to, ticked);
+  /** Whether someone else changed what's owed since the amount was chosen, and it isn't about that amount. */
+  const dueChangedNow = !payment && !recordedNow && cents > 0 && dueByNow !== basis && dueByNow !== cents;
+  const notices = held ?? { recorded: recordedNow, dueChanged: dueChangedNow, dueNow: dueByNow };
+  const { recorded, dueChanged, dueNow } = notices;
+
+  const errorBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) scrollTo(errorBox.current);
+  }, [error]);
+
+  const list = useRef<HTMLFieldSetElement>(null);
+  /** Where the list was on the screen when something in it was tapped. It stays there, so that the next tap doesn't hit another expense. */
+  const listTop = useRef<number | null>(null);
+  const tappedAt = useRef(Number.NEGATIVE_INFINITY);
+  const [, renderAgain] = useReducer((n: number) => n + 1, 0);
+  /** The buttons under the amount go a moment after the tap that left it. */
+  function onSymbolsGone() {
+    if (performance.now() - tappedAt.current > 1000) return;
+    listTop.current = list.current?.getBoundingClientRect().top ?? null;
+    renderAgain();
+  }
+  useLayoutEffect(() => {
+    if (list.current && listTop.current !== null) putBack(list.current, listTop.current);
+    listTop.current = null;
+  });
+
+  const [draftId] = useState(() => draft?.id ?? `${Date.now()}-${Math.random()}`);
+  const [account] = useState(state!.viewer.account);
+  useEffect(() => {
+    if (leaving) keepDraft({ id: draftId, account, group: groupId, from, to, typed, suggested: prefill.amount, basis, expenses: [...ticked], date, note, since });
+  }, [leaving, draftId, account, groupId, from, to, typed, prefill.amount, basis, ticked, date, note, since]);
+  // After signing out in another tab, nothing may be kept again here.
+  useEffect(() => onDraftDropped(draftId, () => setLeaving(false)), [draftId]);
+  /** Only this forgets it, and not that the form is gone: that also happens when their sign-in ended while they were paying. */
+  function close() {
+    dropDraft(draftId);
+    onClose();
+  }
+
+  function choosePeople(from: string, to: string) {
+    setFrom(from);
+    setTo(to);
+    setBasis(due(from, to, ticks[`${from}>${to}`] ?? NONE));
+  }
+
   function toggle(id: string) {
+    listTop.current = list.current!.getBoundingClientRect().top;
+    tappedAt.current = performance.now();
     const next = new Set(ticked);
     if (!next.delete(id)) next.add(id);
     setTicks({ ...ticks, [pair]: next });
+    setBasis(due(from, to, next));
     setToggled(true);
     if (!typed?.trim()) setTyped(null);
   }
@@ -105,11 +216,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (from === to) return setError("Choose two different people.");
-    if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
-    setSaving(true);
+    if (from === to) return setError({ text: "Choose two different people." });
+    if (!(cents > 0)) return setError({ text: unclear ?? "Enter an amount greater than zero." });
+    setHeld(notices);
     try {
-      await api(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
+      const { id } = await api<{ id: string }>(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
         from_member: from,
         to_member: to,
         amount_cents: cents,
@@ -117,34 +228,36 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         note: note.trim() || null,
         ...(!asSaved && { parts }),
       });
-      onClose();
+      if (!payment) recordedHere.add(id);
+      if (!payment && from === meId) dropDraftsTo(groupId, to);
+      close();
     } catch (err) {
-      // So that the message is about what's there to see.
-      if (err instanceof ApiError && err.details.code === "parts_changed") await reload();
-      setError(err instanceof Error ? err.message : "Could not save the payment.");
+      // So that the message is about what's there to see. Without an answer, it may have been recorded.
+      if (!(err instanceof ApiError) || err.details.code === "parts_changed") await reload();
+      setError({ text: err instanceof Error ? err.message : "Could not save the payment." });
     } finally {
-      setSaving(false);
+      setHeld(null);
     }
   }
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={payment ? "Edit payment" : "Settle up"}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" form="settle-form" variant="primary" disabled={saving}>
-            {saving ? "Saving…" : payment ? "Save" : "Record payment"}
+            {saving ? "Saving…" : payment ? "Save" : recorded ? "Record payment again" : "Record payment"}
           </Button>
         </>
       }
     >
       {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
-      <form id="settle-form" onSubmit={submit} className="space-y-4">
+      <form id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
           <ArrowRight className="text-muted" />
@@ -152,7 +265,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Who paid">
-            <Select value={from} onChange={(e) => setFrom(e.target.value)} disabled={saving}>
+            <Select value={from} onChange={(e) => choosePeople(e.target.value, to)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -161,7 +274,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             </Select>
           </Field>
           <Field label="Paid to">
-            <Select value={to} onChange={(e) => setTo(e.target.value)} disabled={saving}>
+            <Select value={to} onChange={(e) => choosePeople(from, e.target.value)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -184,6 +297,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             label={`Amount (${state?.settings.currency})`}
             value={amount}
             onChange={setTyped}
+            onSymbolsGone={onSymbolsGone}
             fmt={fmt}
             placeholder="0.00"
             className="tabular text-lg"
@@ -191,8 +305,40 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             readOnly={saving}
           />
         </Field>
+        {dueChanged && (
+          <div ref={scrollTo} role="status" className="flex items-center gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <p className="flex-1">
+              {dueNow > 0
+                ? `${ticked.size ? "What's open on what you ticked" : `What ${payer} ${from === meId ? "owe" : "owes"} ${payee}`} changed from ${fmt(basis)} to ${fmt(dueNow)} after you opened this.`
+                : ticked.size
+                  ? "Nothing is open any more on what you ticked."
+                  : `Balances no longer says that ${payer} ${from === meId ? "owe" : "owes"} ${payee} anything.`}{" "}
+              The amount is still {fmt(cents)}.
+            </p>
+            {dueNow > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  setTyped(centsToInput(dueNow));
+                  setBasis(dueNow);
+                }}
+                disabled={saving}
+              >
+                Use {fmt(dueNow)}
+              </Button>
+            )}
+          </div>
+        )}
+        {recorded && (
+          <p ref={scrollTo} role="status" className="rounded-lg bg-subtle px-3 py-2 text-sm">
+            {fmt(cents)} from {payer} to {payee} was recorded after you opened this. Only record it again if it was paid twice.
+          </p>
+        )}
         <ExpensePicker
           key={pair}
+          ref={list}
           open={open}
           ticked={ticked}
           onToggle={toggle}
@@ -211,7 +357,12 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Bank transfer" readOnly={saving} />
           </Field>
         </div>
-        <ErrorText>{error}</ErrorText>
+        {payeeWithUpi && <PayWithUpi key={to} to={payeeWithUpi} cents={cents} note={note} onLeaving={() => setLeaving(true)} />}
+        {error && (
+          <div ref={errorBox}>
+            <ErrorText>{error.text}</ErrorText>
+          </div>
+        )}
       </form>
     </Modal>
   );

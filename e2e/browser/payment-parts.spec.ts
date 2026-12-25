@@ -1,5 +1,5 @@
-import type { Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
+import type { Locator, Page } from "@playwright/test";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, stat, test, twoFrames } from "../support/browser";
 import { expense, type Group, newGroup, newUser, payment } from "../support/fixtures";
 
 test.use(INTERCEPT);
@@ -24,6 +24,9 @@ async function tap(page: Page, name: RegExp, checked: boolean) {
   await choices(page).filter({ hasText: name }).click();
   await expect(tick(page, name)).toBeChecked({ checked });
 }
+/** What the form says if someone else changed what's owed, or recorded the same payment. */
+const changed = (page: Page) => form(page).getByRole("status").filter({ hasText: "The amount is still" });
+const recorded = (page: Page) => form(page).getByRole("status").filter({ hasText: "was recorded after you opened this" });
 const row = (page: Page, name: RegExp) => page.getByRole("main").getByRole("button", { name });
 const paidBack = (page: Page) => page.getByRole("region", { name: "Paying it back" });
 const close = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
@@ -342,18 +345,324 @@ test("someone else pays it while the form is open", async ({ page }) => {
   await anna.must("POST", group.path("/payments"), payment(Anna, Ben, 1500, { [dinner]: 1500 }));
   await form(page).getByRole("button", { name: "Record payment" }).click();
   await expect(form(page).getByText(/What's open on these expenses has changed/)).toBeVisible();
-  // What's there now can be saved.
+  // The amount doesn't follow by itself, because they may have paid it. What's there now can be saved.
+  await expect(amount(page)).toHaveValue("34.00");
   await expect(choices(page)).toHaveText([/Taxi.*€9\.00$/, /Dinner.*€10\.00$/]);
+  await expect(changed(page)).toContainText("What's open on what you ticked changed from €34.00 to €19.00 after you opened this. The amount is still €34.00.");
+  await changed(page).getByRole("button", { name: "Use €19.00" }).click();
+  await expect(changed(page)).toHaveCount(0);
   await expect(amount(page)).toHaveValue("19.00");
   // And once it's gone altogether, that's said too.
   await anna.must("DELETE", group.path(`/expenses/${dinner}`));
   await refresh(page);
   await expect(form(page).getByText(/Something that was ticked isn't open any more/)).toBeVisible();
+  await expect(amount(page)).toHaveValue("19.00");
+  await changed(page).getByRole("button", { name: "Use €9.00" }).click();
   await expect(amount(page)).toHaveValue("9.00");
   await form(page).getByRole("button", { name: "Record payment" }).click();
   await expect(form(page)).toBeHidden();
-  expect(await saved(group)).toEqual(expect.arrayContaining([[900, { Taxi: 900 }]]));
+  // Nothing else, such as the one that was refused.
+  expect(await saved(group)).toEqual([
+    [900, { Taxi: 900 }],
+    [1500, {}],
+  ]);
 });
+
+test("someone else records the same payment while the form is open: the amount nobody typed stays, and it's not paid off twice", async ({ page }) => {
+  const { group, Anna, Ben, owed } = await flat(page);
+  const boat = await owed("Boat", 50000, "2026-05-01");
+  await owed("House", 123450, "2026-05-02");
+  await page.goto(`/groups/${group.id}`);
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await tap(page, /Boat/, true);
+  await expect(amount(page)).toHaveValue("500.00");
+  await group.addPayment(Anna, Ben, 50000, { [boat]: 50000 });
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€500.00 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
+  await expect(changed(page)).toHaveCount(0);
+  await expect(amount(page)).toHaveValue("500.00");
+  // If it really was, it isn't for the Boat again.
+  await form(page).getByRole("button", { name: "Record payment again" }).click();
+  await expect(form(page)).toBeHidden();
+  expect(await saved(group)).toEqual([
+    [50000, {}],
+    [50000, { Boat: 50000 }],
+  ]);
+
+  // Two equal ones in a row by the same person aren't the same payment, even if the group is only loaded again once the second form is open.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const twice = async () => {
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(Ben);
+    await amount(page).fill("3");
+  };
+  await twice();
+  const letGo = await holdNext(page, "GET", "/state");
+  await form(page).getByRole("button", { name: "Record payment" }).click();
+  await expect(form(page)).toBeHidden();
+  await twice();
+  await letGo();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(recorded(page)).toHaveCount(0);
+});
+
+for (const simplify of [true, false]) {
+  /** Anna owes Ben 60 and Ben owes Cleo 20, so with simplified debts Anna owes Ben 40 and Cleo 20. */
+  const three = async (page: Page) => {
+    const world = await flat(page);
+    const { anna, group, Ben, Cleo, owed } = world;
+    await anna.must("PATCH", group.path("/settings"), { simplify_debts: simplify });
+    await owed("House", 6000, "2026-05-01");
+    const boat = await group.addExpense({ paidBy: Cleo, among: [Ben], cents: 2000, description: "Boat" });
+    return { ...world, boat };
+  };
+  const use = (page: Page) => form(page).getByRole("button", { name: /use this$/ });
+
+  test(`the notice says what Balances says, ${simplify ? "with" : "without"} simplified debts`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 700 });
+    const { group, Ben, boat, owed, anna, Cleo } = await three(page);
+    const [before, more, alone] = simplify ? ["40.00", "45.00", "65.00"] : ["60.00", "65.00", "65.00"];
+    await page.goto(`/groups/${group.id}`);
+    await openTab(page, "Balances");
+    await page.getByRole("button", { name: "Settle", exact: true }).first().click();
+    await expect(form(page).getByLabel("Paid to")).toHaveValue(Ben);
+    await expect(amount(page)).toHaveValue(before);
+    await owed("Snacks", 500, "2026-05-02");
+    await refresh(page);
+    await expect(use(page)).toHaveText(`Anna owes Ben €${more} — use this`);
+    await expect(changed(page)).toContainText(`What you owe Ben changed from €${before} to €${more} after you opened this. The amount is still €${before}.`);
+    // Between the amount and the expenses, where it's seen.
+    await expect(changed(page)).toBeInViewport({ ratio: 1 });
+    const top = async (l: Locator) => (await l.boundingBox())!.y;
+    expect(await top(amount(page))).toBeLessThan(await top(changed(page)));
+    expect(await top(changed(page))).toBeLessThan(await top(choices(page).first()));
+    await changed(page)
+      .getByRole("button", { name: `Use €${more}` })
+      .click();
+    await expect(amount(page)).toHaveValue(more);
+    await expect(changed(page)).toHaveCount(0);
+
+    // Between the other two, but with simplified debts it changes this one as well.
+    await anna.must("DELETE", group.path(`/expenses/${boat}`));
+    await refresh(page);
+    await expect(use(page)).toHaveText(`Anna owes Ben €${alone} — use this`);
+    if (simplify) await expect(changed(page)).toContainText(`What you owe Ben changed from €${more} to €${alone} after`);
+    else await expect(changed(page)).toHaveCount(0);
+    await expect(amount(page)).toHaveValue(more);
+
+    // With simplified debts all of it goes to Cleo instead.
+    await group.addExpense({ paidBy: Cleo, among: [Ben], cents: 6500, description: "Boat" });
+    await refresh(page);
+    if (simplify) {
+      await expect(changed(page)).toHaveText(`Balances no longer says that you owe Ben anything. The amount is still €${more}.`);
+      await expect(use(page)).toHaveCount(0);
+    } else {
+      await expect(use(page)).toHaveText(`Anna owes Ben €${alone} — use this`);
+      await expect(changed(page)).toHaveCount(0);
+    }
+  });
+
+  test(`two people who share an open expense, but owe each other nothing in Balances, get no notice, ${simplify ? "with" : "without"} simplified debts`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const { group, Anna, Ben, Cleo } = await three(page);
+    // Now Ben is even with the group, though not with either of them.
+    await group.addExpense({ paidBy: Cleo, among: [Ben], cents: 4000, description: "Tent" });
+    const elsewhere = async () => {
+      await group.addExpense({ paidBy: Anna, among: [Cleo], cents: 500, description: "Taxi" });
+      await refresh(page);
+      await expect(page.getByRole("main").getByText("Taxi").first()).toBeAttached();
+    };
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(Ben);
+    await expect(use(page)).toHaveCount(simplify ? 0 : 1);
+    await amount(page).fill("30");
+    await elsewhere();
+    await expect(changed(page)).toHaveCount(0);
+    await amount(page).fill("");
+    await tap(page, /House/, true);
+    await expect(amount(page)).toHaveValue("60.00");
+    await elsewhere();
+    await expect(changed(page)).toHaveCount(0);
+    await tap(page, /House/, false);
+    await amount(page).fill("30");
+    await elsewhere();
+    await expect(changed(page)).toHaveCount(0);
+    await expect(form(page)).not.toContainText("€0.00");
+    // Once it's paid off, that's what it says.
+    await tap(page, /House/, true);
+    await group.addPayment(Anna, Ben, 6000);
+    const [{ id }] = (await group.state()).expenses.filter((e) => e.description === "House");
+    await group.owner.must("DELETE", group.path(`/expenses/${id}`));
+    await refresh(page);
+    await expect(changed(page)).toHaveText("Nothing is open any more on what you ticked. The amount is still €30.00.");
+  });
+}
+
+test("the same between two others, and when someone pays the viewer", async ({ page }) => {
+  const { anna, group, Anna, Ben, Cleo } = await flat(page);
+  const add = async (paidBy: string, by: string, cents: number, description: string) => group.addExpense({ paidBy, among: [by], cents, description });
+  const boat = await add(Cleo, Ben, 5000, "Boat");
+  await add(Cleo, Ben, 700, "Taxi");
+  const tent = await add(Anna, Ben, 4000, "Tent");
+  await anna.must("PATCH", group.path("/settings"), { simplify_debts: false });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/groups/${group.id}`);
+  const open = async (to: string) => {
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Who paid").selectOption(Ben);
+    await form(page).getByLabel("Paid to").selectOption(to);
+  };
+  await open(Cleo);
+  await tap(page, /Boat/, true);
+  await expect(amount(page)).toHaveValue("50.00");
+  await anna.must("PUT", group.path(`/expenses/${boat}`), expense({ paidBy: Cleo, among: [Ben], cents: 6000, description: "Boat" }));
+  await refresh(page);
+  await expect(changed(page)).toContainText("What's open on what you ticked changed from €50.00 to €60.00");
+  await expect(amount(page)).toHaveValue("50.00");
+  await group.addPayment(Ben, Cleo, 5000);
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€50.00 from Ben to Cleo was recorded after you opened this. Only record it again if it was paid twice.");
+  await tap(page, /Boat/, false);
+  await amount(page).fill("4");
+  await group.addPayment(Ben, Cleo, 100);
+  await refresh(page);
+  await expect(changed(page)).toContainText("What Ben owes Cleo changed from €17.00 to €16.00 after you opened this. The amount is still €4.00.");
+  await form(page).getByRole("button", { name: "Cancel" }).click();
+
+  await open(Anna);
+  await tap(page, /Tent/, true);
+  await tap(page, /Tent/, false);
+  await amount(page).fill("40");
+  await group.addPayment(Ben, Anna, 1000, { [tent]: 1000 });
+  await refresh(page);
+  await expect(changed(page)).toContainText("What Ben owes you changed from €40.00 to €30.00 after you opened this. The amount is still €40.00.");
+  await group.addPayment(Ben, Anna, 4000);
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€40.00 from Ben to you was recorded after you opened this. Only record it again if it was paid twice.");
+});
+
+/** Anna is about to pay the Boat, 500 euros, which someone changes to 900 meanwhile. */
+async function boatChanges(page: Page) {
+  const world = await flat(page);
+  const boat = await world.owed("Boat", 50000, "2026-05-01");
+  await world.owed("House", 123450, "2026-05-02");
+  const setBoat = (cents: number) => world.anna.must("PUT", world.group.path(`/expenses/${boat}`), expense({ paidBy: world.Ben, among: [world.Anna], cents, description: "Boat" }));
+  await page.goto(`/groups/${world.group.id}`);
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await tap(page, /Boat/, true);
+  await setBoat(90000);
+  await refresh(page);
+  await expect(changed(page)).toBeInViewport({ ratio: 1 });
+  return { ...world, setBoat };
+}
+
+test.describe("when saving fails with a notice there, the error is what's seen:", () => {
+  const cases = {
+    "the server has a problem": {
+      says: "Database is down.",
+      notice: "to €900.00",
+      fail: (page: Page) => page.route("**/payments", (r) => r.fulfill({ status: 500, json: { error: "Database is down." } })),
+    },
+    "what's open has changed again": {
+      says: "What's open on these expenses has changed",
+      notice: "to €300.00",
+      fail: (_: Page, setBoat: (cents: number) => Promise<unknown>) => setBoat(30000),
+    },
+    "there's no connection": { says: "Failed to fetch", notice: "to €900.00", fail: (page: Page) => page.route("**/payments", (r) => r.abort()) },
+  };
+  for (const [name, { says, notice, fail }] of Object.entries(cases))
+    test(name, async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 560 });
+      const { setBoat } = await boatChanges(page);
+      await fail(page, setBoat);
+      const note = form(page).getByLabel("Note (optional)");
+      const scroller = form(page).locator(".overflow-y-auto");
+      const error = form(page).locator("form > :last-child").filter({ hasText: says });
+      await note.fill("Cash");
+      // The buttons under the amount go a moment later.
+      await expect(form(page).getByRole("button", { name: "Plus" })).toHaveCount(0);
+      await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      const before = await scroller.evaluate((el) => el.scrollTop);
+      expect(before).toBeGreaterThan(100);
+      await note.press("Enter");
+      await expect(error).toBeInViewport({ ratio: 0.95 });
+      await expect(changed(page)).toContainText(notice);
+      await expect(changed(page)).not.toBeInViewport({ ratio: 1 });
+      await expect(note).toBeFocused();
+      // Nor does loading the group again bring the notice back into view.
+      await refresh(page);
+      await twoFrames(page);
+      await expect(error).toBeInViewport({ ratio: 0.95 });
+      expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(before);
+    });
+});
+
+test("a notice stays while it's being saved, and the same error is scrolled to again", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 560 });
+  await boatChanges(page);
+  const note = form(page).getByLabel("Note (optional)");
+  const scroller = form(page).locator(".overflow-y-auto");
+  const letGo = await holdNext(page, "POST", "/payments");
+  await note.press("Enter");
+  await expect(form(page).getByRole("button", { name: "Saving…" })).toBeVisible();
+  await expect(changed(page).getByRole("button", { name: "Use €900.00" })).toBeDisabled();
+  await letGo();
+  await expect(form(page)).toBeHidden();
+
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await amount(page).fill("0");
+  for (let i = 0; i < 2; i++) {
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    await form(page).getByRole("button", { name: "Record payment" }).click();
+    await expect(form(page).getByText("Enter an amount greater than zero.")).toBeInViewport({ ratio: 0.95 });
+  }
+});
+
+for (const [width, height] of [
+  [375, 560],
+  [375, 700],
+  [375, 1000],
+  [1280, 900],
+])
+  for (const anchoring of [true, false])
+    test(`the expenses stay where they are when a tick adds or removes a notice, at ${width} x ${height}${anchoring ? "" : ", without scroll anchoring"}`, async ({ page }) => {
+      const { group, Anna, Ben } = await boatChanges(page);
+      await page.setViewportSize({ width, height });
+      // Safari may not have it.
+      if (!anchoring) await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
+      await group.addPayment(Anna, Ben, 123450);
+      await refresh(page);
+      await expect(form(page).getByRole("button", { name: "Anna owes Ben €900.00 — use this" })).toHaveCount(1);
+      const scroller = form(page).locator(".overflow-y-auto");
+      const tops = () => choices(page).evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().top));
+      /** Tap one with the form scrolled this far, and see whether the rows moved. */
+      const stays = async (name: RegExp, checked: boolean, notice: Locator | null, scroll: number) => {
+        await scroller.evaluate((el, y) => el.scrollTo(0, y), scroll);
+        // Scrolls to it if it has to, as the real one would.
+        await choices(page).filter({ hasText: name }).click({ trial: true });
+        const before = await tops();
+        await tap(page, name, checked);
+        await expect(form(page).getByRole("status")).toHaveCount(notice ? 1 : 0);
+        if (notice) await expect(notice).toHaveCount(1);
+        // The buttons under the amount go a moment later, the first time.
+        if (scroll === 0) await expect(form(page).getByRole("button", { name: "Plus" })).toHaveCount(0);
+        await twoFrames(page);
+        for (const [i, top] of (await tops()).entries()) expect(Math.abs(top - before[i]), `${name} ${checked} ${scroll}: ${before[i]} to ${top}`).toBeLessThan(1.5);
+      };
+      await expect(changed(page)).toHaveCount(1);
+      await stays(/Boat/, false, null, 0);
+      for (const scroll of [0, 60, 9999]) {
+        // The same amount as the payment that was recorded.
+        await stays(/House/, true, recorded(page), scroll);
+        await stays(/House/, false, null, scroll);
+      }
+      // What's left empty for that goes again once there's no need for it.
+      await stays(/House/, true, recorded(page), 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
 
 test("what's ticked can't be changed while it's being saved, and an answer after closing leaves the next form alone", async ({ page }) => {
   const { group, owed } = await flat(page);
