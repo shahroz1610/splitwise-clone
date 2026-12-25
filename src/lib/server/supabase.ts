@@ -17,7 +17,8 @@ export function db(): SupabaseClient {
 
 /**
  * Saving an expense while someone on it is being deleted can make the two wait for each other, until Postgres cancels one of them. Each
- * request is one transaction, so nothing of that one has happened, and it can be sent again now that the other one is done.
+ * request is one transaction, so nothing of that one has happened, and it can be sent again. After a moment, so that the other one goes first: sent straight
+ * away, it can get in before that has noticed, and both wait for each other once more.
  */
 async function fetchPastDeadlock(...request: Parameters<typeof fetch>) {
   const res = await fetch(...request);
@@ -26,5 +27,7 @@ async function fetchPastDeadlock(...request: Parameters<typeof fetch>) {
     .clone()
     .json()
     .catch(() => null);
-  return error?.code === "40P01" ? fetch(...request) : res;
+  if (error?.code !== "40P01") return res;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return fetch(...request);
 }
