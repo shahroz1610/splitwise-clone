@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 // Answers that come after someone went on to something else.
@@ -54,7 +54,6 @@ test("picks that take a while don't open anything once the details are closed", 
   let letGo = await use();
   await letGo();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.unroute(() => true);
 
   // Nor if the same details were opened again.
   letGo = await use();
@@ -118,7 +117,6 @@ test("a delete or save that takes a while doesn't close what was opened since", 
   await typeTaxi(page);
   await letGo();
   await expect(page.getByRole("main").getByRole("button", { name: /Lunch/ })).toHaveCount(0);
-  await page.unroute(() => true);
   await expectTaxi(page);
 
   await page.getByRole("button", { name: "Edit payment" }).click();
@@ -128,8 +126,43 @@ test("a delete or save that takes a while doesn't close what was opened since", 
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await typeTaxi(page);
   await letGo();
-  await page.unroute(() => true);
   await expectTaxi(page);
+});
+
+test("a payment can't be changed while it's being saved, and can again if that fails", async ({ page }) => {
+  const { group, Anna, Ben } = await flat(page);
+  await group.addExpense({ paidBy: Anna, among: [Ben], description: "Lunch" });
+  await page.goto(`/groups/${group.id}`);
+  let fail = () => {};
+  const held = new Promise<void>((resolve) => (fail = resolve));
+  await page.route("**/payments", async (route) => {
+    await held;
+    await route.fulfill({ status: 500, json: { error: "Not today." } });
+  });
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Settle up" });
+  const amount = field(page, "Amount (EUR)");
+  await form.getByLabel("Who paid").selectOption(Ben);
+  await form.getByLabel("Paid to").selectOption(Anna);
+  const suggestion = form.getByRole("button", { name: /use this/ });
+  const plus = form.getByRole("button", { name: "Plus" });
+  await amount.fill("5");
+  await expect(plus).toBeVisible();
+  await amount.press("Enter");
+  await expect(form.getByRole("button", { name: "Saving…" })).toBeVisible();
+  for (const name of ["Who paid", "Paid to"]) await expect(form.getByLabel(name)).toBeDisabled();
+  for (const input of [amount, form.getByLabel("Date"), form.getByLabel("Note (optional)")]) await expect(input).not.toBeEditable();
+  await expect(suggestion).toBeDisabled();
+  await expect(plus).toBeHidden();
+  await page.keyboard.type("7");
+  fail();
+  await expect(form.getByText("Not today.")).toBeVisible();
+  await expect(amount).toHaveValue("5");
+  await expect(amount).toBeFocused();
+  await page.keyboard.type("7");
+  await expect(amount).toHaveValue("57");
+  await expect(form.getByLabel("Who paid")).toBeEnabled();
 });
 
 test("a group that's created after cancelling is only added to the list", async ({ page }) => {
@@ -177,7 +210,6 @@ test("names typed while another one is being saved aren't lost", async ({ page }
   await letGo();
   await expect(add).toHaveValue("");
   await expect(add).toBeEditable();
-  await page.unroute(() => true);
 
   await page.getByRole("button", { name: "Rename Ben" }).click();
   const rename = page

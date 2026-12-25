@@ -93,6 +93,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         </>
       }
     >
+      {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
       <form id="settle-form" onSubmit={submit} className="space-y-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
@@ -101,7 +102,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Who paid">
-            <Select value={from} onChange={(e) => setFrom(e.target.value)}>
+            <Select value={from} onChange={(e) => setFrom(e.target.value)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -110,7 +111,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             </Select>
           </Field>
           <Field label="Paid to">
-            <Select value={to} onChange={(e) => setTo(e.target.value)}>
+            <Select value={to} onChange={(e) => setTo(e.target.value)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -123,20 +124,29 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           label={`Amount (${state?.settings.currency})`}
           hint={
             suggested ? (
-              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setAmount(centsToInput(suggested))}>
+              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setAmount(centsToInput(suggested))} disabled={saving}>
                 {member(from)?.name} owes {member(to)?.name} {fmt(suggested)} — use this
               </button>
             ) : undefined
           }
         >
-          <AmountInput label={`Amount (${state?.settings.currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-lg" autoFocus />
+          <AmountInput
+            label={`Amount (${state?.settings.currency})`}
+            value={amount}
+            onChange={setAmount}
+            fmt={fmt}
+            placeholder="0.00"
+            className="tabular text-lg"
+            autoFocus
+            readOnly={saving}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} readOnly={saving} />
           </Field>
           <Field label="Note (optional)">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Bank transfer" />
+            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Bank transfer" readOnly={saving} />
           </Field>
         </div>
         <ErrorText>{error}</ErrorText>

@@ -1,5 +1,5 @@
-import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, signInAs, test } from "../support/browser";
+import type { Browser, BrowserContextOptions, Page, Response } from "@playwright/test";
+import { expect, holdNext, INTERCEPT, signInAs, test, twoFrames } from "../support/browser";
 import { Client } from "../support/client";
 import { itemized, newGroup, newUser } from "../support/fixtures";
 
@@ -58,8 +58,7 @@ async function holdRefreshes(page: Page) {
         const answer = page.waitForResponse("**/api/picks/open");
         go();
         await (await answer).finished();
-        // Two frames, for React to have acted on it.
-        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await twoFrames(page);
       }),
     );
     await route.fulfill({ response });
@@ -414,6 +413,20 @@ test.describe("using picks of someone who was added since the group was loaded",
     return { ...d, id };
   }
 
+  /** Come back, and wait until the page has the group, and after that the link, which it only asks for then. */
+  async function comeBackAndLoad(page: Page) {
+    let loaded = false;
+    const listen = (r: Response) => {
+      if (r.url().endsWith("/state")) loaded = true;
+    };
+    page.on("response", listen);
+    const link = page.waitForRequest((r) => loaded && r.url().endsWith("/link"));
+    await comeBack(page);
+    await (await (await link).response())!.finished();
+    page.off("response", listen);
+    await twoFrames(page);
+  }
+
   test("shows them on the items and what they owe", async ({ page }) => {
     const { group, shares, id } = await eva(page);
     await page.getByRole("button", { name: "Use these picks" }).click();
@@ -432,7 +445,7 @@ test.describe("using picks of someone who was added since the group was loaded",
     await page.getByRole("button", { name: "Use these picks" }).click();
     await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Expense details" })).toBeVisible();
-    await page.unroute("**/state");
+    await page.unrouteAll({ behavior: "wait" });
 
     // Someone it still doesn't know after loading the group. What it says stays, although that also loads the link again.
     await page.route("**/state", async (route) => {
@@ -440,14 +453,13 @@ test.describe("using picks of someone who was added since the group was loaded",
       const state = await response.json();
       await route.fulfill({ json: { ...state, members: state.members.filter((m: { name: string }) => m.name !== "Eva") } });
     });
-    await comeBack(page);
+    await comeBackAndLoad(page);
     await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
     await page.getByRole("button", { name: "Use these picks" }).click();
     await expect(page.getByRole("button", { name: "Use these picks" })).toBeEnabled();
-    await comeBack(page);
-    await page.waitForLoadState("networkidle");
+    await comeBackAndLoad(page);
     await expect(page.getByText("Couldn't load everyone who picked. Try again.")).toBeVisible();
-    await page.unroute("**/state");
+    await page.unrouteAll({ behavior: "wait" });
     await page.getByRole("button", { name: "Use these picks" }).click();
     await expect(page.getByText("The people on the items are the ones who picked them.")).toBeVisible();
   });
@@ -483,7 +495,7 @@ test("saving again works if only the answer got lost", async ({ browser }) => {
   await save(page).tap();
   await expect(save(page)).toBeEnabled();
   await expect(saved(page)).toBeHidden();
-  await page.unroute("**/api/picks");
+  await page.unrouteAll({ behavior: "wait" });
   await save(page).tap();
   await expect(saved(page)).toBeVisible();
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
