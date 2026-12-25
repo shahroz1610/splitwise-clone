@@ -98,7 +98,9 @@ export async function saveSchedule(id: string | null, body: Record<string, unkno
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Repeating expense not found.");
   const { group, member } = viewer;
   if (body.split_type === "itemized") throw new HttpError(400, "An expense that repeats can't be split by item.");
-  const { kind, description, amount, payers, category, splitType, notes, shares } = readExpense(body, group.members);
+  // Nobody is there to say what the rate is when the next one is due, and today's would be wrong by then.
+  if (body.original != null) throw new HttpError(400, "An expense that repeats has to be in the group's currency.");
+  const { kind, description, amount, payers, category, splitType, notes, shares } = readExpense(body, group.members, group.settings.currency);
   // Whoever left can stay on an old expense, but not on ones that don't exist yet.
   const used = shares.filter((s) => s.share_cents > 0);
   const former = [...payers, ...used].map((x) => group.members.get(x.member_id)!).find((m) => m.archived);

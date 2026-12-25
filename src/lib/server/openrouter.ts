@@ -1,4 +1,5 @@
 import type { ImageFile } from "../image-file";
+import { parseJson, readText } from "./answers";
 import { ANSWER_SCHEMA, INSTRUCTIONS, parseAnswer, type ReceiptAnswer } from "./receipt";
 import { testOrigin } from "./test-origin";
 
@@ -73,26 +74,6 @@ function failureOf(status: number, error: Record<string, unknown>): Failure {
   return { reason: reason(), detail };
 }
 
-/** The text of an answer, or null if it's longer than any that can be used. The rest isn't waited for. */
-async function readText(res: Response): Promise<string | null> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
-    size += chunk.length;
-    if (size > MAX_ANSWER) return null;
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString();
-}
-
-function parse(text: string | null): unknown {
-  try {
-    return JSON.parse(text ?? "null");
-  } catch {
-    return null;
-  }
-}
-
 async function askOnce(image: ImageFile, key: string, effort: Effort | undefined, signal: AbortSignal): Promise<Reading> {
   let cost = 0;
   const failed = (failure: Failure) => ({ failure, cost });
@@ -105,9 +86,9 @@ async function askOnce(image: ImageFile, key: string, effort: Effort | undefined
     cache: "no-store",
     signal,
   });
-  const text = await readText(res);
+  const text = await readText(res, MAX_ANSWER);
   if (text === null && res.ok) return failed({ reason: "invalid", detail: `more than ${MAX_ANSWER} bytes`, final: true });
-  const data = parse(text) as {
+  const data = parseJson(text) as {
     error?: object;
     choices?: { error?: object; finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown } }[];
     usage?: { cost?: unknown };

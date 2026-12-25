@@ -44,21 +44,32 @@ export function parseDecimal(text: string): number {
 // "12.500" is 12.50 to some people and 12500 to others.
 const AMBIGUOUS = /^[1-9]\d{0,2}\.\d{3}$/;
 
+// In a currency with three decimals it's the comma: 12,500 dinars, or 12.500?
+const AMBIGUOUS_COMMA = /^[1-9]\d{0,2},\d{3}$/;
+
 /**
  * For an amount that could be read two ways, a message asking for a clearer spelling. Null for anything else.
  * In a sum, unlike in an amount by itself, the third decimal counts, so there the suggestion keeps it.
  */
-export function ambiguousAmount(text: string, inSum = false): string | null {
+export function ambiguousAmount(text: string, inSum = false, decimals = 2): string | null {
   const s = text.trim();
+  if (decimals === 3 && AMBIGUOUS_COMMA.test(s)) return `“${s}” could mean two different amounts. Type ${s.replace(",", "")} or ${s.replace(",", ".")}.`;
+  // By itself, an amount without decimals has only one meaning.
+  if (decimals === 3 || (decimals === 0 && !inSum)) return null;
   if (!AMBIGUOUS.test(s)) return null;
   return `“${s}” could mean two different amounts. Type ${s.replace(".", "")} or ${Number(s).toFixed(inSum ? 4 : 2)}.`;
 }
 
-/** Parse a user-entered amount like "12.5" or "12,50" into cents. Returns NaN for invalid or ambiguous input. */
-export function toCents(value: string | number): number {
-  const n = typeof value === "number" ? value : ambiguousAmount(value) ? NaN : parseDecimal(value);
-  if (!Number.isFinite(n)) return NaN;
-  return Math.round(n * 100);
+/**
+ * Parse a user-entered amount like "12.5" or "12,50" into cents, or into the smallest unit of a currency with another number of decimals. Returns NaN for
+ * invalid or ambiguous input.
+ */
+export function toCents(value: string | number, decimals = 2): number {
+  // 125.000 dong: there it can only group thousands.
+  const text = decimals === 0 && typeof value === "string" ? value.trim().replace(AMBIGUOUS, (s) => s.replace(".", "")) : value;
+  const n = typeof text === "number" ? text : ambiguousAmount(text, false, decimals) ? NaN : parseDecimal(text);
+  if (!Number.isFinite(n) || (decimals === 0 && !Number.isInteger(n))) return NaN;
+  return Math.round(n * 10 ** decimals);
 }
 
 export function centsToInput(cents: number): string {

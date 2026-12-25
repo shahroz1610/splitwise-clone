@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { authAdmin } from "../../scripts/auth-admin";
 import { LOCAL_PASSCODE, parseStack, SetupError, STACK_ENV } from "../../scripts/local-stack";
 import { billTotal } from "../../src/lib/bill";
+import { convert } from "../../src/lib/currency";
 import type { Bill, ExpenseKind, Frequency, GroupState, SplitType } from "../../src/lib/types";
 import { Client } from "./client";
 
@@ -151,6 +152,12 @@ export function itemized({
     discount_cents: discount,
   };
   return { ...expense({ paidBy, among: [], cents: billTotal(bill), description }), split_type: "itemized", bill };
+}
+
+/** The body of an expense made with one of the two above, as if all that's in it was in another currency, in its smallest unit. `to` is what the group counts in. */
+export function paidIn<E extends { amount_cents: number }>(currency: string, rate: string, body: E, { to = "INR", day = null }: { to?: string; day?: string | null } = {}) {
+  const amount = body.amount_cents;
+  return { ...body, amount_cents: convert({ amount, currency, rate }, to), original: { currency, to, amount, rate, rate_date: day } };
 }
 
 /** Request body for an expense that repeats, every month from today unless it's said otherwise. */

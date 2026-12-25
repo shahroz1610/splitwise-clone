@@ -4,6 +4,7 @@ import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
+import { formatOriginal } from "@/lib/currency";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { openExpenses, owedAtMost, spread } from "@/lib/payback";
@@ -48,9 +49,12 @@ const NONE: ReadonlySet<string> = new Set();
 /** Have a notice or an error be seen when it appears, wherever someone had scrolled to. */
 const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
+/** What scrolls in the dialog that this is in. */
+const scrollerOf = (el: HTMLElement) => el.closest<HTMLElement>(".overflow-y-auto")!;
+
 /** Put the list back to where it was on the screen, after a tick changed what's around it: by scrolling, or else with a shorter form or some empty space. */
 function putBack(list: HTMLElement, top: number) {
-  const scroller = list.closest<HTMLElement>(".overflow-y-auto")!;
+  const scroller = scrollerOf(list);
   const moved = () => list.getBoundingClientRect().top - top;
   let [above, below] = [0, 0];
   list.style.margin = "0";
@@ -167,6 +171,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
     if (error) scrollTo(errorBox.current);
   }, [error]);
 
+  const form = useRef<HTMLFormElement>(null);
   const list = useRef<HTMLFieldSetElement>(null);
   /** Where the list was on the screen when something in it was tapped. It stays there, so that the next tap doesn't hit another expense. */
   const listTop = useRef<number | null>(null);
@@ -197,6 +202,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   }
 
   function choosePeople(from: string, to: string) {
+    // Between other people it's another list, so nothing has to stay where it was. The space around the old one goes with it.
+    scrollerOf(form.current!).style.maxHeight = "";
     setFrom(from);
     setTo(to);
     setBasis(due(from, to, ticks[`${from}>${to}`] ?? NONE));
@@ -257,7 +264,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
       }
     >
       {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
-      <form id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
+      <form ref={form} id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
           <ArrowRight className="text-muted" />
@@ -371,10 +378,10 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 const DELETED = "This was deleted in the meantime.";
 const NOT_LOADED = "Couldn't load the items.";
 
-/** The bill of an expense that's split by item, once it's loaded. If the expense has been changed since it was, its details go on with the new version. */
+/** The bill of an expense that's split by item, once it's loaded, in the currency it was paid in. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
   const { groupId, state, loadError, reload, dialogId, changeDialog } = useGroup();
-  const [bill, setBill] = useState<Bill | null>(null);
+  const [bill, setBill] = useState<SavedBill | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
   const [changed, setChanged] = useState(false);
@@ -412,12 +419,12 @@ function useBill(expense: Expense) {
 
   // Another reload can take over from the one above, so this goes by how the last one went.
   const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);
-  return { bill, error: error ?? (notReloaded || null), load };
+  return { bill: bill && (bill.original ?? bill), error: error ?? (notReloaded || null), load };
 }
 
 /** What's on a bill and who had it. */
-function BillItems({ bill }: { bill: Bill }) {
-  const { state, meId, fmt } = useGroup();
+function BillItems({ bill, fmt }: { bill: Bill; fmt: (amount: number) => string }) {
+  const { state, meId } = useGroup();
   // In the order of the group, but you first.
   const names = (ids: string[]) => [...(ids.includes(meId!) ? ["You"] : []), ...state!.members.filter((m) => m.id !== meId && ids.includes(m.id)).map((m) => m.name)];
   const extras = [
@@ -457,6 +464,9 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
   const [error, setError] = useState<string | null>(null);
   const income = expense.kind === "income";
   const itemized = expense.split_type === "itemized";
+  const { original } = expense;
+  /** A part of it as it was entered, if that was in another currency. */
+  const entered = (amount?: number) => original && amount !== undefined && formatOriginal({ ...original, amount });
   const { bill, error: billError, load: loadBill } = useBill(expense);
   const cat = category(expense.category);
   const Icon = categoryIcon(cat.icon);
@@ -509,6 +519,12 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
         <div className="min-w-0">
           <p className="text-lg font-semibold leading-tight">{expense.description}</p>
           <p className="text-2xl font-semibold tabular">{fmt(expense.amount_cents)}</p>
+          {original && (
+            <p className="mt-0.5 text-sm text-muted">
+              <span className="font-medium text-fg tabular">{formatOriginal(original)}</span> at 1 {original.currency} = {original.rate} {state!.settings.currency}
+              {original.rate_date && `, entered as the rate for ${formatDate(original.rate_date)}`}
+            </p>
+          )}
           <p className="mt-1 text-xs text-muted">
             {cat.label} · {formatDate(expense.expense_date)} · {splitLabel}
           </p>
@@ -521,6 +537,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
             <Avatar member={member(p.member_id)} size={28} />
             <span>
               <b className="font-medium">{p.member_id === meId ? "You" : member(p.member_id)?.name}</b> {income ? "received" : "paid"} {fmt(p.paid_cents)}
+              {expense.payers.length > 1 && original && <span className="text-xs text-muted tabular"> {entered(p.original_amount)}</span>}
             </span>
           </div>
         ))}
@@ -532,6 +549,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
                 {s.member_id === meId ? "You" : member(s.member_id)?.name} {income ? (s.member_id === meId ? "get" : "gets") : s.member_id === meId ? "owe" : "owes"}{" "}
                 <span className="tabular">{fmt(s.share_cents)}</span>
               </span>
+              {s.original_amount !== undefined && <span className="text-xs text-muted tabular">{entered(s.original_amount)}</span>}
               {expense.split_type === "percent" && <span className="text-xs text-muted">{s.input_value}%</span>}
               {expense.split_type === "shares" && <span className="text-xs text-muted">{s.input_value} sh</span>}
             </li>
@@ -546,7 +564,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           <h3 className="text-[13px] font-medium text-muted">Items</h3>
           {bill ? (
             <>
-              <BillItems bill={bill} />
+              <BillItems bill={bill} fmt={original ? (amount) => formatOriginal({ ...original, amount }) : fmt} />
               <div className="mt-4">
                 <PickLink expense={expense} bill={bill} onOutdated={loadBill} />
               </div>

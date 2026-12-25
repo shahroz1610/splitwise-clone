@@ -4,10 +4,11 @@ import { ScanText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_ITEMS } from "@/lib/bill";
+import { currencyName } from "@/lib/currency";
 import { joinNames } from "@/lib/names";
 import type { NewPhoto } from "@/lib/photos";
 import { ApiError, type RequestBody, request } from "@/lib/request";
-import type { Scan } from "@/lib/types";
+import type { Scan, ScanInOther } from "@/lib/types";
 import { PendingPhotos, thumbnail } from "./Photos";
 import { useGroup } from "./store";
 import { Button, ErrorText } from "./ui";
@@ -22,6 +23,7 @@ export function ScanPhotos({
   onRemove,
   scanning,
   onScanning,
+  currency,
   onBill,
   onFill,
 }: {
@@ -34,14 +36,19 @@ export function ScanPhotos({
   scanning: string | null;
   /** Has to stay the same function. */
   onScanning: (id: string | null) => void;
+  /** What amounts in the form are in now. */
+  currency: string;
   /** What's on the bill now, in words, and how many items. */
   onBill: { words: string[]; items: number };
-  onFill: (scan: Scan, how: "replace" | "add") => string[];
+  /** With another currency than that, the form changes to it. */
+  onFill: (scan: Scan, how: "replace" | "add", currency: string) => string[];
 }) {
   const { groupId, state, reload } = useGroup();
   const [error, setError] = useState<string | null>(null);
   /** Read, but there's something on the bill already. */
-  const [waiting, setWaiting] = useState<Scan | null>(null);
+  const [waiting, setWaiting] = useState<{ scan: Scan; currency: string } | null>(null);
+  /** Read, but it's in another currency than the form. */
+  const [other, setOther] = useState<ScanInOther | null>(null);
   /** What was filled in, and what to look at. */
   const [done, setDone] = useState<string[] | null>(null);
   const asking = useRef<AbortController | null>(null);
@@ -49,9 +56,9 @@ export function ScanPhotos({
   const cancelButton = useRef<HTMLButtonElement>(null);
   const outcome = useRef<HTMLDivElement>(null);
   /** As of now, not of when a photo was sent. */
-  const latest = useRef({ onBill, onFill });
+  const latest = useRef({ currency, onBill, onFill });
   useEffect(() => {
-    latest.current = { onBill, onFill };
+    latest.current = { currency, onBill, onFill };
   });
 
   // Once this is gone, an answer has nowhere to go.
@@ -74,10 +81,20 @@ export function ScanPhotos({
     if (!movedOn) (outcome.current?.hasChildNodes() ? outcome : section).current?.focus();
   }
 
-  function fill(scan: Scan, how: "replace" | "add") {
+  function fill(scan: Scan, how: "replace" | "add", currency: string) {
     show(() => {
       setWaiting(null);
-      setDone(latest.current.onFill(scan, how));
+      setOther(null);
+      setDone(latest.current.onFill(scan, how, currency));
+    });
+  }
+
+  /** Fill it in, or ask first if there's something on the bill. */
+  function take(scan: Scan, currency: string) {
+    if (!latest.current.onBill.words.length) return fill(scan, "replace", currency);
+    show(() => {
+      setOther(null);
+      setWaiting({ scan, currency });
     });
   }
 
@@ -88,14 +105,17 @@ export function ScanPhotos({
       onScanning(id);
       setError(null);
       setWaiting(null);
+      setOther(null);
       setDone(null);
     });
     cancelButton.current?.focus();
     try {
-      const found = await request<Scan>("POST", `/api/groups/${groupId}/scan`, body, mine.signal);
+      const found = await request<Scan | ScanInOther>("POST", `/api/groups/${groupId}/scan?currency=${currency}`, body, mine.signal);
       if (mine.signal.aborted) return;
-      if (latest.current.onBill.words.length) show(() => setWaiting(found));
-      else fill(found, "replace");
+      if ("choices" in found) show(() => setOther(found));
+      // Someone chose another one in the meantime.
+      else if (latest.current.currency !== currency) show(() => setOther({ printed: currency, choices: [{ currency, scan: found }] }));
+      else take(found, currency);
     } catch (err) {
       if (mine.signal.aborted) return;
       // Signed out, or no longer in the group.
@@ -115,7 +135,7 @@ export function ScanPhotos({
       Scan
     </Button>
   );
-  const together = onBill.items + (waiting?.items.length ?? 0);
+  const together = onBill.items + (waiting?.scan.items.length ?? 0);
   return (
     <div ref={section} tabIndex={-1} className="space-y-3 outline-none">
       {saved.length > 0 && (
@@ -161,17 +181,35 @@ export function ScanPhotos({
       ) : (
         <div ref={outcome} tabIndex={-1} role="status" className="outline-none empty:hidden">
           {error && <ErrorText>{error}</ErrorText>}
+          {other && (
+            <div className="space-y-2 rounded-lg bg-subtle px-3 py-2 text-sm">
+              <p>
+                This receipt is in {other.printed}, and the amount above is in {currency}. {other.choices.length > 1 && "Which currency is it?"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {other.choices.map((c) => (
+                  <Button key={c.currency} type="button" size="sm" onClick={() => take(c.scan, c.currency)} title={currencyName(c.currency)}>
+                    {other.choices.length > 1 ? c.currency : `Change to ${c.currency}`}
+                  </Button>
+                ))}
+                <Button type="button" size="sm" variant="ghost" onClick={() => show(() => setOther(null))}>
+                  Leave it as it is
+                </Button>
+              </div>
+            </div>
+          )}
           {waiting && (
             <div className="space-y-2 rounded-lg bg-subtle px-3 py-2 text-sm">
               <p>
-                On the bill already: {joinNames(onBill.words)}. On the receipt: {waiting.items.length === 1 ? "1 item" : `${waiting.items.length} items`}.
+                On the bill already: {joinNames(onBill.words)}. On the receipt: {waiting.scan.items.length === 1 ? "1 item" : `${waiting.scan.items.length} items`}
+                {waiting.currency !== currency && ` in ${waiting.currency}, instead of ${currency}`}.
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => fill(waiting, "replace")}>
+                <Button type="button" size="sm" onClick={() => fill(waiting.scan, "replace", waiting.currency)}>
                   Replace what&apos;s there
                 </Button>
-                {together <= MAX_ITEMS && (
-                  <Button type="button" size="sm" onClick={() => fill(waiting, "add")}>
+                {together <= MAX_ITEMS && waiting.currency === currency && (
+                  <Button type="button" size="sm" onClick={() => fill(waiting.scan, "add", waiting.currency)}>
                     Add to it
                   </Button>
                 )}
@@ -179,7 +217,9 @@ export function ScanPhotos({
                   Leave it as it is
                 </Button>
               </div>
-              {together > MAX_ITEMS && <p className="text-xs text-muted">Together that would be more than {MAX_ITEMS} items, which is the most there can be.</p>}
+              {together > MAX_ITEMS && waiting.currency === currency && (
+                <p className="text-xs text-muted">Together that would be more than {MAX_ITEMS} items, which is the most there can be.</p>
+              )}
             </div>
           )}
           {done && (

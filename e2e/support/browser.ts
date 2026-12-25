@@ -4,7 +4,13 @@ import type { User } from "./fixtures";
 
 /** Every page starts with the install banner dismissed: Chrome decides for itself when to offer it. */
 export const test = base.extend({
-  context: async ({ context }, provide) => {
+  context: async ({ context, serviceWorkers }, provide) => {
+    // With INTERCEPT, it's on from the start. Turned on while a page is loading, Chrome can lose what's under way, and the page waits for good.
+    if (serviceWorkers === "block")
+      await context.route(
+        () => false,
+        () => {},
+      );
     await context.addInitScript(() => localStorage.setItem("splitwisely-install-dismissed", "1"));
     await provide(context);
   },

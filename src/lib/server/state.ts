@@ -1,5 +1,5 @@
 import "server-only";
-import type { Activity, Category, Expense, GroupState, Payment } from "../types";
+import type { Activity, Category, Expense, ExpensePayer, ExpenseSplit, GroupState, Payment } from "../types";
 import { accountKey, publicAccount, type Viewer } from "./auth";
 import { check } from "./check";
 import { pushKeys } from "./push";
@@ -10,29 +10,45 @@ import { db } from "./supabase";
 
 type Deleted = { deleted_at: string | null } | null;
 type ActivityRow = Omit<Activity, "can_restore"> & { expenses: Deleted; payments: Deleted };
-type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
+type Parts = { original_amount: number | null };
+type ExpenseRow = Omit<Expense, "payers" | "splits" | "original"> & {
+  original_currency: string | null;
+  original_amount: number | null;
+  rate: string | null;
+  rate_date: string | null;
+  expense_payers: (Pick<ExpensePayer, "member_id" | "paid_cents"> & Parts)[];
+  expense_splits: (Pick<ExpenseSplit, "member_id" | "share_cents" | "input_value"> & Parts)[];
+};
 type PaymentRow = Omit<Payment, "parts" | "deleted_parts"> & {
   payment_parts: { expense_id: string; amount_cents: number; expenses: Pick<Expense, "description" | "expense_date" | "created_at"> & { deleted_at: string | null } }[];
 };
 
+// The rate as text: a number in JSON isn't exact.
 const EXPENSE_COLUMNS =
-  "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
+  "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, schedule_id, original_currency, original_amount, rate::text, rate_date, expense_payers(member_id, paid_cents, original_amount), expense_splits(member_id, share_cents, input_value, original_amount)";
 const PAYMENT_COLUMNS =
   "id, from_member, to_member, amount_cents, payment_date, note, created_at, payment_parts(expense_id, amount_cents, expenses(description, expense_date, created_at, deleted_at))";
+
+/** Only there for an expense in another currency. */
+const entered = ({ original_amount }: Parts) => (original_amount == null ? {} : { original_amount: Number(original_amount) });
 
 /** All expenses and payments of a group, newest first, without the deleted ones. */
 export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]; payments: Payment[] }> {
   const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<PaymentRow>("payments", PAYMENT_COLUMNS, groupId)]);
   return {
     expenses: expenses
-      .map(({ expense_payers, expense_splits, ...e }) => ({
+      .map(({ expense_payers, expense_splits, original_currency, original_amount, rate, rate_date, ...e }) => ({
         ...e,
         amount_cents: Number(e.amount_cents),
-        payers: expense_payers.map((p) => ({ ...p, paid_cents: Number(p.paid_cents) })).sort((a, b) => b.paid_cents - a.paid_cents || compare(a.member_id, b.member_id)),
+        ...(original_currency !== null && { original: { currency: original_currency, amount: Number(original_amount), rate: rate!, rate_date } }),
+        payers: expense_payers
+          .map((p) => ({ member_id: p.member_id, paid_cents: Number(p.paid_cents), ...entered(p) }))
+          .sort((a, b) => b.paid_cents - a.paid_cents || compare(a.member_id, b.member_id)),
         splits: expense_splits.map((s) => ({
-          ...s,
+          member_id: s.member_id,
           share_cents: Number(s.share_cents),
           input_value: s.input_value == null ? null : Number(s.input_value),
+          ...entered(s),
         })),
       }))
       .sort((a, b) => compare(b.expense_date, a.expense_date) || compare(b.created_at, a.created_at) || compare(b.id, a.id)),

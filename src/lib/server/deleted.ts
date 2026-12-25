@@ -2,7 +2,7 @@ import "server-only";
 import { formatMoney } from "../money";
 import type { Activity, DeletedItems, Expense, Payment } from "../types";
 import type { Viewer } from "./auth";
-import { describeExpense } from "./expense";
+import { describeExpense, type OriginalColumns, originalOf } from "./expense";
 import { check, HttpError } from "./http";
 import { expenseTouched, paymentTouched } from "./notify";
 import { isUuid } from "./rows";
@@ -18,9 +18,9 @@ type DeletionEntry = Item & { created_at: string; expenses: Deleted; payments: D
 async function describe(item: Item, { group }: Viewer): Promise<{ what: string; seen: object } | null> {
   const { currency } = group.settings;
   if (item.expense_id !== null) {
-    const query = db().from("expenses").select("kind, description, amount_cents").eq("group_id", group.id).eq("id", item.expense_id);
-    const seen = check(await query.maybeSingle()) as Pick<Expense, "kind" | "description" | "amount_cents"> | null;
-    return seen && { what: describeExpense(seen, currency), seen };
+    const query = db().from("expenses").select("kind, description, amount_cents, original_currency, original_amount").eq("group_id", group.id).eq("id", item.expense_id);
+    const seen = check(await query.maybeSingle()) as (Pick<Expense, "kind" | "description" | "amount_cents"> & OriginalColumns) | null;
+    return seen && { what: describeExpense({ ...seen, original: originalOf(seen) }, currency), seen };
   }
   const query = db().from("payments").select("from_member, to_member, amount_cents").eq("group_id", group.id).eq("id", item.payment_id);
   const seen = check(await query.maybeSingle()) as Pick<Payment, "from_member" | "to_member" | "amount_cents"> | null;

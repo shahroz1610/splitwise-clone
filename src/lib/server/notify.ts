@@ -2,16 +2,16 @@ import "server-only";
 import { after } from "next/server";
 import { balanceChange } from "../balances";
 import { formatMoney } from "../money";
-import type { Expense, Payment } from "../types";
+import type { Expense, Original, Payment } from "../types";
 import type { Viewer } from "./auth";
 import { check } from "./check";
-import { describeExpense } from "./expense";
+import { describeExpense, type OriginalColumns, originalOf } from "./expense";
 import { type PushMessage, pushKeys, pushTargets, sendAll } from "./push";
 import { db } from "./supabase";
 
 type Group = { id: string; name: string; currency: string };
 type Shares = Pick<Expense, "kind" | "payers" | "splits">;
-type Described = Shares & Pick<Expense, "description" | "amount_cents">;
+type Described = Shares & Pick<Expense, "description" | "amount_cents"> & { original: Pick<Original, "currency" | "amount"> | null };
 type Transfer = Pick<Payment, "from_member" | "to_member" | "amount_cents">;
 
 const groupOf = ({ group }: Viewer): Group => ({ id: group.id, name: group.settings.group_name, currency: group.settings.currency });
@@ -55,13 +55,15 @@ export function expenseSaved(viewer: Viewer, id: string, e: Described, before: s
 }
 
 async function loadExpense(groupId: string, id: string): Promise<(Described & Pick<Expense, "schedule_id">) | null> {
-  const columns = "kind, description, amount_cents, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents)";
+  const columns = "kind, description, amount_cents, original_currency, original_amount, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents)";
   const row = check(await db().from("expenses").select(columns).eq("group_id", groupId).eq("id", id).maybeSingle()) as unknown as
-    | (Omit<Described, "payers" | "splits"> & Pick<Expense, "schedule_id"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] })
+    | (Omit<Described, "payers" | "splits" | "original"> &
+        OriginalColumns &
+        Pick<Expense, "schedule_id"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] })
     | null;
   if (!row) return null;
   const { expense_payers: payers, expense_splits: splits, ...rest } = row;
-  return { ...rest, payers, splits };
+  return { ...rest, original: originalOf(rest), payers, splits };
 }
 
 /** An expense was commented on, deleted or restored. */
