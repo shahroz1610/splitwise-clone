@@ -77,7 +77,9 @@ test("currencies with no decimals or three, as what was paid and as what a group
   expect(formatOriginal({ amount: 100_050, currency: "THB" }).replace(/\s/, " ")).toBe("THB 1,000.50");
 });
 
-test("every currency has as many decimals as browsers know it with, and a group's own is always counted in hundredths", () => {
+// Bun has the decimals of ISO 4217, so this can compare with those. Browsers have fewer for some, like HUF: that amounts still have all of theirs there is
+// tested in e2e/browser/currencies.spec.ts.
+test("every currency has the decimals of ISO 4217, and a group's own is always counted in hundredths", () => {
   expect(new Set(PAID_IN).size).toBe(PAID_IN.length);
   expect(CURRENCIES.filter((c) => !PAID_IN.includes(c))).toEqual([]);
   const known = (currency: string) => new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
@@ -174,7 +176,7 @@ test("a converted bill adds up to the converted total, with every line close to 
     const amount = billTotal(bill);
     const cents = convert({ amount, currency: "THB", rate: anyRate() }, "INR");
     if (cents < 1 || cents > MAX_CENTS) continue;
-    const converted = convertBill(bill, amount, cents);
+    const converted = convertBill(bill, amount, cents)!;
     expect(billTotal(converted)).toBe(cents);
     const lines = (b: Bill) => [...b.items.map((x) => x.amount_cents), b.tax_cents, b.tip_cents, b.discount_cents];
     for (const [n, line] of lines(bill).entries()) {
@@ -192,9 +194,21 @@ test("a converted bill adds up to the converted total, with every line close to 
 test("something cheap can come to nothing, but what's printed still counts", () => {
   const item = (id: string, amount_cents: number, member: string) => ({ id, name: id, amount_cents, member_ids: [member] });
   const bill: Bill = { items: [item("sweet", 100, "a"), item("rest", 999_900, "b")], tax_cents: 0, tip_cents: 0, discount_cents: 0 };
-  const converted = convertBill(bill, 1_000_000, 300);
+  const converted = convertBill(bill, 1_000_000, 300)!;
   expect(converted.items.map((i) => i.amount_cents)).toEqual([0, 300]);
   expect(billError(bill)).toBeNull();
+});
+
+test("a bill with something on it that's too much to be saved can't be converted", () => {
+  const bill = (amount_cents: number, discount_cents: number): Bill => ({
+    items: [{ id: null, name: "All", amount_cents, member_ids: ["a"] }],
+    tax_cents: 0,
+    tip_cents: 0,
+    discount_cents,
+  });
+  expect(convertBill(bill(MAX_CENTS, MAX_CENTS - 1), 1, 100_000_000)).toBeNull();
+  expect(convertBill(bill(200, 100), 100, MAX_CENTS)).toBeNull();
+  expect(convertBill(bill(200, 100), 100, MAX_CENTS / 2)).toMatchObject({ items: [{ amount_cents: MAX_CENTS }], discount_cents: MAX_CENTS / 2 });
 });
 
 test("what's wrong with an original amount", () => {

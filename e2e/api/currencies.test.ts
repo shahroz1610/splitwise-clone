@@ -3,12 +3,13 @@ import { convert, decimalsOf, PAID_IN } from "../../src/lib/currency";
 import { CURRENCIES } from "../../src/lib/money";
 import type { Expense, PickLink, PickView, SavedBill } from "../../src/lib/types";
 import { Client } from "../support/client";
-import { groupRows, sql, untilWaitingFor } from "../support/database";
+import { groupRows, sql, untilWaitingFor, userId } from "../support/database";
 import { setRate, timesAsked } from "../support/fake-rates";
 import { expense, itemized, newGroup, newUser, paidIn, schedule } from "../support/fixtures";
 import { Device } from "../support/push";
 
 const DAY = "2026-05-29";
+const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 /** A group in rupees that's in Thailand. */
 async function trip() {
@@ -169,6 +170,10 @@ describe("an expense in another currency", () => {
       [{ ...good, original: { ...original, currency: "thb" } }, 400, "Choose the currency"],
       [{ ...good, original: { ...original, amount: "100050" } }, 400, "greater than zero"],
       [{ ...good, original: { ...original, rate_date: "2026-02-30" } }, 400, "valid date"],
+      // It would say that this was looked up for a day that nobody can know yet, or that there's nothing for.
+      [{ ...good, original: { ...original, rate_date: "2199-01-01" } }, 400, "The exchange rate can't be from that day."],
+      [{ ...good, original: { ...original, rate_date: inDays(1) } }, 400, "The exchange rate can't be from that day."],
+      [{ ...good, original: { ...original, rate_date: "1999-01-01" } }, 400, "The exchange rate can't be from that day."],
       [{ ...good, original: { ...original, to: "EUR" } }, 409, "The group's currency was changed to INR"],
       [{ ...good, original: {} }, 409, "The group's currency was changed"],
       [{ ...good, payers: [{ member_id: Anna, paid_cents: 272_746 }] }, 400, "over the total"],
@@ -194,6 +199,15 @@ describe("an expense in another currency", () => {
       const reply = await anna.send("POST", group.path("/expenses"), body);
       expect([reply.status, reply.data.error], message).toEqual([status, expect.stringContaining(message)]);
     }
+    expect((await group.state()).expenses).toEqual([]);
+  });
+
+  test("is refused if something on the bill is too much in the group's currency", async () => {
+    const { anna, group, Anna } = await trip();
+    // What's left of it is small enough.
+    const body = paidIn("THB", "1000000", itemized({ paidBy: Anna, items: [["Everything", 1e13, [Anna]]], discount: 1e13 - 1 }));
+    const reply = await anna.send("POST", group.path("/expenses"), body);
+    expect([reply.status, reply.data.error]).toEqual([400, "At that rate an amount on the bill is too large."]);
     expect((await group.state()).expenses).toEqual([]);
   });
 
@@ -453,6 +467,25 @@ describe("looking up a rate", () => {
     expect(await ask()).toMatchObject({ status: 200, data: { rate: "2.7261", date: "2026-01-09" } });
     expect((await ask()).data).toEqual({ rate: "2.7261", date: "2026-01-09" });
     expect(await timesAsked("THB", "INR", "2026-01-11")).toBe(1);
+  });
+
+  test("goes out 100 times a day for each account, however many it asks for at once", async () => {
+    const [{ anna, group }, other] = await Promise.all([trip(), trip()]);
+    const day = (n: number) => new Date(Date.UTC(2010, 0, 1 + n)).toISOString().slice(0, 10);
+    const ask = (n: number, by = anna, of = group) => by.send("GET", of.path(`/rate?currency=THB&date=${day(n)}`));
+    expect((await ask(0)).status).toBe(200);
+    await sql`update rate_lookups set count = 90 where user_id = ${await userId(anna.email)}`;
+    const replies = await Promise.all(Array.from({ length: 20 }, (_, n) => ask(1 + n)));
+    expect(replies.filter((r) => r.status === 200)).toHaveLength(10);
+    const refused = replies.flatMap((r, n) => (r.status === 200 ? [] : [{ n: 1 + n, status: r.status, error: r.data.error }]));
+    for (const { n, status, error } of refused) {
+      expect([status, error]).toEqual([429, "You've looked up 100 exchange rates today, which is the most there can be. You can type it."]);
+      expect(await timesAsked("THB", "INR", day(n))).toBe(0);
+    }
+    // What's known already doesn't count, and others still have theirs.
+    expect((await ask(0)).status).toBe(200);
+    expect((await ask(refused[0].n, other.anna, other.group)).status).toBe(200);
+    expect((await ask(-4000)).data.error).toBe("Exchange rates from before 2000 aren't looked up. You can type it.");
   });
 
   test("says so if there's none, and doesn't pass on anything odd", async () => {

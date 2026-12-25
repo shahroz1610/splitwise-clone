@@ -23,8 +23,20 @@ const THREE_DECIMALS = "BHD IQD JOD KWD LYD OMR TND".split(" ");
  */
 export const decimalsOf = (currency: string) => (NO_DECIMALS.includes(currency) ? 0 : THREE_DECIMALS.includes(currency) ? 3 : 2);
 
-/** An amount in the smallest unit of the currency it was paid in, like "THB 1,000.00". */
-export const formatOriginal = ({ amount, currency }: Pick<Original, "amount" | "currency">) => formatMoney((amount * 100) / 10 ** decimalsOf(currency), currency);
+const formatters = new Map<string, Intl.NumberFormat>();
+/**
+ * An amount in the smallest unit of the currency it was paid in, like "THB 1,000.00". Always with all its decimals: left to themselves, browsers show none
+ * for some currencies, like the forint, and 12.50 as 13.
+ */
+export function formatOriginal({ amount, currency }: Pick<Original, "amount" | "currency">): string {
+  const decimals = decimalsOf(currency);
+  let f = formatters.get(currency);
+  if (!f) {
+    f = new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    formatters.set(currency, f);
+  }
+  return f.format(amount / 10 ** decimals);
+}
 
 /** Without the sign, as it's typed: "1000.00", or "1000" for yen. */
 export const amountToInput = (amount: number, currency: string) => (amount / 10 ** decimalsOf(currency)).toFixed(decimalsOf(currency));
@@ -138,11 +150,16 @@ export function convertParts<T extends { member_id: string }>(cents: number, par
   return result;
 }
 
-/** A bill in the group's currency, from one in the other currency that comes to `amount`. What's on it adds up to `cents`. */
-export function convertBill(bill: Bill, amount: number, cents: number): Bill {
+/**
+ * A bill in the group's currency, from one in the other currency that comes to `amount`. What's on it adds up to `cents`. Null if something on it is too much
+ * to be saved, which it can be next to a large discount.
+ */
+export function convertBill(bill: Bill, amount: number, cents: number): Bill | null {
   // Everything that counts up has to come to the total and the discount together.
   const discount_cents = Number((BigInt(bill.discount_cents) * BigInt(cents) * TWO + BigInt(amount)) / (BigInt(amount) * TWO));
+  if (discount_cents > MAX_CENTS) return null;
   const parts = allocateExactly(cents + discount_cents, [...bill.items.map((i) => i.amount_cents), bill.tax_cents, bill.tip_cents].map(BigInt));
+  if (parts.some((part) => part > MAX_CENTS)) return null;
   const [tax_cents, tip_cents] = parts.slice(-2);
   return { items: bill.items.map((item, i) => ({ ...item, amount_cents: parts[i] })), tax_cents, tip_cents, discount_cents };
 }

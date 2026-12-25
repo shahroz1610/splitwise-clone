@@ -38,6 +38,23 @@ alter table expense_items
   -- Something cheap can come to nothing in another currency.
   add constraint expense_items_amount_cents_check check (amount_cents > 0 or (amount_cents = 0 and original_amount is not null));
 
+-- How many exchange rates were looked up today for each account, in UTC. The service is free for everybody, so nobody should flood it from here. Days that are
+-- over are deleted.
+create table rate_lookups (
+  day date not null,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  count int not null check (count > 0),
+  primary key (day, user_id)
+);
+
+create index rate_lookups_user_idx on rate_lookups (user_id);
+
+alter table rate_lookups enable row level security;
+
+-- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
+revoke all on table rate_lookups from anon, authenticated;
+grant select, insert, update, delete on table rate_lookups to service_role;
+
 -- How many decimals amounts in a currency have, by ISO 4217. The same as decimalsOf in src/lib/currency.ts. Only for what an expense was paid in: what a group
 -- counts in is always in hundredths.
 create or replace function currency_decimals(p_currency text)
@@ -422,6 +439,26 @@ create trigger drop_item_picks after update on expense_items
   for each row when (new.name <> old.name and coalesce(new.original_amount, new.amount_cents) <> coalesce(old.original_amount, old.amount_cents))
   execute function drop_item_picks();
 
+-- Count a lookup before it's sent, if the account and everyone together have some left today. Returns 'ok', or which of the two limits is reached: 'account' or
+-- 'total'. The app says what they are. Like claim_scan.
+create or replace function claim_rate(p_user_id uuid, p_per_account int, p_in_total int)
+returns text
+language plpgsql
+as $$
+declare
+  v_today date := (now() at time zone 'UTC')::date;
+begin
+  -- One at a time, so that several at once can't all take the last one.
+  perform pg_advisory_xact_lock(hashtextextended('rate_lookups', 0));
+  if (select count from rate_lookups where day = v_today and user_id = p_user_id) >= p_per_account then return 'account'; end if;
+  if (select sum(count) from rate_lookups where day = v_today) >= p_in_total then return 'total'; end if;
+  delete from rate_lookups where day < v_today;
+  insert into rate_lookups as r (day, user_id, count) values (v_today, p_user_id, 1)
+  on conflict (day, user_id) do update set count = r.count + 1;
+  return 'ok';
+end;
+$$;
+
 revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
 revoke execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
 revoke execute on function currency_decimals(text) from public, anon, authenticated;
@@ -429,6 +466,7 @@ revoke execute on function converted_cents(bigint, text, numeric, text) from pub
 revoke execute on function lock_currency(uuid, text) from public, anon, authenticated;
 revoke execute on function check_original() from public, anon, authenticated;
 revoke execute on function keep_currency() from public, anon, authenticated;
+revoke execute on function claim_rate(uuid, int, int) from public, anon, authenticated;
 grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;
 grant execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;
 grant execute on function currency_decimals(text) to service_role;
@@ -436,5 +474,6 @@ grant execute on function converted_cents(bigint, text, numeric, text) to servic
 grant execute on function lock_currency(uuid, text) to service_role;
 grant execute on function check_original() to service_role;
 grant execute on function keep_currency() to service_role;
+grant execute on function claim_rate(uuid, int, int) to service_role;
 
 commit;

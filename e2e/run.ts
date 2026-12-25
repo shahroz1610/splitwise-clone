@@ -34,14 +34,14 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 }
 
 /**
- * The stack can be up but unusable, for example after switching to a branch with other migrations. This also gives back the day's receipt scans, which
- * would run out after a few runs.
+ * The stack can be up but unusable, for example after switching to a branch with other migrations. This also gives back the day's receipt scans and
+ * exchange rates, which would run out after a few runs.
  */
 async function checkSchema(stack: LocalStack) {
   const ask = (path: string, method = "GET") =>
     fetch(`${stack.apiUrl}/rest/v1/${path}`, { method, headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` } }).catch(() => null);
-  // The column that came last, and the table with the scans.
-  if (!(await ask("expenses?select=rate&limit=1"))?.ok || !(await ask("scans?count=gt.0", "DELETE"))?.ok)
+  // The table that came last is one of them.
+  if (!(await ask("scans?count=gt.0", "DELETE"))?.ok || !(await ask("rate_lookups?count=gt.0", "DELETE"))?.ok)
     throw new SetupError(
       "The local database isn't ready or doesn't have the current schema. Try `bun run db:stop`, `bun run db:start`, then `bun run db:reset` (this deletes local data).",
     );

@@ -12,6 +12,7 @@ import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, str } from "./http";
 import { timed } from "./http-timing";
 import { expenseSaved, peopleOnExpense } from "./notify";
+import { canBeFrom } from "./rates";
 import { isUuid } from "./rows";
 import { db } from "./supabase";
 
@@ -67,6 +68,7 @@ function readOriginal(value: unknown, own: string): Original | null {
   };
   const wrong = originalError(original, own);
   if (wrong) throw new HttpError(400, wrong);
+  if (original.rate_date && !canBeFrom(original.rate_date)) throw new HttpError(400, "The exchange rate can't be from that day.");
   return original;
 }
 
@@ -129,7 +131,11 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
       const converted = convertParts(amount, shares, (s) => s.share_cents);
       shares = shares.map((s, i) => ({ member_id: s.member_id, share_cents: converted[i], input_value: converted[i] / 100, original_amount: s.share_cents }));
     }
-    if (bill) bill = withOriginals(convertBill(bill, original.amount, amount), bill);
+    if (bill) {
+      const converted = convertBill(bill, original.amount, amount);
+      if (!converted) throw new HttpError(400, "At that rate an amount on the bill is too large.");
+      bill = withOriginals(converted, bill);
+    }
   }
   return { kind, description, amount, original, payers, category, splitType, notes, shares, bill };
 }

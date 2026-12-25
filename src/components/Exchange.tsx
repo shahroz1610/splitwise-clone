@@ -1,6 +1,6 @@
 "use client";
 
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { convert, currencyChoices, currencyName, rateFor, readRate } from "@/lib/currency";
 import { centsToInput } from "@/lib/money";
@@ -15,15 +15,15 @@ export interface RateDraft {
   rate: string;
   total: string;
   typed: "rate" | "total";
-  /** What was looked up and taken over. While the rate is still that one, it's known which day it is of. */
-  found: FoundRate | null;
+  /** What was looked up and taken over, or saved like that before. While the rate is still that one, it's known which day it is of. */
+  found: (FoundRate & { saved?: true }) | null;
 }
 
 export const draftRate = (original?: Original): RateDraft => ({
   rate: original?.rate ?? "",
   total: "",
   typed: "rate",
-  found: original?.rate_date ? { rate: original.rate, date: original.rate_date } : null,
+  found: original?.rate_date ? { rate: original.rate, date: original.rate_date, saved: true } : null,
 });
 
 /** What an amount comes to with what's filled in. `cents` is NaN as long as that isn't clear. */
@@ -71,7 +71,7 @@ export function CurrencySelect({ value, onChange }: { value: string; onChange: (
 
 type Lookup = { state: "loading" } | { state: "found"; found: FoundRate } | { state: "failed"; message: string; again: boolean };
 
-/** To see and correct the rate, or what it all came to. It looks up a rate for the day, which is only filled in if there's nothing yet, and offered otherwise. */
+/** To see and correct the rate, or what it all came to. It looks up a rate for the day, which is only filled in if there's nothing yet and nobody is about to type, and offered otherwise. */
 export function ExchangeFields({
   currency,
   date,
@@ -94,6 +94,7 @@ export function ExchangeFields({
   const own = state!.settings.currency;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [tries, setTries] = useState(0);
+  const fields = useRef<HTMLDivElement>(null);
   const isStored = storedFor === `${currency} ${date}`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(tries): asking again is what changes it
@@ -109,6 +110,8 @@ export function ExchangeFields({
         const found = await request<FoundRate>("GET", `/api/groups/${groupId}/rate?currency=${currency}&date=${date}`, undefined, asking.signal);
         if (asking.signal.aborted) return;
         setLookup({ state: "found", found });
+        // Not under someone's fingers: what they type next would end up in it.
+        if (fields.current?.contains(document.activeElement)) return;
         onChange((d) => (d.rate.trim() || d.total.trim() ? d : { rate: found.rate, total: "", typed: "rate", found }));
       } catch (err) {
         if (asking.signal.aborted) return;
@@ -116,7 +119,8 @@ export function ExchangeFields({
         setLookup({
           state: "failed",
           message: answered ? err.message : "There's no connection, so the exchange rate couldn't be looked up. You can type it.",
-          again: !answered || err.status !== 404,
+          // Neither what isn't known nor what's used up for today changes by asking again.
+          again: !answered || (err.status !== 404 && err.status !== 429),
         });
       }
     }, 300);
@@ -130,7 +134,7 @@ export function ExchangeFields({
   const offer = lookup?.state === "found" && lookup.found.rate !== rate ? lookup.found : null;
   return (
     <div className="space-y-2 rounded-lg border border-border p-3">
-      <div className="grid grid-cols-2 gap-3">
+      <div ref={fields} className="grid grid-cols-2 gap-3">
         <Field label={`1 ${currency} in ${own}`}>
           <Input
             inputMode="decimal"
@@ -158,7 +162,12 @@ export function ExchangeFields({
       </div>
       <div role="status" className="space-y-2 text-xs text-muted">
         {error && <p className="font-medium text-owe">{error}</p>}
-        {rateDate && <p>The rate is from Frankfurter, for {formatDate(rateDate)}. Change it, or the total, if your bank used another one.</p>}
+        {rateDate && (
+          <p>
+            {draft.found?.saved ? "It was saved as the rate for" : "The rate is from Frankfurter, for"} {formatDate(rateDate)}. Change it, or the total, if your bank used another
+            one.
+          </p>
+        )}
         {lookup?.state === "loading" && <p>Looking up the exchange rate for {formatDate(date)}…</p>}
         {offer && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

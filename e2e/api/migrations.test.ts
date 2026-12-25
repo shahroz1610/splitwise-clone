@@ -419,6 +419,12 @@ test.serial("020 changes no amount, can't be run twice, and takes the calls of t
     await db`rollback`;
     expect([await contents(db), await schemaOf(db), await bill(expense)]).toEqual(filled);
 
+    const [{ id: user }] = await db`insert into auth.users (id, email) values (gen_random_uuid(), 'rates@example.com') returning id`;
+    await db`insert into rate_lookups values ((now() at time zone 'UTC')::date - 1, ${user}, 99)`;
+    const claim = async (inTotal: number) => (await db`select claim_rate(${user}, 3, ${inTotal}) as r`)[0].r;
+    expect([await claim(9), await claim(9), await claim(2), await claim(9), await claim(9)]).toEqual(["ok", "ok", "total", "ok", "account"]);
+    expect([...(await db`select count from rate_lookups`)]).toEqual([{ count: 3 }]);
+
     await save(expense, 1000, billBefore.items[0].id);
     const { updated_at, ...now } = await bill(expense);
     expect({ ...now, updated_at: billBefore.updated_at }).toEqual(billBefore);

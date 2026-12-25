@@ -104,6 +104,14 @@ test("what was paid in another currency has columns at the end, which are only t
   expect(paid).toBe("2026-01-03,Payment,,,EUR,5.00,Anna,Exchange rate (2),,,,,,");
 });
 
+test("someone called like one of those columns keeps that name while they aren't there", () => {
+  const people = ["Original currency", "original amount", "Exchange rate"].map((name, i) => member(`x${i}`, name));
+  expect(lines(csv(people, [expense({ splits: [], payers: [{ member_id: "x0", paid_cents: 1000 }] })])).slice(0, 2)).toEqual([
+    "Date,Type,Description,Category,Currency,Amount,Paid by,Paid to,Original currency,original amount,Exchange rate,Notes",
+    "2026-01-01,Expense,Dinner,Food & drink,EUR,10.00,Original currency,,,,,",
+  ]);
+});
+
 test("money back is called Income, with its amounts as they are", () => {
   const [, row] = lines(csv([anna, ben], [expense({ kind: "income", description: "Deposit" })]));
   expect(row).toBe("2026-01-01,Income,Deposit,Food & drink,EUR,10.00,Anna,,10.00,,");

@@ -70,7 +70,7 @@ for (const [device, size] of [
     const row = page.getByRole("main").getByRole("button", { name: /Dinner/ });
     await expect(row).toContainText(text("You paid ₹2,727.46 · THB 1,000.50"));
     await row.click();
-    await expect(dialog(page).getByText(text("THB 1,000.50 at 1 THB = 2.7261 INR, from Frankfurter for Jan 30, 2026"))).toBeVisible();
+    await expect(dialog(page).getByText(text("THB 1,000.50 at 1 THB = 2.7261 INR, entered as the rate for Jan 30, 2026"))).toBeVisible();
 
     // Another rate is known by now. Nobody asked for it.
     await setRate("THB", "INR", day, { rate: 3 });
@@ -78,7 +78,9 @@ for (const [device, size] of [
     await expect(choice(dialog(page), "Currency")).toHaveValue("THB");
     await expect(field(dialog(page), "Amount (THB)")).toHaveValue("1000.50");
     await expect(rate(dialog(page))).toHaveValue("2.7261");
-    await expect(source(dialog(page))).toContainText("for Jan 30, 2026");
+    // Whoever saved it said so. Where it came from isn't known.
+    await expect(dialog(page).getByText("It was saved as the rate for Jan 30, 2026.")).toBeVisible();
+    await expect(source(dialog(page))).toHaveCount(0);
     await field(dialog(page), "Description").fill("Lunch");
     await save(dialog(page));
     expect(await saved()).toMatchObject({ description: "Lunch", amount_cents: 272_746, original: { rate: "2.7261", rate_date: "2026-01-30" } });
@@ -114,7 +116,8 @@ test("what the bank took: the total or the rate can be corrected, and the other 
   await save(form);
   expect(await saved()).toMatchObject({ amount_cents: 279_037, original: { rate: "2.79037", rate_date: null } });
   await openDetails(page, /Dinner/);
-  await expect(dialog(page).getByText("entered by hand")).toBeVisible();
+  await expect(dialog(page).getByText(text("THB 1,000.00 at 1 THB = 2.79037 INR"))).toBeVisible();
+  await expect(dialog(page).getByText(/as the rate for/)).toHaveCount(0);
 
   await button(dialog(page), "Edit").click();
   await expect(total(form)).toHaveValue("2790.37");
@@ -341,6 +344,82 @@ test("yen have no decimals, and dinars have three", async ({ page }) => {
   expect(await saved()).toMatchObject({ amount_cents: 367_893, original: { currency: "KWD", amount: 12_345 } });
 });
 
+test("what was paid always has all its decimals, also where browsers leave them out", async ({ page }) => {
+  const day = "2026-02-18";
+  await setRate("HUF", "INR", day, { rate: 0.25 });
+  await setRate("IQD", "INR", day, { rate: 0.07 });
+  const { anna, group } = await trip(page);
+  const form = await inBaht(page, group.id, day, "20");
+  await choice(form, "Currency").selectOption("HUF");
+  await expect(field(form, "1 HUF in INR")).toHaveValue("0.25");
+  await button(form, "By item").click();
+  await field(form, "Item 1 name").fill("Lángos");
+  await field(form, "Item 1 amount").fill("10 + 2.50");
+  await expect(form.getByText(text("= HUF 12.50"))).toBeVisible();
+  await button(form.getByRole("group", { name: /^Who had Item 1/ }), "Anna").click();
+  await expect(form.getByText(text("HUF 7.50 of the HUF 20.00 you entered isn't in the items yet."))).toBeVisible();
+  await form.getByRole("button", { name: text("Use HUF 12.50 as the amount") }).click();
+  await save(form);
+  await expect(page.getByRole("main").getByRole("button", { name: /Dinner/ })).toContainText(text("HUF 12.50"));
+  await openDetails(page, /Dinner/);
+  await expect(dialog(page).getByText(text("HUF 12.50 at 1 HUF = 0.25 INR"))).toBeVisible();
+  await expect(dialog(page).getByRole("region", { name: "Items" })).toContainText(text("HUF 12.50"));
+  const [{ id }] = (await group.state()).expenses;
+  const { link } = await anna.must("POST", group.path(`/expenses/${id}/link`), {});
+  await page.goto(`/pick#${link.token}`);
+  await expect(page.getByRole("listitem").filter({ hasText: "Lángos" })).toContainText(text("HUF 12.50"));
+  await expect(page.getByText(text("HUF 12.50 · ₹3.13 in the group"))).toBeVisible();
+
+  await inBaht(page, group.id, day, "1.25");
+  await choice(form, "Currency").selectOption("IQD");
+  await field(form, "Description").fill("Tea");
+  await field(form, "Amount (IQD)").fill("1.250");
+  await expect(field(form, "1 IQD in INR")).toHaveValue("0.07");
+  await choice(form, "Paid by").selectOption("several");
+  await field(form, "Anna paid").fill("1");
+  await expect(form.getByText(text("IQD 0.250 left"))).toBeVisible();
+  await field(form, "Ben paid").fill("0.250");
+  await button(form, "Exact").click();
+  await field(form, "Anna exact").fill("1");
+  await expect(form.getByText(text("IQD 0.250 left"))).toBeVisible();
+  await field(form, "Ben exact").fill("0.250");
+  await save(form);
+  await openDetails(page, /Tea/);
+  await expect(dialog(page).getByText(text("Ben paid ₹0.02 IQD 0.250"))).toBeVisible();
+});
+
+test("a rate that arrives while someone types their own doesn't get into it", async ({ page }) => {
+  const day = "2026-02-19";
+  await setRate("THB", "INR", day, { rate: 2.7261 });
+  const { group, saved } = await trip(page);
+  let answer = () => {};
+  await page.route("**/rate?*", async (route) => {
+    const response = await route.fetch();
+    await new Promise<void>((resolve) => (answer = resolve));
+    await route.fulfill({ response });
+  });
+  for (const [into, value, comesTo] of [
+    [rate, "3", "3000.00"],
+    [total, "2800", "2.8"],
+  ] as const) {
+    const before = answer;
+    const form = await inBaht(page, group.id, day, "1000");
+    await expect.poll(() => answer !== before).toBe(true);
+    await into(form).click();
+    answer();
+    await expect(button(form, "Use 2.7261")).toBeVisible();
+    await page.keyboard.type(value);
+    await expect(into(form)).toHaveValue(value);
+    await expect(into === rate ? total(form) : rate(form)).toHaveValue(comesTo);
+    if (into === rate) {
+      await button(form, "Use 2.7261").click();
+      await expect(rate(form)).toHaveValue("2.7261");
+      page.once("dialog", (d) => d.accept());
+    } else await save(form);
+  }
+  expect(await saved()).toMatchObject({ amount_cents: 280_000, original: { rate: "2.8", rate_date: null } });
+});
+
 test("one that's in the wrong currency can go back to the group's, and the last one used is easy to find", async ({ page }) => {
   const { anna, group, saved, Anna, Ben } = await trip(page);
   await anna.must("POST", group.path("/expenses"), paidIn("THB", "2.5", expense({ paidBy: Anna, among: [Anna, Ben], cents: 10_000 })));
@@ -422,6 +501,22 @@ test("the group can't change its currency by then, and says why", async ({ page 
   await page.getByLabel("Currency").selectOption("EUR");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Deleted ones count too, because they can be restored.")).toBeVisible();
+});
+
+test("a currency that's chosen in Settings, but not saved, is dropped when it can't be changed any more", async ({ page }) => {
+  const { anna, group, Anna, Ben } = await trip(page);
+  await page.goto(`/groups/${group.id}`);
+  await openTab(page, "Settings");
+  await page.getByLabel("Currency").selectOption("USD");
+  await anna.must("POST", group.path("/expenses"), paidIn("THB", "2.5", expense({ paidBy: Anna, among: [Ben] })));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByLabel("Currency")).toBeDisabled();
+  await expect(page.getByLabel("Currency")).toHaveValue("INR");
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await page.getByLabel("Group name").fill("Bangkok");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect((await group.state()).settings).toMatchObject({ group_name: "Bangkok", currency: "INR" });
 });
 
 test.describe("scan a receipt from abroad", () => {

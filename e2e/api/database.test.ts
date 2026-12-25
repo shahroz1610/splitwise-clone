@@ -28,6 +28,7 @@ const TABLES = [
   "push_subscriptions",
   "scans",
   "upi_ids",
+  "rate_lookups",
   "activity",
 ];
 const ROLES = ["anon", "authenticated"];
@@ -425,6 +426,7 @@ describe("only the server's role gets in", () => {
       "add_receipt_photo",
       "check_original",
       "check_part",
+      "claim_rate",
       "claim_reminder",
       "claim_scan",
       "comment_counts",

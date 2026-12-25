@@ -21,8 +21,8 @@ function line(cells: string[]) {
 }
 
 /** A name for each person that no other column has, so two people called Ben are "Ben" and "Ben (2)". */
-function columnNames(members: Member[]): Map<string, string> {
-  const taken = new Set([...BEFORE, ...AFTER, ...PAID_IN].map((h) => h.toLowerCase()));
+function columnNames(members: Member[], others: string[]): Map<string, string> {
+  const taken = new Set(others.map((h) => h.toLowerCase()));
   const names = new Map<string, string>();
   for (const { id, name } of members) {
     let unique = name;
@@ -37,13 +37,14 @@ function columnNames(members: Member[]): Map<string, string> {
 export function ledgerCsv({ settings, members, categories, expenses, payments }: Pick<GroupState, "settings" | "members" | "categories" | "expenses" | "payments">): string {
   const involved = new Set([...expenses.flatMap((e) => [...e.payers, ...e.splits].map((x) => x.member_id)), ...payments.flatMap((p) => [p.from_member, p.to_member])]);
   const people = members.filter((m) => !m.archived || involved.has(m.id));
-  const names = columnNames(people);
+  const foreign = expenses.some((e) => e.original);
+  const after = foreign ? [...AFTER, ...PAID_IN] : AFTER;
+  const names = columnNames(people, [...BEFORE, ...after]);
   const name = (id: string) => names.get(id) ?? "";
 
   // With several payers, also what each one paid: "Anna 30.00 + Ben 20.00".
   const paidBy = ({ payers }: Expense) => (payers.length === 1 ? name(payers[0].member_id) : payers.map((p) => `${name(p.member_id)} ${centsToInput(p.paid_cents)}`).join(" + "));
 
-  const foreign = expenses.some((e) => e.original);
   const none = PAID_IN.map(() => "");
   const labels = new Map(categories.map((c) => [c.id, text(c.label)]));
 
@@ -87,7 +88,7 @@ export function ledgerCsv({ settings, members, categories, expenses, payments }:
   });
 
   // Excel only reads a file as UTF-8 if it starts with a byte order mark.
-  return `\uFEFF${[[...BEFORE, ...people.map((m) => name(m.id)), ...AFTER, ...(foreign ? PAID_IN : [])], ...rows.map((r) => r.cells)].map(line).join("")}`;
+  return `\uFEFF${[[...BEFORE, ...people.map((m) => name(m.id)), ...after], ...rows.map((r) => r.cells)].map(line).join("")}`;
 }
 
 /** Content-Disposition for downloading `name`.csv, whatever characters are in it. */

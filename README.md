@@ -111,6 +111,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   it never tries without these or with another model. What comes back is only used to fill in fields of the form, after a strict check.
 - **Looking up an exchange rate sends two currencies and a day** to [Frankfurter](https://frankfurter.dev), and nothing about the group, its people or this app. The server does that,
   not the browser, when someone chooses another currency or changes the day of such an expense. What comes back has to be a rate for exactly that, from at most two weeks before the day.
+  At most 100 lookups a day go out for each account and 2,000 for everyone together, counted in the database, and none for days before 2000. Without one, the rate can be typed.
 - **Scans are limited** to 30 a day for each account and 200 for everyone together, counted in the database before anything is sent. A day is one in UTC.
   One that's stopped counts too. The form ignores its answer, but on Vercel the server can't tell with the Bun runtime that nobody is waiting any more, so it may still be paid for.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
@@ -154,8 +155,9 @@ rate, and counts with what that comes to in the group's currency.
 - **In the form**, everything you type is in the currency of the receipt: the amount, what each person paid or owes, and the items with tax, tip and discount. Next to it is what
   that is in the group's currency.
 - **The rate and the total belong together.** Change one and the other follows. The one you typed stays when the amount changes. If your bank says what it took, type that as the total: the rate is then worked out from it.
-- **The rate is looked up** for the day of the expense, at [Frankfurter](https://frankfurter.dev), a free service that combines what central banks publish. The form says which day it's from: on weekends and holidays that can be the
-  last one before, and for a day to come it's the latest there is. It's an average, so what a bank or an exchange office takes is usually a little different. If there's no answer, or it takes too long, type the rate. Saving never waits for it.
+- **The rate is looked up** for the day of the expense, at [Frankfurter](https://frankfurter.dev), a free service that combines what central banks publish. The form says which day it's from.
+  On weekends and holidays that can be the last one before, and for a day to come it's the latest there is. If you're typing your own by then, it's only offered. It's an average, so what a
+  bank or an exchange office takes is usually a little different. If there's no answer, or it takes too long, type the rate. Saving never waits for it.
 - **A saved rate never changes by itself.** Opening, editing or restoring the expense keeps it, to the cent. If you change the day, the rate of that day is offered, but only used if you say so.
 - **Rounding**: the total is converted exactly and rounded once, half a cent up. Parts are converted from that total, so they always add up to it. Cents left over go to whoever lost most
   by rounding. Yen, won and dong are entered without decimals, and dinars with three.

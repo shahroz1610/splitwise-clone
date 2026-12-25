@@ -521,8 +521,8 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           <p className="text-2xl font-semibold tabular">{fmt(expense.amount_cents)}</p>
           {original && (
             <p className="mt-0.5 text-sm text-muted">
-              <span className="font-medium text-fg tabular">{formatOriginal(original)}</span> at 1 {original.currency} = {original.rate} {state!.settings.currency},{" "}
-              {original.rate_date ? `from Frankfurter for ${formatDate(original.rate_date)}` : "entered by hand"}
+              <span className="font-medium text-fg tabular">{formatOriginal(original)}</span> at 1 {original.currency} = {original.rate} {state!.settings.currency}
+              {original.rate_date && `, entered as the rate for ${formatDate(original.rate_date)}`}
             </p>
           )}
           <p className="mt-1 text-xs text-muted">
