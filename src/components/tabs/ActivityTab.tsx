@@ -43,6 +43,7 @@ const ICONS: Record<string, typeof Plus> = {
   photo_removed: Trash2,
   payment_added: Banknote,
   payment_updated: Pencil,
+  payment_covers_less: Banknote,
   payment_deleted: Trash2,
   payment_restored: RotateCcw,
   member_added: UserCog,

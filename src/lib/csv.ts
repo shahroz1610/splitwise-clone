@@ -59,8 +59,11 @@ export function ledgerCsv({ settings, members, categories, expenses, payments }:
       text(e.notes ?? ""),
     ];
   };
+  // Which expenses it was for and how much each: "For Dinner 25.00 + Taxi 9.50".
+  const described = new Map(expenses.map((e) => [e.id, e.description]));
+  const paidFor = ({ parts }: Payment) => (parts.length ? text(`For ${parts.map((x) => `${described.get(x.expense_id)} ${centsToInput(x.amount_cents)}`).join(" + ")}`) : "");
   const paymentCells = (p: Payment) => [
-    ...[p.payment_date, "Payment", "", "", settings.currency, centsToInput(p.amount_cents), name(p.from_member), name(p.to_member)],
+    ...[p.payment_date, "Payment", paidFor(p), "", settings.currency, centsToInput(p.amount_cents), name(p.from_member), name(p.to_member)],
     ...people.map(() => ""),
     text(p.note ?? ""),
   ];

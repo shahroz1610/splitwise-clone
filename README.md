@@ -45,6 +45,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
+- **Pay off specific expenses** — tick what a payment is for, or tap **Settle this** in an expense's details. The expense then shows who has marked it as paid, and how much is
+  still open. It's optional, and never changes a balance. [How it works](#paying-off-specific-expenses).
 - **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
   expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
@@ -59,7 +61,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   taken off its category and month.
 - **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
   says how much each: `Anna 30.00 + Ben 20.00`. Money back has the type `Income` and positive amounts: "Paid by" is who received it,
-  and the shares are what each person gets, so take these rows off when adding up. If Excel shows it all in one column, it's set to a region that separates with
+  and the shares are what each person gets, so take these rows off when adding up. The description of a payment is what it was for: `For Dinner 25.00 + Taxi 9.50`. If Excel shows it all in one column, it's set to a region that separates with
   semicolons: import the file with **Data → From Text/CSV** instead.
 - **Import from Splitwise** — bring in a group's expenses and payments from the spreadsheet Splitwise exports. You see what's in it and say who
   is who before anything is saved, and importing a newer export later only adds what's new. [How it works](#importing-from-splitwise).
@@ -116,6 +118,20 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total, and that items do too and belong to the same people.
 - When a bill is split by item, everyone's part is one exact calculation that's rounded to cents once, at the end. Cents left over go to whoever lost most by rounding.
+
+## Paying off specific expenses
+
+A payment can say which expenses it's for, and how much of it goes to each. That's a note about the money: balances, debts and charts are worked out from the whole payment, the same as without it.
+
+- **What someone owes on an expense** is their share, divided between those who paid in proportion to what they paid. If two people owe each other on it, only the difference counts. For
+  money back it's the other way round: whoever received it owes the others.
+- **In the form**, the open expenses between the two people are listed, oldest first. The amount is the sum of what's ticked until you type another one. If that's less, the oldest are
+  paid first and the last one partly; if it's more, the rest is a payment that isn't for any expense.
+- **"Marked as paid"** only means that a payment says so. A group that settles up with plain payments sees nothing about it on its expenses, because they may well be settled:
+  that's under **Balances**.
+- **When something changes afterwards**, a payment never covers more than what's owed, or more than it is. If an expense gets smaller or is paid by someone else, what payments cover is lowered, the
+  newest payment first, and Activity says so. The same goes for a payment that's lowered without saying what it's for, and for something restored after others took its place. A payment between other people
+  starts without any. What was for a deleted expense, or by a deleted payment, doesn't count until that's restored.
 
 ## Importing from Splitwise
 
@@ -300,6 +316,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 12. [`016_pick_links.sql`](supabase/migrations/016_pick_links.sql) — links for picking items. The version before this keeps working on it.
 13. [`017_receipt_scans.sql`](supabase/migrations/017_receipt_scans.sql) — the limits for scanning receipts. The version before this keeps working on it. Scanning stays off
     until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
+14. [`018_payment_parts.sql`](supabase/migrations/018_payment_parts.sql) — what payments are for. The version before this keeps working on it.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -378,6 +395,7 @@ src/lib/leave.ts             leaving the page without being asked twice about wh
 src/lib/text.ts              cleans up what people type before it's saved
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
+src/lib/payback.ts           what payments are for, and what's still open on an expense
 src/lib/names.ts             lists of names
 src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts

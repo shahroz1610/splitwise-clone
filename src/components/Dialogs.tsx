@@ -1,17 +1,20 @@
 "use client";
 
 import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { pairwiseDebts } from "@/lib/balances";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
+import { openExpenses, spread } from "@/lib/payback";
 import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { Comments } from "./Comments";
 import { ExpenseForm } from "./ExpenseForm";
+import { ExpensePicker, PaidBack } from "./PaymentParts";
 import { ExpensePhotos } from "./Photos";
 import { PickLink } from "./PickLink";
 import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
@@ -39,12 +42,21 @@ export function Dialogs() {
   }
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
 function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; prefill: SettlePrefill; onClose: () => void }) {
-  const { activeMembers, meId, api, debts, member, fmt, state } = useGroup();
+  const { activeMembers, meId, api, debts, member, fmt, state, reload } = useGroup();
   const people = usePeople([prefill.from, prefill.to]);
   const [from, setFrom] = useState(prefill.from ?? meId ?? activeMembers[0]?.id ?? "");
   const [to, setTo] = useState(prefill.to ?? activeMembers.find((m) => m.id !== (prefill.from ?? meId))?.id ?? meId ?? "");
-  const [amount, setAmount] = useState(prefill.amount ? centsToInput(prefill.amount) : "");
+  /** The amount someone entered, now or when the payment was saved. Null as long as it's only a suggestion. */
+  const [typed, setTyped] = useState(payment ? centsToInput(payment.amount_cents) : null);
+  const pair = `${from}>${to}`;
+  /** Ids of the expenses it's for, by who pays whom: between other people it's about others. */
+  const [ticks, setTicks] = useState<Record<string, ReadonlySet<string>>>(() => ({
+    [pair]: new Set(payment ? payment.parts.map((p) => p.expense_id) : prefill.expense ? [prefill.expense] : []),
+  }));
+  const [toggled, setToggled] = useState(false);
   const [date, setDate] = useState(payment?.payment_date ?? today());
   const [note, setNote] = useState(payment?.note ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -54,10 +66,37 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   // what's left after this payment, not what the payment should have been.
   const suggested = payment ? undefined : debts.find((d) => d.from === from && d.to === to)?.amount;
 
+  // This payment itself left out, so that what it's for now can be chosen again.
+  const { open, owedInAll } = useMemo(() => {
+    const { members, expenses, payments } = state!;
+    const others = payments.filter((p) => p.id !== payment?.id);
+    const ids = members.map((m) => m.id);
+    return {
+      open: from === to ? [] : openExpenses(ids, expenses, others, from, to),
+      owedInAll: pairwiseDebts(expenses, others).find((d) => d.from === from && d.to === to)?.amount ?? 0,
+    };
+  }, [state, payment, from, to]);
+  const ticked = ticks[pair] ?? NONE;
+  const chosen = open.filter((o) => ticked.has(o.expense.id));
+  const sum = (list: typeof open) => list.reduce((a, o) => a + o.open, 0);
+  const suggestion = sum(chosen) || prefill.amount;
+  const amount = typed ?? (suggestion ? centsToInput(suggestion) : "");
+  const { cents, error: unclear } = readAmount(amount);
+  /** Nothing that decides what it's for has been changed. Then that stays exactly as it was saved. */
+  const asSaved = payment !== null && !toggled && cents === payment.amount_cents && from === payment.from_member && to === payment.to_member;
+  const parts = asSaved ? payment.parts : spread(cents, chosen);
+
+  function toggle(id: string) {
+    const next = new Set(ticked);
+    if (!next.delete(id)) next.add(id);
+    setTicks({ ...ticks, [pair]: next });
+    setToggled(true);
+    if (!typed?.trim()) setTyped(null);
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const { cents, error: unclear } = readAmount(amount);
     if (from === to) return setError("Choose two different people.");
     if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
     setSaving(true);
@@ -68,9 +107,12 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         amount_cents: cents,
         payment_date: date,
         note: note.trim() || null,
+        ...(!asSaved && { parts }),
       });
       onClose();
     } catch (err) {
+      // So that the message is about what's there to see.
+      if (err instanceof ApiError && err.details.code === "parts_changed") await reload();
       setError(err instanceof Error ? err.message : "Could not save the payment.");
     } finally {
       setSaving(false);
@@ -124,7 +166,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           label={`Amount (${state?.settings.currency})`}
           hint={
             suggested ? (
-              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setAmount(centsToInput(suggested))} disabled={saving}>
+              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setTyped(centsToInput(suggested))} disabled={saving}>
                 {member(from)?.name} owes {member(to)?.name} {fmt(suggested)} — use this
               </button>
             ) : undefined
@@ -133,7 +175,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           <AmountInput
             label={`Amount (${state?.settings.currency})`}
             value={amount}
-            onChange={setAmount}
+            onChange={setTyped}
             fmt={fmt}
             placeholder="0.00"
             className="tabular text-lg"
@@ -141,6 +183,22 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             readOnly={saving}
           />
         </Field>
+        <ExpensePicker
+          key={pair}
+          open={open}
+          ticked={ticked}
+          onToggle={toggle}
+          amountCents={cents}
+          parts={parts}
+          gone={chosen.length < ticked.size}
+          deleted={payment?.deleted_parts ?? []}
+          maybeSettled={
+            sum(chosen.length ? chosen : open) > owedInAll
+              ? `That's more in all than ${from === meId ? "you owe" : `${member(from)?.name} owes`} ${to === meId ? "you" : member(to)?.name}, so some may be settled already.`
+              : null
+          }
+          disabled={saving}
+        />
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} readOnly={saving} />
@@ -238,6 +296,8 @@ function BillItems({ bill }: { bill: Bill }) {
 function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
   const { state, member, category, fmt, meId, api, setDialog } = useGroup();
   const schedule = state!.schedules.find((s) => s.id === expense.schedule_id);
+  /** As it is now, for what depends on the payments, which may be newer than these details. */
+  const current = state!.expenses.find((e) => e.id === expense.id);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const income = expense.kind === "income";
@@ -323,6 +383,8 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           ))}
         </ul>
       </div>
+
+      {current && <PaidBack expense={current} />}
 
       {itemized && (
         <section className="mt-5 border-t border-border pt-4" aria-label="Items">
