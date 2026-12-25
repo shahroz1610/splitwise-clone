@@ -78,7 +78,7 @@ function useLinkedExpense() {
 /** Opens the form of a payment again that someone was making in another app when the page was dropped. */
 function useUnfinishedPayment() {
   const { groupId, state, setDialog } = useGroup();
-  const account = state?.viewer.email;
+  const account = state?.viewer.account;
   const looked = useRef(false);
   useEffect(() => {
     if (!account || looked.current) return;

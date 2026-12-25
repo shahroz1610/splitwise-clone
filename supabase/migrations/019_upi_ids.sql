@@ -15,7 +15,7 @@ create table upi_ids (
   changed_at timestamptz not null default now()
 );
 
--- When the account became this person. Null if none has, or if it was before this was kept track of.
+-- When the account claimed this person. Null if none has, if they were new when they joined, or if it was before this was kept track of.
 alter table members add column linked_at timestamptz;
 
 alter table upi_ids enable row level security;
@@ -24,7 +24,7 @@ alter table upi_ids enable row level security;
 revoke all on table upi_ids from anon, authenticated;
 grant select, insert, update, delete on table upi_ids to service_role;
 
--- Keep track of when an account became a person, whichever version of the app does it. It only runs for changes of the account.
+-- Keep track of when an account claimed a person who was there already, whichever version of the app does it. It only runs for changes of the account.
 create or replace function note_link()
 returns trigger
 language plpgsql
@@ -34,9 +34,6 @@ begin
   return new;
 end;
 $$;
-
-create trigger note_new_link before insert on members
-  for each row when (new.auth_user_id is not null) execute function note_link();
 
 create trigger note_changed_link before update of auth_user_id on members
   for each row when (new.auth_user_id is distinct from old.auth_user_id) execute function note_link();
@@ -61,7 +58,7 @@ begin
 end;
 $$;
 
--- The UPI ID of someone in a group, for the others in it. `claimed` is whether an account became this person in the last 7 days, and `recent` whether that or the
+-- The UPI ID of someone in a group, for the others in it. `claimed` is whether an account claimed this person in the last 7 days, and `recent` whether that or the
 -- ID is from then: what's owed to the person may have been meant for someone else. Null if they have none, aren't in the group any more, or it uses another
 -- currency. Whether whoever asks is in the group is up to the caller.
 create or replace function member_upi_id(p_group_id uuid, p_member_id uuid)

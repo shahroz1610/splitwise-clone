@@ -171,7 +171,7 @@ export interface PayeeUpi {
   upi_id: string | null;
   /** Whether they added or changed it in the last 7 days, or `claimed`. */
   recent: boolean;
-  /** Whether their account became this person in the last 7 days. */
+  /** Whether their account claimed this person, who was in the group already, in the last 7 days. */
   claimed: boolean;
 }
 
@@ -213,6 +213,8 @@ export interface GroupState {
   /** The signed-in user, always linked to a member by the time state is returned. */
   viewer: Account & {
     member_id: string;
+    /** Stands for the account without saying anything about it, for what's kept in the browser. */
+    account: string;
     /** Whether they want notifications about this group, on devices where they're on. */
     notifications: boolean;
     /** Whether the app can send any at all. */

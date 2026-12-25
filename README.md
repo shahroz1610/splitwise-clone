@@ -44,7 +44,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
-- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
+- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted. If someone else changes what's owed while you're
+  paying, the form says so and keeps the amount, because that's what you paid. It also says if the same payment was recorded meanwhile.
 - **Pay off specific expenses** — tick what a payment is for, or tap **Settle this** in an expense's details. The expense then shows who has marked it as paid, and how much is
   still open. It's optional, and never changes a balance. [How it works](#paying-off-specific-expenses).
 - **Pay with UPI** — in groups in Indian rupees, add your own UPI ID under **Settings** if you like. Whoever settles up with you then sees it, with a button to copy it and a QR code
@@ -149,11 +150,11 @@ This is only there in a group in Indian rupees, for a new payment that you make 
 - **The payment link comes last, because it often doesn't work.** NPCI, which runs UPI, has told apps since April 2024 to refuse payments between people that start from a link
   (its circulars OC-76A and OC-76C). An app may open with everything filled in and then decline. On an iPhone with several UPI apps, the phone decides which one opens. If there's none, nothing happens.
 - **Check the name your UPI app shows** before you pay. It comes from the bank, and the one here is only what the group calls that person. If an ID was added or changed in the last 7 days,
-  the form says so: someone who got into an account could have put in their own. It also does if an account joined as that person in the last 7 days, because whoever has the invite link can
-  choose anyone who hasn't joined yet. The ID is looked up again when you come back to the form, which says so if it was changed or removed.
-- **The amount doesn't change by itself.** If someone else changes what's owed while you're paying, the form says so and keeps the amount, because that's what you paid.
-- **The app never knows whether you paid**, so it records nothing by itself. What you filled in is kept on the device while you're in the other app, for a day at most, even if the phone drops the page.
-  Closing the form, recording a payment to that person or signing out deletes it, and nobody else who signs in there sees it. If the same payment is recorded meanwhile, by the other person for example, the form says so before you record it again.
+  the form says so: someone who got into an account could have put in their own. It also does if an account claimed that person in the last 7 days, because whoever has the invite link can
+  choose anyone who hasn't joined yet. Joining as someone new doesn't count. The ID is looked up again when you come back to the form, which says so if it was changed or removed.
+- **The app never knows whether you paid**, so it records nothing by itself. What you filled in is kept on the device while you're in the other app, for a day at most, even if the phone drops the page or
+  your sign-in ends. It opens again for the same account only. Closing the form, recording a payment to that person or signing out deletes it. If the same payment is recorded meanwhile, by
+  the other person for example, the form says so before you record it again.
 
 The amount, name and note in the code are what's in the form. Signs other than letters, digits, dots and hyphens are left out of the name and note, because some apps refuse them.
 
@@ -341,7 +342,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 13. [`017_receipt_scans.sql`](supabase/migrations/017_receipt_scans.sql) — the limits for scanning receipts. The version before this keeps working on it. Scanning stays off
     until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
 14. [`018_payment_parts.sql`](supabase/migrations/018_payment_parts.sql) — what payments are for. The version before this keeps working on it.
-15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs, and when an account joined as someone. The version before this keeps working on it.
+15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs, and when an account claimed someone. The version before this keeps working on it.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 

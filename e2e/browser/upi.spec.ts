@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { devices, type Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
-import { expense, type Group, newGroup, newUser, payment, type User } from "../support/fixtures";
+import { expect, fillSignIn, holdNext, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
+import { expense, type Group, newGroup, newUser, PASSWORD, payment, type User } from "../support/fixtures";
 import { readQr } from "../support/qr";
 
 test.use(INTERCEPT);
@@ -28,7 +28,7 @@ const upi = (page: Page) => form(page).getByRole("region", { name: "Pay with UPI
 const link = (page: Page) => upi(page).getByRole("link", { name: "Try a payment link" });
 const code = (page: Page) => upi(page).getByRole("img", { name: "QR code for this payment" });
 const recorded = (page: Page) => form(page).getByText(/ was recorded after you opened this/);
-const record = (page: Page) => form(page).getByRole("button", { name: "Record payment" });
+const record = (page: Page) => form(page).getByRole("button", { name: "Record payment", exact: true });
 
 async function settle(page: Page, group: Group) {
   await page.goto(`/groups/${group.id}`);
@@ -236,6 +236,21 @@ test.describe("at a computer", () => {
     await expect(amount(page)).toHaveValue("500.00");
     expect(await readQr(page, await code(page).screenshot())).toBe(href);
   });
+
+  test("someone who's deleted altogether is said to be gone too", async ({ page }) => {
+    const { anna, group } = await trip(page);
+    const cleo = await newUser("Cleo");
+    await group.join(cleo, "Cleo");
+    await setId(cleo, "cleo@examplebank");
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(group.people.Cleo);
+    await expect(upi(page)).toContainText("cleo@examplebank");
+    await anna.must("DELETE", group.path(`/members/${group.people.Cleo}`));
+    await comeBack(page);
+    await expect(form(page).getByRole("alert")).toContainText("Cleo is no longer in the group, so you can't pay them with UPI from here.");
+    await expect(form(page)).not.toContainText("examplebank");
+  });
 });
 
 test("only for whoever pays, to someone with an ID, in Indian rupees", async ({ page }) => {
@@ -323,13 +338,39 @@ test("the ID is looked up again on coming back, and it says so if it was changed
   await expect(form(page).getByRole("alert")).toHaveCount(0);
   await setId(ben, "ben.right@examplebank");
   await comeBack(page);
-  await expect(upi(page).getByRole("alert")).toHaveText("Ben changed their UPI ID after you opened this. It was ben@examplebank before.");
+  await expect(upi(page).getByRole("alert")).toHaveText("Ben changed their UPI ID after you opened this. The one you had from here was ben@examplebank.");
   await expect(link(page)).toHaveAttribute("href", /pa=ben\.right@examplebank&/);
   await expect(upi(page).getByText("Copied")).toHaveCount(0);
+  // This one they haven't used, so it isn't shown any more.
   await setId(ben, null);
   await comeBack(page);
-  await expect(form(page).getByRole("alert")).toContainText("Ben can't be paid with UPI here any more: the ID ben.right@examplebank was removed after you opened this.");
+  await expect(form(page).getByRole("alert")).toHaveText(
+    "Ben removed their UPI ID after you opened this. The one you had from here is ben@examplebank. If you haven't paid yet, ask them first.",
+  );
   await expect(upi(page)).toHaveCount(0);
+  await expect(link(page)).toHaveCount(0);
+});
+
+test("someone who's removed from the group meanwhile is said to be gone, not their ID", async ({ page }) => {
+  const { anna, ben, group } = await trip(page);
+  const { Anna, Ben } = group.people;
+  const back = (archived: boolean) => anna.must("PATCH", group.path(`/members/${Ben}`), { archived });
+  await settle(page, group);
+  await expect(upi(page)).toContainText(ID);
+  await ben.must("POST", group.path("/payments"), payment(Anna, Ben, 173450));
+  await back(true);
+  await comeBack(page);
+  await expect(form(page).getByRole("alert")).toHaveText("Ben is no longer in the group, so you can't pay them with UPI from here. If you haven't paid yet, ask them first.");
+  await expect(form(page)).not.toContainText(ID);
+  // With the one they copied, since that may be where they've just sent the money.
+  await back(false);
+  await comeBack(page);
+  await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+  await back(true);
+  await comeBack(page);
+  await expect(form(page).getByRole("alert")).toHaveText(
+    `Ben is no longer in the group, so you can't pay them with UPI from here. The one you had from here is ${ID}. If you haven't paid yet, ask them first.`,
+  );
   await expect(link(page)).toHaveCount(0);
 });
 
@@ -519,7 +560,9 @@ test.describe("coming back from the UPI app", () => {
     const pay = async () => {
       await settle(page, group);
       await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
-      expect(await kept(page)).toContain(anna.email);
+      expect(await kept(page)).toContain(group.id);
+      // An entry that can't be read doesn't keep the others from being deleted.
+      await page.evaluate(() => localStorage.setItem("splitwisely-payment-0", "{"));
     };
     await pay();
     await page.goto("/");
@@ -531,6 +574,41 @@ test.describe("coming back from the UPI app", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByLabel("Email")).toBeVisible();
+    expect(await kept(page)).toBe("");
+  });
+
+  test("it's still there after signing in again, if the sign-in ended meanwhile, and doesn't say whose it is", async ({ page }) => {
+    const { anna, group } = await goAndPay(page);
+    await page.context().clearCookies();
+    await comeBack(page);
+    await expect(page.getByLabel("Email")).toBeVisible();
+    await expect(form(page)).toHaveCount(0);
+    expect(await kept(page)).toContain("By UPI");
+    for (const secret of [anna.email, anna.email.split("@")[0], "examplebank"]) expect(await kept(page)).not.toContain(secret);
+    await fillSignIn(page, anna.email, PASSWORD);
+    await expect(amount(page)).toHaveValue("200 + 50.50");
+    await expect(form(page).getByLabel("Note (optional)")).toHaveValue("By UPI");
+    // Not for ever, even if nobody signs in here again.
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage).filter((k) => k.startsWith("splitwisely-payment")))
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), at: Date.now() - 25 * 3_600_000 }));
+    });
+    await page.context().clearCookies();
+    await page.goto(`/groups/${group.id}`);
+    await expect(page.getByLabel("Email")).toBeVisible();
+    await expect.poll(() => kept(page)).toBe("");
+  });
+
+  test("signing out in another tab stops it from being kept here again", async ({ page }) => {
+    await goAndPay(page);
+    const tab = await page.context().newPage();
+    await tab.goto("/");
+    await tab.getByRole("button", { name: "Sign out" }).click();
+    await expect(tab.getByLabel("Email")).toBeVisible();
+    // This page doesn't know yet.
+    await expect(form(page)).toBeVisible();
+    await form(page).getByLabel("Note (optional)").fill("Between you and me");
+    await twoFrames(page);
     expect(await kept(page)).toBe("");
   });
 
@@ -589,7 +667,7 @@ test.describe("coming back from the UPI app", () => {
     await expect(recorded(page)).toHaveText("₹250.50 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
     await expect(record(page)).toHaveCount(0);
     await page.reload();
-    await expect(form(page).getByRole("button", { name: "Record another payment" })).toBeVisible();
+    await expect(form(page).getByRole("button", { name: "Record payment again" })).toBeVisible();
     await amount(page).fill("250");
     await expect(recorded(page)).toBeVisible();
     await amount(page).fill("251");
@@ -604,7 +682,7 @@ test.describe("coming back from the UPI app", () => {
     });
     await record(page).click();
     await expect(recorded(page)).toContainText("₹250.50 from you to Ben was recorded");
-    await expect(form(page).getByRole("button", { name: "Record another payment" })).toBeVisible();
+    await expect(form(page).getByRole("button", { name: "Record payment again" })).toBeVisible();
     // The same after the page was dropped at that moment.
     await page.reload();
     await expect(recorded(page)).toContainText("₹250.50 from you to Ben was recorded");

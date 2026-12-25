@@ -28,7 +28,7 @@ export function PayWithUpi({
   /** They're probably about to go to another app. */
   onLeaving: () => void;
 }) {
-  const { groupId, fmt } = useGroup();
+  const { groupId, state, fmt } = useGroup();
   const canHaveOne = to.linked && !to.archived;
   const [payee, setPayee] = useState<PayeeUpi | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +38,8 @@ export function PayWithUpi({
   /** The ID that was here until they changed or removed it. */
   const [before, setBefore] = useState<string | null>(null);
   const latest = useRef<string | null>(null);
+  /** The ID they copied, or had in a code or link they opened. */
+  const [used, setUsed] = useState<string | null>(null);
 
   const start = useLatest();
   const load = useCallback(async () => {
@@ -59,15 +61,13 @@ export function PayWithUpi({
     }
   }, [groupId, to.id, start]);
   useEffect(() => {
-    if (!canHaveOne) return;
-    load();
-    // They may have corrected it meanwhile, just like everything else that's loaded again then.
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, [canHaveOne, load]);
+    // Again each time the group is loaded, such as on coming back from paying: they may have corrected it meanwhile. After the group, so that it's known if they left.
+    if (canHaveOne && state) load();
+  }, [canHaveOne, state, load]);
 
   const upiId = canHaveOne ? payee?.upi_id : null;
   const last = before ?? payee?.upi_id;
+  const usedBefore = used && used !== upiId ? <b className="break-all">{used}</b> : null;
   const link = useMemo(() => (upiId ? upiLink({ upiId, name: to.name, cents, note }) : null), [upiId, to.name, cents, note]);
   const code = useMemo(() => link && qrCode(link), [link]);
 
@@ -82,18 +82,24 @@ export function PayWithUpi({
     );
   }
   if (canHaveOne && !payee) return null;
-  if (!upiId && last) {
+  if (to.archived || (!upiId && last)) {
     return (
       <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
-        {to.name} can&apos;t be paid with UPI here any more: the ID <b className="break-all">{last}</b> was removed after you opened this. If you haven&apos;t paid yet, ask them
-        first.
+        {to.archived ? `${to.name} is no longer in the group, so you can't pay them with UPI from here.` : `${to.name} removed their UPI ID after you opened this.`}{" "}
+        {usedBefore && <>The one you had from here is {usedBefore}. </>}
+        If you haven&apos;t paid yet, ask them first.
       </p>
     );
   }
   if (!upiId) return <p className="text-xs text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own under Settings.</p>;
 
-  async function copy() {
+  function leave() {
+    setUsed(upiId!);
     onLeaving();
+  }
+
+  async function copy() {
+    leave();
     try {
       await navigator.clipboard.writeText(upiId!);
       setCopied(true);
@@ -104,7 +110,7 @@ export function PayWithUpi({
   }
 
   async function savePicture() {
-    onLeaving();
+    leave();
     try {
       const file = await qrImage(link!, "upi-payment.png");
       if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] });
@@ -120,7 +126,7 @@ export function PayWithUpi({
     <section className="space-y-3 border-t border-border pt-4" aria-label="Pay with UPI">
       <h3 className="text-[13px] font-medium text-muted">Pay {to.name} with UPI</h3>
       <div className="flex items-center gap-2">
-        <code ref={shownId} onCopy={onLeaving} className="min-w-0 flex-1 rounded-lg bg-subtle px-3 py-2.5 text-sm break-all select-all">
+        <code ref={shownId} onCopy={leave} className="min-w-0 flex-1 rounded-lg bg-subtle px-3 py-2.5 text-sm break-all select-all">
           {upiId}
         </code>
         <Button type="button" className="shrink-0" onClick={copy} aria-label="Copy the UPI ID">
@@ -129,7 +135,7 @@ export function PayWithUpi({
       </div>
       {before && before !== upiId && (
         <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
-          {to.name} changed their UPI ID after you opened this. It was <b className="break-all">{before}</b> before.
+          {to.name} changed their UPI ID after you opened this.{usedBefore && <> The one you had from here was {usedBefore}.</>}
         </p>
       )}
       {payee?.recent && (
@@ -165,7 +171,7 @@ export function PayWithUpi({
               size="sm"
               onClick={() => {
                 // They may take a screenshot of it.
-                onLeaving();
+                leave();
                 setShowCode(!showCode);
               }}
               aria-expanded={showCode}
@@ -185,7 +191,7 @@ export function PayWithUpi({
           </p>
           <div className="hidden space-y-1 pointer-coarse:block">
             <p className="text-xs text-muted">There&apos;s also a link, but most UPI apps refuse links to a personal ID. One may open, look ready to pay, and then decline.</p>
-            <a href={link} onClick={onLeaving} className={buttonClass("secondary", "sm")}>
+            <a href={link} onClick={leave} className={buttonClass("secondary", "sm")}>
               Try a payment link
             </a>
           </div>

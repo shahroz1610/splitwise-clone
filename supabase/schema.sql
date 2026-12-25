@@ -47,7 +47,7 @@ create table if not exists members (
   group_id uuid not null references groups (id),
   -- Whether this person's devices are told about changes in the group.
   notifications boolean not null default true,
-  -- When the account became this person. Null if none has, or if it was before this was kept track of.
+  -- When the account claimed this person. Null if none has, if they were new when they joined, or if it was before this was kept track of.
   linked_at timestamptz,
   unique (group_id, auth_user_id),
   -- Target for the composite foreign keys that keep payers and payments inside one group.
@@ -2048,7 +2048,7 @@ begin
 end;
 $$;
 
--- Keep track of when an account became a person, whichever version of the app does it. It only runs for changes of the account.
+-- Keep track of when an account claimed a person who was there already, whichever version of the app does it. It only runs for changes of the account.
 create or replace function note_link()
 returns trigger
 language plpgsql
@@ -2058,10 +2058,6 @@ begin
   return new;
 end;
 $$;
-
-drop trigger if exists note_new_link on members;
-create trigger note_new_link before insert on members
-  for each row when (new.auth_user_id is not null) execute function note_link();
 
 drop trigger if exists note_changed_link on members;
 create trigger note_changed_link before update of auth_user_id on members
@@ -2087,7 +2083,7 @@ begin
 end;
 $$;
 
--- The UPI ID of someone in a group, for the others in it. `claimed` is whether an account became this person in the last 7 days, and `recent` whether that or the
+-- The UPI ID of someone in a group, for the others in it. `claimed` is whether an account claimed this person in the last 7 days, and `recent` whether that or the
 -- ID is from then: what's owed to the person may have been meant for someone else. Null if they have none, aren't in the group any more, or it uses another
 -- currency. Whether whoever asks is in the group is up to the caller.
 create or replace function member_upi_id(p_group_id uuid, p_member_id uuid)

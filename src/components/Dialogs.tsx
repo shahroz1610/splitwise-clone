@@ -7,7 +7,7 @@ import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { openExpenses, owedAtMost, spread } from "@/lib/payback";
-import { dropDraft, dropDraftsTo, keepDraft } from "@/lib/payment-draft";
+import { dropDraft, dropDraftsTo, keepDraft, onDraftDropped } from "@/lib/payment-draft";
 import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
@@ -44,6 +44,9 @@ export function Dialogs() {
 }
 
 const NONE: ReadonlySet<string> = new Set();
+
+/** Payments recorded from this page. The next form may be open before the group has been loaded again with them. */
+const recordedHere = new Set<string>();
 
 function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; prefill: SettlePrefill; onClose: () => void }) {
   const { draft } = prefill;
@@ -104,17 +107,15 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   };
   /** The same when someone last chose people or expenses here. */
   const [basis, setBasis] = useState(() => draft?.basis ?? due(from, to, ticked));
-  /** Who to pay, if it's the viewer who pays and UPI can do it. */
-  const payeeWithUpi = !payment && from === meId && to !== meId && state!.settings.currency === "INR" ? member(to) : undefined;
-  // With UPI the amount only changes when they change something here: the group is loaded again when they come back from paying, and what they paid is what it was.
-  const suggestion = (payeeWithUpi && ticked.size ? basis : sum(chosen)) || prefill.amount;
+  // It only changes when they change something here: the group is loaded again when they come back from paying, and what they paid is what it was.
+  const suggestion = (ticked.size && basis) || prefill.amount;
   const amount = typed ?? (suggestion ? centsToInput(suggestion) : "");
   const { cents, error: unclear } = readAmount(amount);
   /** Nothing that decides what it's for has been changed. Then that stays exactly as it was saved. */
   const asSaved = payment !== null && !toggled && cents === payment.amount_cents && from === payment.from_member && to === payment.to_member;
   const parts = asSaved ? payment.parts : spread(cents, chosen);
 
-  const payer = from === meId ? "you" : member(from)?.name;
+  const payer = from === meId ? "you" : people.find((m) => m.id === from)?.name;
   const listedSum = sum(chosen.length ? chosen : open);
   /** Someone chose an amount that's really owed. Then it doesn't matter that the expenses come to more. */
   const fine = typed !== null && cents > 0 && cents <= owed.cents;
@@ -123,20 +124,30 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
       ? `${fmt(listedSum)} is more than ${payer} ${from === meId ? "owe" : "owes"} ${owed.inAll ? "in all" : to === meId ? "you" : member(to)?.name}${payment ? " without this payment" : ""} (${fmt(owed.cents)}), so some of it may be settled already.`
       : null;
 
-  /** Whether what they went to pay with UPI has been recorded since: by the other person, or by a request whose answer never got here. */
-  const recorded = payeeWithUpi && !saving && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents);
+  /** Who to pay, if it's the viewer who pays and UPI can do it. From `people`, who are also there once they've left the group. */
+  const payeeWithUpi = !payment && from === meId && to !== meId && state!.settings.currency === "INR" ? people.find((m) => m.id === to) : undefined;
+  const payee = to === meId ? "you" : people.find((m) => m.id === to)?.name;
+
+  /** Whether the same payment has been recorded since: by someone else, or by a request whose answer never got here. */
+  const recorded =
+    !payment && !saving && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents && !recordedHere.has(p.id));
 
   const dueNow = ticked.size ? sum(chosen) : owed.cents;
   /** Whether someone else changed what's owed since the amount was chosen, and it isn't about that amount. */
-  const dueChanged = payeeWithUpi && !saving && !recorded && cents > 0 && dueNow !== basis && dueNow !== cents;
+  const dueChanged = !payment && !saving && !recorded && cents > 0 && dueNow !== basis && dueNow !== cents;
 
   const [draftId] = useState(() => draft?.id ?? `${Date.now()}-${Math.random()}`);
-  const [account] = useState(state!.viewer.email);
+  const [account] = useState(state!.viewer.account);
   useEffect(() => {
     if (leaving) keepDraft({ id: draftId, account, group: groupId, from, to, typed, suggested: prefill.amount, basis, expenses: [...ticked], date, note, since });
   }, [leaving, draftId, account, groupId, from, to, typed, prefill.amount, basis, ticked, date, note, since]);
-  // Not when the page is dropped or loaded again: nothing runs then.
-  useEffect(() => (leaving ? () => dropDraft(draftId) : undefined), [leaving, draftId]);
+  // After signing out in another tab, nothing may be kept again here.
+  useEffect(() => onDraftDropped(draftId, () => setLeaving(false)), [draftId]);
+  /** Only this forgets it, and not that the form is gone: that also happens when their sign-in ended while they were paying. */
+  function close() {
+    dropDraft(draftId);
+    onClose();
+  }
 
   function choosePeople(from: string, to: string) {
     setFrom(from);
@@ -160,7 +171,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
     if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
     setSaving(true);
     try {
-      await api(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
+      const { id } = await api<{ id: string }>(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
         from_member: from,
         to_member: to,
         amount_cents: cents,
@@ -168,8 +179,9 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         note: note.trim() || null,
         ...(!asSaved && { parts }),
       });
+      if (!payment) recordedHere.add(id);
       if (!payment && from === meId) dropDraftsTo(groupId, to);
-      onClose();
+      close();
     } catch (err) {
       // So that the message is about what's there to see. Without an answer, it may have been recorded.
       if (!(err instanceof ApiError) || err.details.code === "parts_changed") await reload();
@@ -182,15 +194,15 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={payment ? "Edit payment" : "Settle up"}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" form="settle-form" variant="primary" disabled={saving}>
-            {saving ? "Saving…" : payment ? "Save" : recorded ? "Record another payment" : "Record payment"}
+            {saving ? "Saving…" : payment ? "Save" : recorded ? "Record payment again" : "Record payment"}
           </Button>
         </>
       }
@@ -267,8 +279,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         {dueChanged && (
           <div role="status" className="flex items-center gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
             <p className="flex-1">
-              {ticked.size ? "What's open on what you ticked" : `What you owe ${member(to)?.name}`} changed from {fmt(basis)} to {fmt(dueNow)} after you opened this. The amount is
-              still {fmt(cents)}.
+              {ticked.size ? "What's open on what you ticked" : `What ${payer} ${from === meId ? "owe" : "owes"} ${payee}`} changed from {fmt(basis)} to {fmt(dueNow)} after you
+              opened this. The amount is still {fmt(cents)}.
             </p>
             {dueNow > 0 && (
               <Button
@@ -287,7 +299,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         )}
         {recorded && (
           <p role="status" className="rounded-lg bg-subtle px-3 py-2 text-sm">
-            {fmt(cents)} from you to {member(to)?.name} was recorded after you opened this. Only record it again if it was paid twice.
+            {fmt(cents)} from {payer} to {payee} was recorded after you opened this. Only record it again if it was paid twice.
           </p>
         )}
         <ErrorText>{error}</ErrorText>

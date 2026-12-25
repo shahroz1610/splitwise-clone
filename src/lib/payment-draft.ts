@@ -5,7 +5,7 @@
 export interface PaymentDraft {
   /** Which form it's from, so that several can be open in different tabs. */
   id: string;
-  /** Whose it is: the email address of the account. */
+  /** Whose it is, see `viewer.account`. */
   account: string;
   group: string;
   from: string;
@@ -38,31 +38,57 @@ export function keepDraft(draft: PaymentDraft) {
 }
 
 export const dropDraft = (id: string) => dropWhere((d) => d.id === id);
-export const dropAllDrafts = () => dropWhere(() => true);
+export const dropOldDrafts = () => dropWhere(isOld);
 /** Forget all that are for paying this person, once a payment to them is recorded. */
 export const dropDraftsTo = (group: string, to: string) => dropWhere((d) => d.group === group && d.to === to);
 
+export function dropAllDrafts() {
+  for (const key of keys()) localStorage.removeItem(key);
+}
+
+/** Call `then` when a form is forgotten in another tab, because someone signed out there or closed it. */
+export function onDraftDropped(id: string, then: () => void) {
+  const listen = (e: StorageEvent) => e.key === KEY + id && e.newValue === null && then();
+  window.addEventListener("storage", listen);
+  return () => window.removeEventListener("storage", listen);
+}
+
 /** The newest one of this account in this group, if it's from the last day. Any that are older or someone else's are deleted. */
 export function findDraft(group: string, account: string): PaymentDraft | null {
-  dropWhere((d) => d.account !== account || !(Date.now() - d.at < KEPT));
+  dropWhere((d) => d.account !== account || isOld(d));
   return (
-    all()
-      .map(([, draft]) => draft)
+    keys()
+      .flatMap((key) => read(key) ?? [])
       .filter((d) => d.group === group)
       .sort((a, b) => b.at - a.at)[0] ?? null
   );
 }
 
-function all(): [string, Kept][] {
+const isOld = (d: Kept) => !(Date.now() - d.at < KEPT);
+
+function keys(): string[] {
   try {
-    return Object.keys(localStorage)
-      .filter((key) => key.startsWith(KEY))
-      .map((key) => [key, JSON.parse(localStorage.getItem(key)!)]);
+    return Object.keys(localStorage).filter((key) => key.startsWith(KEY));
   } catch {
+    // Switched off.
     return [];
   }
 }
 
+/** Null if it can't be read. */
+function read(key: string): Kept | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(key)!);
+    return typeof kept === "object" ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Delete the ones that match, and any that can't be read. */
 function dropWhere(matches: (draft: Kept) => boolean) {
-  for (const [key, draft] of all()) if (matches(draft)) localStorage.removeItem(key);
+  for (const key of keys()) {
+    const draft = read(key);
+    if (!draft || matches(draft)) localStorage.removeItem(key);
+  }
 }

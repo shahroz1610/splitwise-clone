@@ -351,6 +351,11 @@ test.serial("019 leaves what's there alone, can't be run twice, and keeps one ID
     await db`update members set auth_user_id = null, email = null where id = ${person.id}`;
     await db`update members set auth_user_id = ${person.auth_user_id}, email = 'a@example.com', avatar_url = null where id = ${person.id} and auth_user_id is null`;
     expect(await seen()).toEqual({ upi_id: "old@examplebank", recent: true, claimed: true });
+    // Someone new who joins hasn't taken anyone's place.
+    const [account] = await db`insert into auth.users (id, email) values (gen_random_uuid(), 'new@example.com') returning id`;
+    expect([...(await db`insert into members (group_id, name, auth_user_id) values (${person.group_id}, 'New', ${account.id}) returning linked_at`)]).toEqual([
+      { linked_at: null },
+    ]);
     await db`update members set linked_at = null`;
     await save("new@examplebank");
     expect(await seen()).toEqual({ upi_id: "new@examplebank", recent: true, claimed: false });

@@ -24,6 +24,9 @@ async function tap(page: Page, name: RegExp, checked: boolean) {
   await choices(page).filter({ hasText: name }).click();
   await expect(tick(page, name)).toBeChecked({ checked });
 }
+/** What the form says if someone else changed what's owed, or recorded the same payment. */
+const changed = (page: Page) => form(page).getByRole("status").filter({ hasText: "after you opened this. The amount is still" });
+const recorded = (page: Page) => form(page).getByRole("status").filter({ hasText: "was recorded after you opened this" });
 const row = (page: Page, name: RegExp) => page.getByRole("main").getByRole("button", { name });
 const paidBack = (page: Page) => page.getByRole("region", { name: "Paying it back" });
 const close = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
@@ -342,17 +345,105 @@ test("someone else pays it while the form is open", async ({ page }) => {
   await anna.must("POST", group.path("/payments"), payment(Anna, Ben, 1500, { [dinner]: 1500 }));
   await form(page).getByRole("button", { name: "Record payment" }).click();
   await expect(form(page).getByText(/What's open on these expenses has changed/)).toBeVisible();
-  // What's there now can be saved.
+  // The amount doesn't follow by itself, because they may have paid it. What's there now can be saved.
+  await expect(amount(page)).toHaveValue("34.00");
   await expect(choices(page)).toHaveText([/Taxi.*€9\.00$/, /Dinner.*€10\.00$/]);
+  await expect(changed(page)).toContainText("What's open on what you ticked changed from €34.00 to €19.00 after you opened this. The amount is still €34.00.");
+  await changed(page).getByRole("button", { name: "Use €19.00" }).click();
+  await expect(changed(page)).toHaveCount(0);
   await expect(amount(page)).toHaveValue("19.00");
   // And once it's gone altogether, that's said too.
   await anna.must("DELETE", group.path(`/expenses/${dinner}`));
   await refresh(page);
   await expect(form(page).getByText(/Something that was ticked isn't open any more/)).toBeVisible();
+  await expect(amount(page)).toHaveValue("19.00");
+  await changed(page).getByRole("button", { name: "Use €9.00" }).click();
   await expect(amount(page)).toHaveValue("9.00");
   await form(page).getByRole("button", { name: "Record payment" }).click();
   await expect(form(page)).toBeHidden();
   expect(await saved(group)).toEqual(expect.arrayContaining([[900, { Taxi: 900 }]]));
+});
+
+test("someone else records the same payment while the form is open: the amount nobody typed stays, and it's not paid off twice", async ({ page }) => {
+  const { group, Anna, Ben, owed } = await flat(page);
+  const boat = await owed("Boat", 50000, "2026-05-01");
+  await owed("House", 123450, "2026-05-02");
+  await page.goto(`/groups/${group.id}`);
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await tap(page, /Boat/, true);
+  await expect(amount(page)).toHaveValue("500.00");
+  await group.addPayment(Anna, Ben, 50000, { [boat]: 50000 });
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€500.00 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
+  await expect(changed(page)).toHaveCount(0);
+  await expect(amount(page)).toHaveValue("500.00");
+  // If it really was, it isn't for the Boat again.
+  await form(page).getByRole("button", { name: "Record payment again" }).click();
+  await expect(form(page)).toBeHidden();
+  expect(await saved(group)).toEqual([
+    [50000, {}],
+    [50000, { Boat: 50000 }],
+  ]);
+
+  // Two equal ones in a row by the same person aren't the same payment, even if the group is only loaded again once the second form is open.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const twice = async () => {
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(Ben);
+    await amount(page).fill("3");
+  };
+  await twice();
+  const letGo = await holdNext(page, "GET", "/state");
+  await form(page).getByRole("button", { name: "Record payment" }).click();
+  await expect(form(page)).toBeHidden();
+  await twice();
+  await letGo();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(recorded(page)).toHaveCount(0);
+});
+
+test("the same between two others, and when someone pays the viewer", async ({ page }) => {
+  const { anna, group, Anna, Ben, Cleo } = await flat(page);
+  const add = async (paidBy: string, by: string, cents: number, description: string) => group.addExpense({ paidBy, among: [by], cents, description });
+  const boat = await add(Cleo, Ben, 5000, "Boat");
+  await add(Cleo, Ben, 700, "Taxi");
+  const tent = await add(Anna, Ben, 4000, "Tent");
+  await anna.must("PATCH", group.path("/settings"), { simplify_debts: false });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/groups/${group.id}`);
+  const open = async (to: string) => {
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Who paid").selectOption(Ben);
+    await form(page).getByLabel("Paid to").selectOption(to);
+  };
+  await open(Cleo);
+  await tap(page, /Boat/, true);
+  await expect(amount(page)).toHaveValue("50.00");
+  await anna.must("PUT", group.path(`/expenses/${boat}`), expense({ paidBy: Cleo, among: [Ben], cents: 6000, description: "Boat" }));
+  await refresh(page);
+  await expect(changed(page)).toContainText("What's open on what you ticked changed from €50.00 to €60.00");
+  await expect(amount(page)).toHaveValue("50.00");
+  await group.addPayment(Ben, Cleo, 5000);
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€50.00 from Ben to Cleo was recorded after you opened this. Only record it again if it was paid twice.");
+  await tap(page, /Boat/, false);
+  await amount(page).fill("4");
+  await group.addPayment(Ben, Cleo, 100);
+  await refresh(page);
+  await expect(changed(page)).toContainText("What Ben owes Cleo changed from €17.00 to €16.00 after you opened this. The amount is still €4.00.");
+  await form(page).getByRole("button", { name: "Cancel" }).click();
+
+  await open(Anna);
+  await tap(page, /Tent/, true);
+  await tap(page, /Tent/, false);
+  await amount(page).fill("40");
+  await group.addPayment(Ben, Anna, 1000, { [tent]: 1000 });
+  await refresh(page);
+  await expect(changed(page)).toContainText("What Ben owes you changed from €40.00 to €30.00 after you opened this. The amount is still €40.00.");
+  await group.addPayment(Ben, Anna, 4000);
+  await refresh(page);
+  await expect(recorded(page)).toHaveText("€40.00 from Ben to you was recorded after you opened this. Only record it again if it was paid twice.");
 });
 
 test("what's ticked can't be changed while it's being saved, and an answer after closing leaves the next form alone", async ({ page }) => {

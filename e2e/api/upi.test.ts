@@ -34,7 +34,7 @@ describe("one's own", () => {
     for (const id of [ID, "9876500000@examplebank"]) {
       expect((await set(anna, `  ${id} `)).status).toBe(200);
       expect(await own(anna)).toBe(id);
-      for (const g of [group, other]) expect((await payee(ben, g, "Anna")).data).toEqual({ upi_id: id, recent: true, claimed: true });
+      for (const g of [group, other]) expect((await payee(ben, g, "Anna")).data).toEqual({ upi_id: id, recent: true, claimed: g === other });
     }
     expect(await own(ben)).toBeNull();
     expect((await set(anna, null)).status).toBe(200);
@@ -170,7 +170,6 @@ describe("who can see it", () => {
 
   test("it says so for a week after it was changed, but not after saving the same one again", async () => {
     const { anna, ben, group } = await trip();
-    await joined(anna, 8);
     await set(anna, ID);
     expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: true, claimed: false });
     await sql`update upi_ids set changed_at = now() - interval '7 days 1 minute' where user_id = ${await userId(anna.email)}`;
@@ -206,6 +205,15 @@ describe("who can see it", () => {
     expect(await seen()).toEqual(NONE);
     await group.join(dora, "Dora");
     expect(await seen()).toEqual({ upi_id: "dora@examplebank", recent: true, claimed: true });
+
+    // Someone new, or whoever makes a group, hasn't taken anyone's place.
+    const cleo = await newUser("Cleo");
+    await old(cleo);
+    await cleo.must("POST", "/api/join", { code: await group.inviteCode(), name: "Cleo" });
+    const { id } = (await group.state()).members.find((m) => m.name === "Cleo")!;
+    expect(await anna.must("GET", group.path(`/members/${id}/upi`))).toEqual({ upi_id: "cleo@examplebank", recent: false, claimed: false });
+    await old(anna);
+    expect((await payee(cleo, group, "Anna")).data).toEqual({ upi_id: "anna@examplebank", recent: false, claimed: false });
   });
 });
 
