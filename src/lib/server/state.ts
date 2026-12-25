@@ -66,7 +66,8 @@ export async function loadState(viewer: Viewer): Promise<GroupState> {
     settings: group.settings,
     default_split: group.defaultSplit,
     members: [...group.members.values()],
-    with_history: check(withHistory) as string[],
+    // The database gives them in any order, and the same state should look the same.
+    with_history: (check(withHistory) as string[]).toSorted(),
     categories,
     schedules,
     payments: ledger.payments,
