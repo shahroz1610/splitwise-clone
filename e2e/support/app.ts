@@ -11,3 +11,6 @@ export const OPENROUTER_KEY = "test-key-for-the-fake-openrouter";
 /** The same app without a key for OpenRouter. */
 export const PORT_WITHOUT_KEY = 3103;
 export const URL_WITHOUT_KEY = `http://localhost:${PORT_WITHOUT_KEY}`;
+/** A stand-in for Frankfurter, see fake-rates.ts. */
+export const RATES_PORT = 3104;
+export const RATES_URL = `http://localhost:${RATES_PORT}`;

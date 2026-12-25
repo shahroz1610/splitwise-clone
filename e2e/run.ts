@@ -3,9 +3,10 @@ import { copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } 
 import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
-import { BASE_URL, OPENROUTER_KEY, OPENROUTER_URL, PORT, PORT_WITHOUT_KEY, PUSH_URL, URL_WITHOUT_KEY } from "./support/app";
+import { BASE_URL, OPENROUTER_KEY, OPENROUTER_URL, PORT, PORT_WITHOUT_KEY, PUSH_URL, RATES_URL, URL_WITHOUT_KEY } from "./support/app";
 import { startFakeOpenRouter } from "./support/fake-openrouter";
 import { startFakePush } from "./support/fake-push";
+import { startFakeRates } from "./support/fake-rates";
 
 const OUTPUT = join(ROOT, "e2e/.output");
 const SERVER_LOG = join(OUTPUT, "server.log");
@@ -39,8 +40,8 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 async function checkSchema(stack: LocalStack) {
   const ask = (path: string, method = "GET") =>
     fetch(`${stack.apiUrl}/rest/v1/${path}`, { method, headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` } }).catch(() => null);
-  // The table that came last, and the one with the scans.
-  if (!(await ask("upi_ids?limit=1"))?.ok || !(await ask("scans?count=gt.0", "DELETE"))?.ok)
+  // The column that came last, and the table with the scans.
+  if (!(await ask("expenses?select=rate&limit=1"))?.ok || !(await ask("scans?count=gt.0", "DELETE"))?.ok)
     throw new SetupError(
       "The local database isn't ready or doesn't have the current schema. Try `bun run db:stop`, `bun run db:start`, then `bun run db:reset` (this deletes local data).",
     );
@@ -110,7 +111,8 @@ await main(async () => {
 
   const push = startFakePush();
   const openRouter = startFakeOpenRouter();
-  // New ones each time. The app only sends to PUSH_TEST_ORIGIN and OPENROUTER_TEST_ORIGIN while its database is local, see src/lib/server/test-origin.ts.
+  const rates = startFakeRates();
+  // New ones each time. The app only uses the …_TEST_ORIGIN ones while its database is local, see src/lib/server/test-origin.ts.
   const { publicKey, privateKey } = generateVAPIDKeys();
   const env = {
     ...appEnv(stack),
@@ -119,6 +121,7 @@ await main(async () => {
     VAPID_SUBJECT: "mailto:nobody@example.com",
     PUSH_TEST_ORIGIN: PUSH_URL,
     OPENROUTER_TEST_ORIGIN: OPENROUTER_URL,
+    RATES_TEST_ORIGIN: RATES_URL,
   };
   await buildApp(env);
   const starting = await Promise.allSettled([
@@ -149,7 +152,7 @@ await main(async () => {
   } finally {
     for (const server of servers) server.kill();
     await Promise.all(servers.map((server) => server.exited));
-    await Promise.all([push.stop(true), openRouter.stop(true)]);
+    await Promise.all([push.stop(true), openRouter.stop(true), rates.stop(true)]);
   }
   if (failed.length) console.log(`What the app printed: ${keepLog()}`);
   return failed.length ? 1 : 0;

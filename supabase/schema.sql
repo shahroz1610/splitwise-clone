@@ -153,6 +153,23 @@ create table if not exists expenses (
   tax_cents bigint not null default 0 check (tax_cents >= 0),
   tip_cents bigint not null default 0 check (tip_cents >= 0),
   discount_cents bigint not null default 0 check (discount_cents >= 0),
+  -- What it was paid in, if that isn't the group's currency, and how much, in the smallest unit of that one: see currency_decimals. All other amounts here
+  -- are in the group's currency, and nothing that adds up amounts looks at this.
+  original_currency text check (original_currency ~ '^[A-Z]{3}$'),
+  original_amount bigint check (original_amount > 0),
+  -- What one of it was in the group's currency. check_original makes sure that amount_cents is what the two come to. It never changes by itself.
+  rate numeric check (rate > 0 and rate <= 1000000 and scale(rate) <= 14),
+  -- The day the rate is of, if it was looked up. Null if someone typed it.
+  rate_date date,
+  -- What tax_cents, tip_cents and discount_cents are on the bill itself.
+  original_tax_amount bigint check (original_tax_amount >= 0),
+  original_tip_amount bigint check (original_tip_amount >= 0),
+  original_discount_amount bigint check (original_discount_amount >= 0),
+  constraint expenses_original_check check (
+    num_nonnulls(original_currency, original_amount, rate) = case when original_currency is null then 0 else 3 end
+    and (rate_date is null or original_currency is not null)
+    and num_nonnulls(original_tax_amount, original_tip_amount, original_discount_amount) = case when original_currency is not null and split_type = 'itemized' then 3 else 0 end
+  ),
   constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id),
   constraint expenses_schedule_fkey foreign key (group_id, schedule_id) references schedules (group_id, id),
   constraint expenses_occurrence_check check ((schedule_id is null) = (occurrence_date is null)),
@@ -169,6 +186,8 @@ create table if not exists expense_payers (
   expense_id uuid not null,
   member_id uuid not null,
   paid_cents bigint not null check (paid_cents > 0),
+  -- The same in the currency they paid in, if the expense has one of its own.
+  original_amount bigint check (original_amount > 0),
   primary key (expense_id, member_id),
   constraint expense_payers_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id) on delete cascade,
   constraint expense_payers_member_fkey foreign key (group_id, member_id) references members (group_id, id)
@@ -180,6 +199,8 @@ create table if not exists expense_splits (
   share_cents bigint not null check (share_cents >= 0),
   -- What the user typed (exact amount, percent or share count) so the form can be re-opened for editing.
   input_value numeric,
+  -- For an exact split of an expense that has a currency of its own: what was typed in that one.
+  original_amount bigint check (original_amount >= 0),
   primary key (expense_id, member_id)
 );
 
@@ -194,7 +215,11 @@ create table if not exists expense_items (
   -- The order they're listed in. Also what limits an expense to 100.
   position smallint not null check (position between 1 and 100),
   name text not null check (char_length(name) between 1 and 100),
-  amount_cents bigint not null check (amount_cents > 0),
+  amount_cents bigint not null,
+  -- What it says on the bill, if the expense has a currency of its own.
+  original_amount bigint check (original_amount > 0),
+  -- Something cheap can come to nothing in another currency.
+  constraint expense_items_amount_cents_check check (amount_cents > 0 or (amount_cents = 0 and original_amount is not null)),
   constraint expense_items_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id) on delete cascade,
   -- Checked once all of them are in their new places. Its index is also the one for the foreign key.
   constraint expense_items_position_key unique (group_id, expense_id, position) deferrable,
@@ -715,9 +740,93 @@ begin
 end;
 $$;
 
+-- How many decimals amounts in a currency have, by ISO 4217. The same as decimalsOf in src/lib/currency.ts. Only for what an expense was paid in: what a group
+-- counts in is always in hundredths.
+create or replace function currency_decimals(p_currency text)
+returns int
+language sql
+immutable
+as $$
+  select case
+    when p_currency in ('BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF') then 0
+    when p_currency in ('BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND') then 3
+    else 2
+  end;
+$$;
+
+-- What an amount in another currency comes to in the group's, in hundredths. The same rule as `convert` in src/lib/currency.ts: exact, and rounded once, half up,
+-- to the smallest unit of the group's currency. For yen that's a whole one.
+create or replace function converted_cents(p_amount bigint, p_currency text, p_rate numeric, p_to text)
+returns numeric
+language sql
+immutable
+as $$
+  select case currency_decimals(p_to) when 0 then round(exact.cents * 0.01) * 100 else round(exact.cents) end
+    from (select p_amount * p_rate * case currency_decimals(p_currency) when 0 then 100 when 3 then 0.1 else 1 end as cents) as exact;
+$$;
+
+-- Keep a group in its currency until this is saved, for a rate that leads to it. Fails if it has another one by now. Goes before every other lock but the one
+-- on the group itself, as in import_splitwise.
+create or replace function lock_currency(p_group_id uuid, p_currency text)
+returns void
+language plpgsql
+as $$
+begin
+  perform 1 from groups where id = p_group_id and currency = p_currency for share;
+  if not found then
+    raise exception 'The group''s currency is not % any more', p_currency using errcode = 'RATE1';
+  end if;
+end;
+$$;
+
+-- An amount that was converted is what the original one comes to at the rate it was saved with, whatever saves it.
+create or replace function check_original()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_currency text;
+begin
+  select currency into v_currency from groups where id = new.group_id for share;
+  if new.original_currency = v_currency then
+    raise exception 'An expense in the group''s currency has nothing to convert';
+  end if;
+  if new.amount_cents <> converted_cents(new.original_amount, new.original_currency, new.rate, v_currency) then
+    raise exception 'The amount (%) is not what the original one (% %) comes to at %', new.amount_cents, new.original_amount, new.original_currency, new.rate;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists check_original on expenses;
+create trigger check_original before insert or update of group_id, amount_cents, original_currency, original_amount, rate on expenses
+  for each row when (new.original_currency is not null) execute function check_original();
+
+-- Another currency for the group would make the rates of its expenses wrong, also of the deleted ones, which can be restored.
+create or replace function keep_currency()
+returns trigger
+language plpgsql
+as $$
+begin
+  if exists (select 1 from expenses where group_id = new.id and original_currency is not null) then
+    raise exception 'This group has expenses that were paid in another currency, with a rate into %. So its currency can''t be changed.', old.currency
+      using errcode = 'RATE2';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists keep_currency on groups;
+create trigger keep_currency before update of currency on groups
+  for each row when (new.currency <> old.currency) execute function keep_currency();
+
 -- Create or update an expense together with its payers, splits and items (and its activity entry) in one transaction.
 -- Everything is scoped to p_group_id: an expense that's deleted or in another group is "not found", and splits may only
 -- name members of the same group (payers and the people on items are covered by composite foreign keys).
+-- p_original is for one that was paid in another currency: {"currency": "THB", "to": "INR", "amount": 100000, "rate": "2.7261", "rate_date": "2026-12-24"}, where
+-- "to" is the group's currency. Then what's in p_payers, p_splits (if it's exact) and the items of p_bill has an "original_amount" too, and p_bill an
+-- "original_tax_amount", "original_tip_amount" and "original_discount_amount". Without it nothing of that is kept, even if it was there before. App versions
+-- that don't know about it don't send it, so it's never left standing next to amounts they changed.
 -- p_bill is for one that's split by item, and has to be there for those: {"items": [{"id": "…", "name": "…", "amount_cents": 1, "member_ids": ["…"]}, …],
 -- "tax_cents": 0, "tip_cents": 0, "discount_cents": 0}. Anything else has no items, also if it had some before. App versions that don't know about
 -- them don't send it, so what they change never keeps items that no longer match.
@@ -737,7 +846,8 @@ create or replace function save_expense(
   p_activity_message text default null,
   p_actor_name text default null,
   p_activity_amount_cents bigint default null,
-  p_bill jsonb default null
+  p_bill jsonb default null,
+  p_original jsonb default null
 ) returns uuid
 language plpgsql
 as $$
@@ -748,9 +858,14 @@ declare
   v_tip bigint := coalesce((p_bill ->> 'tip_cents')::bigint, 0);
   v_discount bigint := coalesce((p_bill ->> 'discount_cents')::bigint, 0);
   v_kept uuid[];
+  v_original bigint := (p_original ->> 'amount')::bigint;
+  v_original_bill jsonb := case when p_original is not null then p_bill end;
 begin
   if (p_split_type = 'itemized') <> (p_bill is not null) then
     raise exception 'Items have to come with an expense that''s split by item, and only with one';
+  end if;
+  if p_original is not null then
+    perform lock_currency(p_group_id, p_original ->> 'to');
   end if;
 
   -- The category may have been removed while someone was filling in the form. Its other expenses went to 'general', so this
@@ -761,8 +876,11 @@ begin
   end if;
 
   if p_id is null then
-    insert into expenses (group_id, kind, description, amount_cents, category, split_type, expense_date, notes, tax_cents, tip_cents, discount_cents)
-    values (p_group_id, p_kind, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes, v_tax, v_tip, v_discount)
+    insert into expenses (group_id, kind, description, amount_cents, category, split_type, expense_date, notes, tax_cents, tip_cents, discount_cents,
+                          original_currency, original_amount, rate, rate_date, original_tax_amount, original_tip_amount, original_discount_amount)
+    values (p_group_id, p_kind, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes, v_tax, v_tip, v_discount,
+            p_original ->> 'currency', v_original, trim_scale((p_original ->> 'rate')::numeric), (p_original ->> 'rate_date')::date,
+            (v_original_bill ->> 'original_tax_amount')::bigint, (v_original_bill ->> 'original_tip_amount')::bigint, (v_original_bill ->> 'original_discount_amount')::bigint)
     returning id into v_id;
   else
     update expenses
@@ -776,6 +894,13 @@ begin
            tax_cents = v_tax,
            tip_cents = v_tip,
            discount_cents = v_discount,
+           original_currency = p_original ->> 'currency',
+           original_amount = v_original,
+           rate = trim_scale((p_original ->> 'rate')::numeric),
+           rate_date = (p_original ->> 'rate_date')::date,
+           original_tax_amount = (v_original_bill ->> 'original_tax_amount')::bigint,
+           original_tip_amount = (v_original_bill ->> 'original_tip_amount')::bigint,
+           original_discount_amount = (v_original_bill ->> 'original_discount_amount')::bigint,
            updated_at = now()
      where id = p_id
        and group_id = p_group_id
@@ -793,8 +918,8 @@ begin
     delete from expense_item_people where item_id = any (v_kept);
   end if;
 
-  insert into expense_payers (group_id, expense_id, member_id, paid_cents)
-  select p_group_id, v_id, (p ->> 'member_id')::uuid, (p ->> 'paid_cents')::bigint
+  insert into expense_payers (group_id, expense_id, member_id, paid_cents, original_amount)
+  select p_group_id, v_id, (p ->> 'member_id')::uuid, (p ->> 'paid_cents')::bigint, case when p_original is not null then (p ->> 'original_amount')::bigint end
     from jsonb_array_elements(p_payers) as p;
 
   select coalesce(sum(paid_cents), 0) into v_total from expense_payers where expense_id = v_id;
@@ -802,11 +927,12 @@ begin
     raise exception 'Payers (%) do not add up to the total (%)', v_total, p_amount_cents;
   end if;
 
-  insert into expense_splits (expense_id, member_id, share_cents, input_value)
+  insert into expense_splits (expense_id, member_id, share_cents, input_value, original_amount)
   select v_id,
          (s ->> 'member_id')::uuid,
          (s ->> 'share_cents')::bigint,
-         nullif(s ->> 'input_value', '')::numeric
+         nullif(s ->> 'input_value', '')::numeric,
+         case when p_original is not null and p_split_type = 'exact' then (s ->> 'original_amount')::bigint end
     from jsonb_array_elements(p_splits) as s;
 
   if exists (
@@ -826,12 +952,13 @@ begin
   if p_bill is not null then
     with given as (
       select case when (n ->> 'id')::uuid = any (v_kept) then (n ->> 'id')::uuid else gen_random_uuid() end as id,
-             place, n ->> 'name' as name, (n ->> 'amount_cents')::bigint as amount_cents, n -> 'member_ids' as people
+             place, n ->> 'name' as name, (n ->> 'amount_cents')::bigint as amount_cents, n -> 'member_ids' as people,
+             case when p_original is not null then (n ->> 'original_amount')::bigint end as original_amount
         from jsonb_array_elements(p_bill -> 'items') with ordinality as listed (n, place)
     ), saved as (
-      insert into expense_items (id, group_id, expense_id, position, name, amount_cents)
-      select id, p_group_id, v_id, place, name, amount_cents from given
-      on conflict (id) do update set position = excluded.position, name = excluded.name, amount_cents = excluded.amount_cents
+      insert into expense_items (id, group_id, expense_id, position, name, amount_cents, original_amount)
+      select id, p_group_id, v_id, place, name, amount_cents, original_amount from given
+      on conflict (id) do update set position = excluded.position, name = excluded.name, amount_cents = excluded.amount_cents, original_amount = excluded.original_amount
     )
     insert into expense_item_people (group_id, item_id, member_id)
     select p_group_id, given.id, person::uuid from given, jsonb_array_elements_text(given.people) as person;
@@ -849,6 +976,23 @@ begin
        <> array(select member_id from expense_splits where expense_id = v_id order by 1) then
       raise exception 'The splits are not between the people on the items';
     end if;
+  end if;
+
+  if p_original is not null and exists (
+    -- What was entered in the other currency comes to the original amount, and each part of it was converted like that, give or take the leftover cents.
+    with parts as (
+      select 'payers' as list, paid_cents as cents, original_amount as original, 1 as sign from expense_payers where expense_id = v_id
+      union all select 'splits', share_cents, original_amount, 1 from expense_splits where expense_id = v_id and p_split_type = 'exact'
+      union all select 'bill', amount_cents, original_amount, 1 from expense_items where group_id = p_group_id and expense_id = v_id
+      union all select 'bill', v_tax, (p_bill ->> 'original_tax_amount')::bigint, 1 where p_bill is not null
+      union all select 'bill', v_tip, (p_bill ->> 'original_tip_amount')::bigint, 1 where p_bill is not null
+      union all select 'bill', v_discount, (p_bill ->> 'original_discount_amount')::bigint, -1 where p_bill is not null
+    )
+    select 1 from parts group by list
+    having sum(original * sign) is distinct from v_original
+        or bool_or(original is null or abs(cents::numeric * v_original - original::numeric * p_amount_cents) >= 2 * v_original::numeric)
+  ) then
+    raise exception 'The parts in % do not fit the total or the converted parts', p_original ->> 'currency';
   end if;
 
   if p_activity_kind is not null then
@@ -1156,20 +1300,25 @@ as $$
 $$;
 
 -- What's on the bill of an expense, for when someone opens it: its items in order, who's on each, and the tax, tip and discount. updated_at says which version
--- of the expense it belongs to. Null if the group doesn't have the expense, or it's deleted. One value, as for comment_counts.
+-- of the expense it belongs to. Only if it was paid in another currency there's an `original`: the same bill as it was entered. Null if the group doesn't have
+-- the expense, or it's deleted. One value, as for comment_counts.
 create or replace function expense_bill(p_group_id uuid, p_expense_id uuid)
 returns jsonb
 language sql
 stable
 as $$
   select jsonb_build_object(
-           'updated_at', e.updated_at, 'tax_cents', e.tax_cents, 'tip_cents', e.tip_cents, 'discount_cents', e.discount_cents,
-           'items', (select coalesce(jsonb_agg(jsonb_build_object(
-                              'id', i.id, 'name', i.name, 'amount_cents', i.amount_cents,
-                              'member_ids', (select coalesce(jsonb_agg(p.member_id order by p.member_id), '[]') from expense_item_people p where p.item_id = i.id)
-                            ) order by i.position), '[]')
-                       from expense_items i where i.group_id = p_group_id and i.expense_id = e.id))
+           'updated_at', e.updated_at, 'tax_cents', e.tax_cents, 'tip_cents', e.tip_cents, 'discount_cents', e.discount_cents, 'items', i.items)
+         || case when e.original_tax_amount is null then '{}' else jsonb_build_object('original', jsonb_build_object(
+              'tax_cents', e.original_tax_amount, 'tip_cents', e.original_tip_amount, 'discount_cents', e.original_discount_amount, 'items', i.originals)) end
     from expenses e
+    cross join lateral (
+      select coalesce(jsonb_agg(item || jsonb_build_object('amount_cents', amount_cents) order by position), '[]') as items,
+             jsonb_agg(item || jsonb_build_object('amount_cents', original_amount) order by position) as originals
+        from (select position, amount_cents, original_amount, jsonb_build_object(
+                       'id', id, 'name', name,
+                       'member_ids', (select coalesce(jsonb_agg(p.member_id order by p.member_id), '[]') from expense_item_people p where p.item_id = expense_items.id)) as item
+                from expense_items where group_id = p_group_id and expense_id = e.id) as listed) as i
    where e.group_id = p_group_id and e.id = p_expense_id and e.deleted_at is null;
 $$;
 
@@ -1789,7 +1938,8 @@ drop trigger if exists lock_pickers_first on expenses;
 create trigger lock_pickers_first before update on expenses
   for each row execute function lock_pickers_first();
 
--- With another name and another amount it's most likely another item, so nobody picked that one. With only one of them changed it was corrected.
+-- With another name and another amount it's most likely another item, so nobody picked that one. With only one of them changed it was corrected. If it was paid
+-- in another currency, the amount is the one on the bill: another rate changes what all of them come to.
 create or replace function drop_item_picks()
 returns trigger
 language plpgsql
@@ -1802,7 +1952,8 @@ $$;
 
 drop trigger if exists drop_item_picks on expense_items;
 create trigger drop_item_picks after update on expense_items
-  for each row when (new.name <> old.name and new.amount_cents <> old.amount_cents) execute function drop_item_picks();
+  for each row when (new.name <> old.name and coalesce(new.original_amount, new.amount_cents) <> coalesce(old.original_amount, old.amount_cents))
+  execute function drop_item_picks();
 
 -- A link ends with what it's about, whatever changes that.
 create or replace function end_pick_link()
@@ -1819,7 +1970,8 @@ drop trigger if exists end_pick_link on expenses;
 create trigger end_pick_link after update on expenses
   for each row when (new.deleted_at is not null or new.split_type <> 'itemized') execute function end_pick_link();
 
--- What people with a link see of an expense, or null if it's deleted or not split by item. Not who's on the items now.
+-- What people with a link see of an expense, or null if it's deleted or not split by item. Not who's on the items now. Only if it was paid in another
+-- currency there's an `original`: the amounts as they're printed, those of the items by their ids.
 create or replace function shared_bill(p_group_id uuid, p_expense_id uuid)
 returns jsonb
 language sql
@@ -1830,6 +1982,10 @@ as $$
            'tax_cents', e.tax_cents, 'tip_cents', e.tip_cents, 'discount_cents', e.discount_cents,
            'items', (select jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'amount_cents', i.amount_cents) order by i.position)
                        from expense_items i where i.group_id = p_group_id and i.expense_id = e.id))
+         || case when e.original_currency is null then '{}' else jsonb_build_object('original', jsonb_build_object(
+              'currency', e.original_currency, 'amount', e.original_amount,
+              'tax_cents', e.original_tax_amount, 'tip_cents', e.original_tip_amount, 'discount_cents', e.original_discount_amount,
+              'items', (select jsonb_object_agg(i.id, i.original_amount) from expense_items i where i.group_id = p_group_id and i.expense_id = e.id))) end
     from expenses e join groups g on g.id = e.group_id
    where e.group_id = p_group_id and e.id = p_expense_id and e.deleted_at is null and e.split_type = 'itemized';
 $$;
@@ -2010,7 +2166,8 @@ create or replace function save_picked_expense(
   p_activity_message text,
   p_actor_name text,
   p_activity_amount_cents bigint,
-  p_bill jsonb
+  p_bill jsonb,
+  p_original jsonb default null
 ) returns jsonb
 language plpgsql
 as $$
@@ -2019,7 +2176,10 @@ declare
   v_updated_at text;
   v_people text;
 begin
-  -- In the order of save_expense, which locks the category before the expense.
+  -- In the order of save_expense, which locks the category before the expense, and the currency before that.
+  if p_original is not null then
+    perform lock_currency(p_group_id, p_original ->> 'to');
+  end if;
   perform 1 from categories where group_id = p_group_id and id = p_category for key share;
   -- As JSON has it, which is how the form got it.
   select to_jsonb(updated_at) #>> '{}' into v_updated_at from expenses where group_id = p_group_id and id = p_id and deleted_at is null for no key update;
@@ -2037,7 +2197,7 @@ begin
     from members m where m.group_id = p_group_id and m.id::text in (select jsonb_object_keys(picks_by_person(p_group_id, p_id)));
 
   perform save_expense(p_group_id, p_id, p_kind, p_description, p_amount_cents, p_payers, p_category, p_split_type, p_expense_date, p_notes, p_splits,
-                       p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents, p_bill);
+                       p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents, p_bill, p_original);
   delete from pick_links where group_id = p_group_id and expense_id = p_id;
   -- Not found if it's split another way after all: then the link has ended already, without being used.
   if found then
@@ -2098,13 +2258,13 @@ as $$
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
+revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
 revoke execute on function expense_sign(text) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function my_groups(uuid) from public, anon, authenticated;
 revoke execute on function group_by_invite(text) from public, anon, authenticated;
 revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
-grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) to service_role;
+grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;
 grant execute on function expense_sign(text) to service_role;
 grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
 grant execute on function my_groups(uuid) to service_role;
@@ -2189,7 +2349,7 @@ revoke execute on function save_picks(text, uuid, uuid[], text, uuid[]) from pub
 revoke execute on function expense_picks(uuid, uuid) from public, anon, authenticated;
 revoke execute on function make_pick_link(uuid, uuid, uuid, text, boolean) from public, anon, authenticated;
 revoke execute on function remove_pick_link(uuid, uuid, text) from public, anon, authenticated;
-revoke execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
+revoke execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function lock_pickers(uuid, uuid) to service_role;
 grant execute on function lock_pickers_first() to service_role;
 grant execute on function drop_item_picks() to service_role;
@@ -2201,7 +2361,7 @@ grant execute on function save_picks(text, uuid, uuid[], text, uuid[]) to servic
 grant execute on function expense_picks(uuid, uuid) to service_role;
 grant execute on function make_pick_link(uuid, uuid, uuid, text, boolean) to service_role;
 grant execute on function remove_pick_link(uuid, uuid, text) to service_role;
-grant execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) to service_role;
+grant execute on function save_picked_expense(text, text, uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;
 revoke execute on function expense_debts(uuid) from public, anon, authenticated;
 revoke execute on function part_room(uuid, uuid, uuid) from public, anon, authenticated;
 revoke execute on function lock_expenses(uuid, uuid[]) from public, anon, authenticated;
@@ -2226,3 +2386,13 @@ revoke execute on function member_upi_id(uuid, uuid) from public, anon, authenti
 grant execute on function note_link() to service_role;
 grant execute on function save_upi_id(uuid, uuid, text) to service_role;
 grant execute on function member_upi_id(uuid, uuid) to service_role;
+revoke execute on function currency_decimals(text) from public, anon, authenticated;
+revoke execute on function converted_cents(bigint, text, numeric, text) from public, anon, authenticated;
+revoke execute on function lock_currency(uuid, text) from public, anon, authenticated;
+revoke execute on function check_original() from public, anon, authenticated;
+revoke execute on function keep_currency() from public, anon, authenticated;
+grant execute on function currency_decimals(text) to service_role;
+grant execute on function converted_cents(bigint, text, numeric, text) to service_role;
+grant execute on function lock_currency(uuid, text) to service_role;
+grant execute on function check_original() to service_role;
+grant execute on function keep_currency() to service_role;

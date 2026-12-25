@@ -3,6 +3,7 @@
 import { Check } from "lucide-react";
 import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useRef } from "react";
 import { readAmount } from "@/lib/calculator";
+import { convertParts, type Unit, unitOf } from "@/lib/currency";
 import { parseDecimal } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { computeSplits, splitRemaining } from "@/lib/splits";
@@ -25,14 +26,14 @@ export interface SplitDraft {
   bill: BillDraft;
 }
 
-/** Open a split that was saved earlier, with its bill if it's by item. */
-export function draftSplit(type: SplitType, entries: { member_id: string; value: number | null }[], bill?: Bill): SplitDraft {
+/** Open a split that was saved earlier, with its bill if it's by item. `unit` is what that is in, if it isn't the group's currency. */
+export function draftSplit(type: SplitType, entries: { member_id: string; value: number | null }[], bill?: Bill, unit?: Unit): SplitDraft {
   return {
     type,
     selected: new Set(entries.map((e) => e.member_id)),
     values: type === "equal" ? {} : Object.fromEntries(entries.map((e) => [e.member_id, e.value == null ? "" : String(e.value)])),
     kept: {},
-    bill: draftBill(bill),
+    bill: draftBill(bill, unit),
   };
 }
 
@@ -60,16 +61,16 @@ const SPLIT_TABS: { id: SplitType; label: string; hint: string }[] = [
 ];
 
 /** What someone typed next to a person: 0 when blank, NaN when it isn't a number (or, for money, not a clear one). */
-function entryValue(text: string | undefined, type: SplitType) {
+function entryValue(text: string | undefined, type: SplitType, decimals: number) {
   if (!text?.trim()) return 0;
-  return type === "exact" ? readAmount(text).cents / 100 : parseDecimal(text);
+  return type === "exact" ? readAmount(text, decimals).cents / 10 ** decimals : parseDecimal(text);
 }
 
-/** Who takes part, and with what. */
-export function draftEntries({ type, selected, values }: SplitDraft, people: Member[]) {
+/** Who takes part, and with what. Exact amounts are in a currency with this many decimals. */
+export function draftEntries({ type, selected, values }: SplitDraft, people: Member[], decimals = 2) {
   if (type === "equal") return people.filter((p) => selected.has(p.id)).map((p) => ({ member_id: p.id, value: 0 }));
   // Only blank or zero leaves someone out. Unreadable text stays in as NaN, which computeSplits reports.
-  return people.map((p) => ({ member_id: p.id, value: entryValue(values[p.id], type) })).filter((e) => e.value !== 0);
+  return people.map((p) => ({ member_id: p.id, value: entryValue(values[p.id], type, decimals) })).filter((e) => e.value !== 0);
 }
 
 /** What's typed next to people, without the blank fields. Undefined if that's nothing. */
@@ -88,8 +89,8 @@ export function allValues({ type, values, kept }: SplitDraft) {
 }
 
 /** What to say about the first exact amount that can't be used, if there's more to say than that. */
-export function unclearEntry({ type, values }: SplitDraft, people: Member[]) {
-  return type === "exact" ? people.map((p) => readAmount(values[p.id] ?? "").error).find(Boolean) : undefined;
+export function unclearEntry({ type, values }: SplitDraft, people: Member[], decimals: number) {
+  return type === "exact" ? people.map((p) => readAmount(values[p.id] ?? "", decimals).error).find(Boolean) : undefined;
 }
 
 /** How to split, and between whom. Without `amountCents` there's no money yet: no exact amounts, no items, and no preview. */
@@ -98,6 +99,7 @@ export function SplitEditor({
   draft,
   onChange,
   amountCents,
+  paid,
   income = false,
   byItem,
 }: {
@@ -106,6 +108,8 @@ export function SplitEditor({
   onChange: Dispatch<SetStateAction<SplitDraft>>;
   /** NaN while the amount can't be read. */
   amountCents?: number;
+  /** The amount as it was paid, if that was in another currency than the group's. Exact amounts and items are in that one too. */
+  paid?: { amount: number; unit: Unit };
   /** Whether it's money that came back, which people get rather than owe. */
   income?: boolean;
   /** For splitting by item, which isn't offered without it. */
@@ -124,10 +128,20 @@ export function SplitEditor({
   const tabs = SPLIT_TABS.filter((t) => (t.id === "itemized" ? byItem && !byItem.refused : t.id !== "exact" || amountCents !== undefined));
   const { type: splitType, selected, values } = draft;
   const total = amountCents ?? NaN;
+  const unit = paid?.unit ?? unitOf(currency, currency);
+  const { decimals } = unit;
+  /** What exact amounts have to add up to. */
+  const exactTotal = paid ? paid.amount : total;
   const unused = splitType === "itemized" ? [] : onBill(draft.bill);
-  const entries = draftEntries(draft, people);
-  const preview = total > 0 ? computeSplits(total, splitType, entries) : null;
-  const shareOf = (id: string) => (preview?.ok ? preview.shares.find((s) => s.member_id === id)?.share_cents : undefined);
+  const entries = draftEntries(draft, people, decimals);
+  const shareOf = (() => {
+    const isExact = splitType === "exact";
+    const amount = isExact ? exactTotal : total;
+    const preview = total > 0 && amount > 0 ? computeSplits(amount, splitType, entries, isExact ? decimals : 2) : null;
+    if (!preview?.ok) return new Map<string, number>();
+    const cents = paid && isExact ? convertParts(total, preview.shares, (s) => s.share_cents) : preview.shares.map((s) => s.share_cents);
+    return new Map(preview.shares.map((s, i) => [s.member_id, cents[i]]));
+  })();
 
   const changeBill = useCallback((change: (d: BillDraft) => BillDraft) => onChange((d) => ({ ...d, bill: change(d.bill) })), [onChange]);
 
@@ -141,9 +155,9 @@ export function SplitEditor({
   const remaining = (() => {
     const sum = entries.reduce((a, e) => a + e.value, 0);
     if (Number.isNaN(sum)) return null;
-    if (splitType === "exact" && total > 0) {
-      const left = total - Math.round(sum * 100);
-      return left === 0 ? null : `${fmt(Math.abs(left))} ${left > 0 ? "left" : "over"}`;
+    if (splitType === "exact" && exactTotal > 0) {
+      const left = exactTotal - Math.round(sum * 10 ** decimals);
+      return left === 0 ? null : `${unit.fmt(Math.abs(left))} ${left > 0 ? "left" : "over"}`;
     }
     if (splitType === "percent") {
       const left = Math.round((100 - sum) * 100) / 100;
@@ -180,8 +194,8 @@ export function SplitEditor({
         <>
           <ul className="divide-y divide-border rounded-lg border border-border">
             {people.map((p) => {
-              const share = shareOf(p.id);
-              const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType);
+              const share = shareOf.get(p.id);
+              const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType, decimals);
               const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
               const field = {
                 value: values[p.id] ?? "",
@@ -190,9 +204,9 @@ export function SplitEditor({
                 "aria-invalid": Number.isNaN(value),
               };
               const setValue = (text: string) => onChange((d) => ({ ...d, values: { ...d.values, [p.id]: text } }));
-              const unit = (
+              const suffix = (
                 <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
-                  {splitType === "percent" ? "%" : splitType === "shares" ? "sh" : currency}
+                  {splitType === "percent" ? "%" : splitType === "shares" ? "sh" : unit.currency}
                 </span>
               );
               return (
@@ -224,11 +238,11 @@ export function SplitEditor({
                       <Avatar member={p} size={26} />
                       <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{personName(p)}</span>
                       {splitType === "exact" ? (
-                        <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={fmt} suffix={unit} wrapperClassName="w-32 shrink-0" />
+                        <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={unit.fmt} decimals={decimals} suffix={suffix} wrapperClassName="w-32 shrink-0" />
                       ) : (
                         <div className="relative w-24 shrink-0">
                           <Input {...field} inputMode="decimal" onChange={(e) => setValue(e.target.value)} aria-label={`${p.name} ${splitType}`} />
-                          {unit}
+                          {suffix}
                         </div>
                       )}
                     </>
@@ -245,11 +259,12 @@ export function SplitEditor({
           {(splitType === "exact" || splitType === "percent") && (
             <ShareRest
               type={splitType}
-              total={total}
+              total={exactTotal}
+              unit={unit}
               // Chosen people are the ones ticked under "Equally", plus anyone who has something next to them.
               entries={people
                 .filter((p) => selected.has(p.id) || values[p.id]?.trim())
-                .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType) : null }))}
+                .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType, decimals) : null }))}
               onShare={(shared) => onChange((d) => ({ ...d, values: { ...d.values, ...shared } }))}
             />
           )}
@@ -263,7 +278,7 @@ export function SplitEditor({
       ) : byItem?.refused ? (
         <ErrorText>{byItem.refused} Choose another way to split it. Until you close this, what you entered stays here in case you change it back.</ErrorText>
       ) : (
-        <BillEditor people={people} draft={draft.bill} onChange={changeBill} notice={byItem?.notice} />
+        <BillEditor people={people} draft={draft.bill} onChange={changeBill} notice={byItem?.notice} unit={unit} converted={paid && total} />
       )}
     </div>
   );
@@ -273,29 +288,32 @@ export function SplitEditor({
 export function ShareRest({
   type,
   total,
+  unit,
   entries,
   onShare,
 }: {
   type: "exact" | "percent";
-  /** The whole amount in cents, NaN while it can't be read. */
+  /** The whole amount in `unit`, NaN while it can't be read. */
   total: number;
+  unit: Unit;
   entries: Parameters<typeof splitRemaining>[2];
   /** Gets the new text of the fields that change. */
   onShare: (shared: Record<string, string>) => void;
 }) {
-  const { member, fmt } = useGroup();
+  const { member } = useGroup();
+  const { fmt, decimals } = unit;
   const area = useRef<HTMLDivElement>(null);
-  const rest = splitRemaining(type, total, entries);
+  const rest = splitRemaining(type, total, entries, decimals);
   const allShared = rest.ok && rest.left === 0;
 
   function share(to: Map<string, number>) {
-    onShare(Object.fromEntries([...to].map(([id, value]) => [id, type === "exact" ? value.toFixed(2) : String(value)])));
+    onShare(Object.fromEntries([...to].map(([id, value]) => [id, type === "exact" ? value.toFixed(decimals) : String(value)])));
     // The button disappears now that nothing is left. This keeps keyboards and screen readers in the same place.
     area.current?.focus();
   }
 
   function label(left: number, to: string[]) {
-    const amount = type === "exact" ? fmt(Math.round(left * 100)) : `${left}%`;
+    const amount = type === "exact" ? fmt(Math.round(left * 10 ** decimals)) : `${left}%`;
     return to.length === 1 ? `Give the remaining ${amount} to ${member(to[0])?.name}` : `Split the remaining ${amount} between ${to.length} people`;
   }
 

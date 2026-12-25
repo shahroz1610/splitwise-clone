@@ -1,11 +1,12 @@
 import "server-only";
 import { billTotal, splitBill } from "../bill";
 import { GENERAL } from "../categories";
+import { amountToInput, convert, convertBill, convertParts, decimalsOf, formatOriginal, originalError } from "../currency";
 import { formatMoney } from "../money";
 import { joinNames } from "../names";
 import { computeSplits, payersError } from "../splits";
 import { oneLine } from "../text";
-import type { Bill, Expense, ExpenseKind, ExpensePayer, Member, SavedBill, SplitType } from "../types";
+import type { Bill, Expense, ExpenseKind, ExpensePayer, ExpenseSplit, Member, Original, SavedBill, SplitType } from "../types";
 import type { Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, str } from "./http";
@@ -53,18 +54,52 @@ function readBill(body: unknown): Bill {
   };
 }
 
-/** For the activity log, like "“Dinner” — €30.00" or "money back “Deposit” — €500.00". */
-export function describeExpense({ kind, description, amount_cents }: Pick<Expense, "kind" | "description" | "amount_cents">, currency: string) {
-  return `${kind === "income" ? "money back " : ""}“${description}” — ${formatMoney(amount_cents, currency)}`;
+/** What an expense was paid in, from a request body, if that isn't the group's currency `own`. */
+function readOriginal(value: unknown, own: string): Original | null {
+  if (value == null) return null;
+  const { currency, to, amount, rate, rate_date } = value as Record<string, unknown>;
+  if (to !== own) throw currencyChanged(own);
+  const original = {
+    currency: String(currency ?? ""),
+    amount: typeof amount === "number" ? amount : NaN,
+    rate: typeof rate === "string" ? rate : "",
+    rate_date: rate_date == null ? null : date(rate_date, "Day of the exchange rate"),
+  };
+  const wrong = originalError(original, own);
+  if (wrong) throw new HttpError(400, wrong);
+  return original;
 }
 
-/** Validate what an expense and one that repeats have in common, and compute the shares. */
-export function readExpense(body: Record<string, unknown>, members: Map<string, Member>) {
+const currencyChanged = (now?: string) =>
+  new HttpError(409, `The group's currency was changed${now ? ` to ${now}` : ""} since you opened this, so the exchange rate no longer fits. Open it again.`);
+
+/** What describeExpense needs of what an expense was paid in, as it's in the database. */
+export type OriginalColumns = { original_currency: string | null; original_amount: number | null };
+export const originalOf = (row: OriginalColumns) => (row.original_currency === null ? null : { currency: row.original_currency, amount: Number(row.original_amount) });
+
+/** For the activity log, like "“Dinner” — €30.00", "“Dinner” — ₹2,726.10 (THB 1,000.00)" or "money back “Deposit” — €500.00". */
+export function describeExpense(
+  { kind, description, amount_cents, original }: Pick<Expense, "kind" | "description" | "amount_cents"> & { original?: Pick<Original, "currency" | "amount"> | null },
+  currency: string,
+) {
+  return `${kind === "income" ? "money back " : ""}“${description}” — ${formatMoney(amount_cents, currency)}${original ? ` (${formatOriginal(original)})` : ""}`;
+}
+
+/**
+ * Validate what an expense and one that repeats have in common, and compute the shares. If it was paid in another currency than the group's `own`, what was
+ * entered in that one is checked first, and then everything is converted to add up to the converted total.
+ */
+export function readExpense(body: Record<string, unknown>, members: Map<string, Member>, own: string) {
   const kind = body.kind as ExpenseKind;
   if (kind !== "expense" && kind !== "income") throw new HttpError(400, "Choose between an expense and money back.");
   const description = str(body.description, "Description", { max: 120 });
   const amount = cents(body.amount_cents, "Amount");
-  const payers = readPayers(body.payers);
+  const original = readOriginal(body.original, own);
+  if (original && convert(original, own) !== amount)
+    throw new HttpError(400, `At that exchange rate ${formatOriginal(original)} is ${formatMoney(convert(original, own), own)}, not ${formatMoney(amount, own)}.`);
+  /** What everything that was entered has to add up to, and how many decimals that has. */
+  const [entered, decimals] = original ? [original.amount, decimalsOf(original.currency)] : [amount, 2];
+  let payers = readPayers(body.payers);
   // save_expense falls back to General too, for categories this group doesn't have (any more).
   const category = isCategoryId(body.category) ? body.category : GENERAL;
   const splitType = body.split_type as SplitType;
@@ -72,21 +107,42 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
   if (splitType === "itemized" && kind === "income") throw new HttpError(400, "Money back can't be split by item.");
   const notes = str(body.notes, "Notes", { max: 1000, optional: true, lines: true }) || null;
 
-  const bill = splitType === "itemized" ? readBill(body.bill) : null;
+  let bill = splitType === "itemized" ? readBill(body.bill) : null;
   const entries = bill ? bill.items.flatMap((i) => i.member_ids).map((member_id) => ({ member_id, value: 0 })) : readEntries(body.entries);
 
   for (const mid of [...payers, ...entries].map((x) => x.member_id)) {
     if (!members.has(mid)) throw new HttpError(400, "One of the selected people no longer exists.");
   }
 
-  const wrong = payersError(kind, amount, payers);
+  const wrong = payersError(kind, entered, payers, decimals);
   if (wrong) throw new HttpError(400, wrong);
-  const split = bill ? splitBill(bill) : computeSplits(amount, splitType, entries);
+  const split = bill ? splitBill(bill, amount) : splitType === "exact" ? computeSplits(entered, splitType, entries, decimals) : computeSplits(amount, splitType, entries);
   if (!split.ok) throw new HttpError(400, split.error);
-  if (bill && billTotal(bill) !== amount)
-    throw new HttpError(400, `The items, tax, tip and discount come to ${(billTotal(bill) / 100).toFixed(2)}, but the amount is ${(amount / 100).toFixed(2)}.`);
-  return { kind, description, amount, payers, category, splitType, notes, shares: split.shares, bill };
+  const text = (n: number) => (original ? amountToInput(n, original.currency) : (n / 100).toFixed(2));
+  if (bill && billTotal(bill) !== entered) throw new HttpError(400, `The items, tax, tip and discount come to ${text(billTotal(bill))}, but the amount is ${text(entered)}.`);
+  let shares: ExpenseSplit[] = split.shares;
+  if (original) {
+    const paid = convertParts(amount, payers, (p) => p.paid_cents);
+    if (paid.includes(0)) throw new HttpError(400, `What ${members.get(payers[paid.indexOf(0)].member_id)!.name} paid comes to nothing in ${own}. Leave them out.`);
+    payers = payers.map((p, i) => ({ member_id: p.member_id, paid_cents: paid[i], original_amount: p.paid_cents }));
+    if (splitType === "exact") {
+      const converted = convertParts(amount, shares, (s) => s.share_cents);
+      shares = shares.map((s, i) => ({ member_id: s.member_id, share_cents: converted[i], input_value: converted[i] / 100, original_amount: s.share_cents }));
+    }
+    if (bill) bill = withOriginals(convertBill(bill, original.amount, amount), bill);
+  }
+  return { kind, description, amount, original, payers, category, splitType, notes, shares, bill };
 }
+
+/** A converted bill together with the amounts that are on the real one, as save_expense takes it. */
+const withOriginals = (converted: Bill, original: Bill): Bill =>
+  ({
+    ...converted,
+    items: converted.items.map((item, i) => ({ ...item, original_amount: original.items[i].amount_cents })),
+    original_tax_amount: original.tax_cents,
+    original_tip_amount: original.tip_cents,
+    original_discount_amount: original.discount_cents,
+  }) as Bill;
 
 /** Which picks a form was filled in from, and for which version of the expense. */
 function readPicksUsed(v: unknown) {
@@ -101,7 +157,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const { group, member } = viewer;
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
   const { members, settings } = group;
-  const { kind, description, amount, payers, category, splitType, notes, shares, bill } = readExpense(body, members);
+  const { kind, description, amount, payers, category, splitType, notes, shares, bill, original } = readExpense(body, members, settings.currency);
   const expenseDate = date(body.expense_date, "Date");
   const before = id === null ? null : await peopleOnExpense(group.id, id);
 
@@ -118,10 +174,11 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     p_notes: notes,
     p_splits: shares,
     p_activity_kind: id ? "expense_updated" : "expense_added",
-    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount, original }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
     p_actor_name: member.name,
     p_activity_amount_cents: amount,
     p_bill: bill,
+    p_original: original && { ...original, to: settings.currency },
   };
   // Filled in from what people picked through a link, which that ends.
   const picks = id === null || body.picks == null ? null : readPicksUsed(body.picks);
@@ -129,6 +186,8 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     "save_expense rpc",
     picks ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, ...args }) : db().rpc("save_expense", args),
   );
+  // See lock_currency in the database.
+  if (result.error?.code === "RATE1") throw currencyChanged();
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
   const answer = check(result) as string | { id: string } | { picks_version: string | null; updated_at: string };
   if (typeof answer === "object" && "picks_version" in answer) {
@@ -140,7 +199,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
   }
   const saved = typeof answer === "object" ? answer.id : answer;
-  expenseSaved(viewer, saved, { kind, description, amount_cents: amount, payers, splits: shares }, before);
+  expenseSaved(viewer, saved, { kind, description, amount_cents: amount, original, payers, splits: shares }, before);
   return { id: saved };
 }
 

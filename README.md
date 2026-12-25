@@ -22,6 +22,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   are, tick their items, see what they'd owe, and can change it later. Nothing in the group changes by that. You see who has picked and what nobody picked, and **Use these picks** opens
   the expense with them filled in, to look over and save. That ends the link. So do turning it off, deleting the expense and splitting it another way, and otherwise it stops
   after 14 days. If the bill changes meanwhile, an item with another name or another amount keeps its picks, but one with both counts as another item and loses them. Only people in the group can be chosen, so add anyone who's missing first.
+- **Other currencies** — choose the currency next to the amount and enter everything as it's on the receipt. It looks up the exchange rate of that day, and shows what it comes to in
+  the group's currency. Correct the rate, or the total to what your bank took. Both the original amount and the rate stay with the expense. [How it works](#expenses-in-other-currencies).
 - **Asks before closing** — closing an expense form with something unsaved in it asks first, and so does reloading the page.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
@@ -107,6 +109,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   `deepseek/deepseek-v4.1-flash-1214`. Nothing about the group, its people or the account is sent, but whatever is printed on the receipt is in the photo. Each request has
   `zdr: true` and `data_collection: "deny"`, so only companies that say they keep nothing and don't train on it get it, and `require_parameters: true`. If there's none, scanning fails;
   it never tries without these or with another model. What comes back is only used to fill in fields of the form, after a strict check.
+- **Looking up an exchange rate sends two currencies and a day** to [Frankfurter](https://frankfurter.dev), and nothing about the group, its people or this app. The server does that,
+  not the browser, when someone chooses another currency or changes the day of such an expense. What comes back has to be a rate for exactly that, from at most two weeks before the day.
 - **Scans are limited** to 30 a day for each account and 200 for everyone together, counted in the database before anything is sent. A day is one in UTC.
   One that's stopped counts too. The form ignores its answer, but on Vercel the server can't tell with the Bun runtime that nobody is waiting any more, so it may still be paid for.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
@@ -124,6 +128,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   still load data for up to an hour, until its access token expires.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total, and that items do too and belong to the same people.
+  For an expense in another currency, it also works out the conversion again and refuses an amount that isn't what the original one comes to at the rate.
 - When a bill is split by item, everyone's part is one exact calculation that's rounded to cents once, at the end. Cents left over go to whoever lost most by rounding.
 
 ## Paying off specific expenses
@@ -140,6 +145,26 @@ A payment can say which expenses it's for, and how much of it goes to each. That
 - **When something changes afterwards**, a payment never covers more than what's owed, or more than it is. If an expense gets smaller or is paid by someone else, what payments cover is lowered, the
   newest payment first, and Activity says so. The same goes for a payment that's lowered without saying what it's for, and for something restored after others took its place. A payment between other people
   starts without any. If someone takes expenses off a payment, Activity names them, or from three on the first one and how many others. What was for a deleted expense, or by a deleted payment, doesn't count until that's restored.
+
+## Expenses in other currencies
+
+A group has one currency. Balances, debts, payments, charts and everything else that adds up are in that one. An expense that was paid in another one keeps what was paid and the exchange
+rate, and counts with what that comes to in the group's currency.
+
+- **In the form**, everything you type is in the currency of the receipt: the amount, what each person paid or owes, and the items with tax, tip and discount. Next to it is what
+  that is in the group's currency.
+- **The rate and the total belong together.** Change one and the other follows. The one you typed stays when the amount changes. If your bank says what it took, type that as the total: the rate is then worked out from it.
+- **The rate is looked up** for the day of the expense, at [Frankfurter](https://frankfurter.dev), a free service that combines what central banks publish. The form says which day it's from: on weekends and holidays that can be the
+  last one before, and for a day to come it's the latest there is. It's an average, so what a bank or an exchange office takes is usually a little different. If there's no answer, or it takes too long, type the rate. Saving never waits for it.
+- **A saved rate never changes by itself.** Opening, editing or restoring the expense keeps it, to the cent. If you change the day, the rate of that day is offered, but only used if you say so.
+- **Rounding**: the total is converted exactly and rounded once, half a cent up. Parts are converted from that total, so they always add up to it. Cents left over go to whoever lost most
+  by rounding. Yen, won and dong are entered without decimals, and dinars with three.
+- **Payments are always in the group's currency**, and so are repeating expenses, because nobody can know the rates to come.
+- **The group's currency can't be changed** while it has such an expense, not even a deleted one, because it could be restored. The rates lead to the currency it has now, so they'd be wrong. Without any, changing it
+  only changes how amounts are shown, as before: nothing is converted.
+- **Scanning** a receipt in another currency says so and offers to change to it. Signs that several currencies have, like `$`, are asked about.
+- **The export** has the amounts in the group's currency as always, and `Original currency`, `Original amount` and `Exchange rate` in columns at the end, if there's any such expense.
+- **People who pick what they had** see the prices on the bill, and what they'd owe in the group's currency.
 
 ## Paying with UPI
 
@@ -175,7 +200,7 @@ Payment. Files saved again by Excel, with semicolons, decimal commas or other da
   expense was split equally. The preview marks these rows.
 - Nothing is guessed or adjusted. A date like `4/7/2026` or an amount like `1.234` that could mean two things, and rows that don't add up, are listed as problems and left out.
   A date only counts as clear if others in the file show whether the day or the month comes first.
-- Rows in another currency than the group's are left out, and so are the ones where nobody owes anything, because the file doesn't say who paid them.
+- Rows in another currency than the group's are left out, because the file has no exchange rates: add those yourself. So are the ones where nobody owes anything, because the file doesn't say who paid them.
 - Categories go to the group's one with the same name or the obvious one, such as Dining out to Food & drink, otherwise to General. Splitwise's own names are only known
   in English. Comments, notes and photos aren't in the file.
 
@@ -261,11 +286,12 @@ bun run test:browser                              # phone-sized Chromium, with P
 
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
 make stays in the local database until `db:reset`. One of them upgrades a filled database from the single-group version with every migration
-there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103. To run a few of them:
+there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103.
+Stand-ins answer instead of the services for scanning, notifications and exchange rates, so no test reaches a real one. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`,
 with the logs of the last five runs that failed.
 
-Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
+Check these by hand, because nothing automated covers them: looking up a rate at the real service, signing in with Google (needs a real Google project), installing the app on a
 phone, paying with real UPI apps (the link, scanning the code, and choosing a saved picture), sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
 receipts are read isn't: use `bun run try-scan`. Notifications are tested with a stand-in for the push services, so also check on a real
 phone, on Android and on an iPhone from the installed app:
@@ -343,6 +369,9 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
     until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
 14. [`018_payment_parts.sql`](supabase/migrations/018_payment_parts.sql) — what payments are for. The version before this keeps working on it.
 15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs, and when an account claimed someone. The version before this keeps working on it.
+
+16. [`020_other_currencies.sql`](supabase/migrations/020_other_currencies.sql) — expenses in other currencies. No amount changes. The version before this keeps working on it, but doesn't
+    know about them: if it saves such an expense, the amount in the group's currency stays, and the original one and the rate are gone.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -428,6 +457,7 @@ src/lib/payment-draft.ts     keeps a payment that's being made in another app
 src/lib/names.ts             lists of names
 src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts
+src/lib/currency.ts          currencies an expense can be paid in, and converting with an exchange rate
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
 src/lib/schedules.ts         how often expenses can repeat (when exactly is up to `occurrence_date` in the database)
@@ -446,7 +476,7 @@ src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/pick/                links for picking items, without an account
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses (with their items, link for picking, comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
+src/app/api/groups/[groupId] state, expenses (with their items, link for picking, comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, exchange rates, notifications, reminders (active members only)
 src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join

@@ -93,6 +93,17 @@ test("a payment says what it was for, in a column that was empty before", () => 
   expect(lines(csv([anna, ben], [dinner], [payment({ deleted_parts: [{ description: "Gone", amount_cents: 1 }] })]))[2]).toBe("2026-01-01,Payment,,,EUR,5.00,Anna,Ben,,,");
 });
 
+test("what was paid in another currency has columns at the end, which are only there if it's needed", () => {
+  const original = { currency: "KWD", amount: 12_345, rate: "298.01", rate_date: "2026-01-01" };
+  const [heading, plain, foreign, paid] = lines(
+    csv([anna, member("b", "Exchange rate")], [expense({}), expense({ id: "f", expense_date: "2026-01-02", notes: "Hi", original })], [payment({ payment_date: "2026-01-03" })]),
+  );
+  expect(heading).toBe("Date,Type,Description,Category,Currency,Amount,Paid by,Paid to,Anna,Exchange rate (2),Notes,Original currency,Original amount,Exchange rate");
+  expect(plain).toBe("2026-01-01,Expense,Dinner,Food & drink,EUR,10.00,Anna,,10.00,,,,,");
+  expect(foreign).toBe("2026-01-02,Expense,Dinner,Food & drink,EUR,10.00,Anna,,10.00,,Hi,KWD,12.345,298.01");
+  expect(paid).toBe("2026-01-03,Payment,,,EUR,5.00,Anna,Exchange rate (2),,,,,,");
+});
+
 test("money back is called Income, with its amounts as they are", () => {
   const [, row] = lines(csv([anna, ben], [expense({ kind: "income", description: "Deposit" })]));
   expect(row).toBe("2026-01-01,Income,Deposit,Food & drink,EUR,10.00,Anna,,10.00,,");

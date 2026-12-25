@@ -378,6 +378,57 @@ test.serial("019 leaves what's there alone, can't be run twice, and keeps one ID
   });
 });
 
+// By itself, for the same reason.
+test.serial("020 changes no amount, can't be run twice, and takes the calls of the version before it", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("020_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const [{ group, people }]: { group: string; people: string[] }[] = await db`select group_id as group, array_agg(id order by name) as people from members group by group_id`;
+    const json = (value: unknown) => JSON.stringify(value);
+    // As the version before this one saves an expense that's split by item.
+    const save = async (id: string | null, cents: number, item: string | null = null): Promise<string> =>
+      (
+        await db`
+      select save_expense(p_group_id => ${group}, p_id => ${id}, p_kind => 'expense', p_description => 'Dinner', p_amount_cents => ${cents},
+        p_payers => ${json([{ member_id: people[0], paid_cents: cents }])}::text::jsonb, p_category => 'food', p_split_type => 'itemized', p_expense_date => '2026-01-01', p_notes => null,
+        p_splits => ${json([{ member_id: people[1], share_cents: cents }])}::text::jsonb,
+        p_bill => ${json({ items: [{ id: item, name: "Tea", amount_cents: cents, member_ids: [people[1]] }], tax_cents: 0, tip_cents: 0, discount_cents: 0 })}::text::jsonb) as id`
+      )[0].id;
+    const bill = async (id: string) => (await db`select expense_bill(${group}, ${id}) as bill`)[0].bill;
+    const expense = await save(null, 1000);
+    const [before, billBefore] = [await contents(db), await bill(expense)];
+    await migrate(db, [files[at]]);
+    expect([await contents(db), await bill(expense)]).toEqual([before, billBefore]);
+
+    // One that was paid in another currency, which the version before this one then changes.
+    const [{ currency }] = await db`select currency from groups`;
+    const foreign = { currency: "THB", to: currency, amount: 500, rate: "2" };
+    await db`
+      select save_expense(${group}, ${expense}, 'expense', 'Dinner', 1000, ${json([{ member_id: people[0], paid_cents: 1000, original_amount: 500 }])}::text::jsonb, 'food', 'itemized', '2026-01-01', null,
+        ${json([{ member_id: people[1], share_cents: 1000 }])}::text::jsonb,
+        p_bill => ${json({ ...billBefore, items: [{ ...billBefore.items[0], original_amount: 500 }], original_tax_amount: 0, original_tip_amount: 0, original_discount_amount: 0 })}::text::jsonb,
+        p_original => ${json(foreign)}::text::jsonb)`;
+    expect((await bill(expense)).original.items).toEqual([{ ...billBefore.items[0], amount_cents: 500 }]);
+    await expect(db`update groups set currency = 'CHF'`.execute()).rejects.toThrow("paid in another currency");
+    const filled = [await contents(db), await schemaOf(db), await bill(expense)];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db), await bill(expense)]).toEqual(filled);
+
+    await save(expense, 1000, billBefore.items[0].id);
+    const { updated_at, ...now } = await bill(expense);
+    expect({ ...now, updated_at: billBefore.updated_at }).toEqual(billBefore);
+    expect([...(await db`select original_currency, original_amount, rate from expenses where id = ${expense}`)]).toEqual([
+      { original_currency: null, original_amount: null, rate: null },
+    ]);
+    await db`update groups set currency = 'CHF'`;
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

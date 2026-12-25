@@ -5,7 +5,8 @@ import { type KeyboardEvent, memo, type ReactNode, useCallback, useRef } from "r
 import { flushSync } from "react-dom";
 import { billTotal, itemLabel, MAX_ITEM_NAME, MAX_ITEMS, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
-import { centsToInput } from "@/lib/money";
+import { type Unit, unitToInput } from "@/lib/currency";
+import { centsToInput, formatMoney } from "@/lib/money";
 import { isVisible } from "@/lib/text";
 import type { Bill, Member, Scan } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -39,11 +40,12 @@ let made = 0;
 const newKey = () => `item-${made++}`;
 const blankItem = (): ItemDraft => ({ key: newKey(), id: null, name: "", amount: "", people: new Set() });
 
-/** Open a bill that was saved earlier, or start a new one. */
-export function draftBill(bill?: Bill): BillDraft {
-  const typed = (cents = 0) => (cents ? centsToInput(cents) : "");
+/** Open a bill that was saved earlier, or start a new one. `unit` is what it's in, if that isn't the group's currency. */
+export function draftBill(bill?: Bill, unit?: Unit): BillDraft {
+  const text = (amount: number) => (unit ? unitToInput(amount, unit) : centsToInput(amount));
+  const typed = (amount = 0) => (amount ? text(amount) : "");
   return {
-    items: bill?.items.map((i) => ({ key: newKey(), id: i.id, name: i.name, amount: centsToInput(i.amount_cents), people: new Set(i.member_ids) })) ?? [blankItem()],
+    items: bill?.items.map((i) => ({ key: newKey(), id: i.id, name: i.name, amount: text(i.amount_cents), people: new Set(i.member_ids) })) ?? [blankItem()],
     tax: typed(bill?.tax_cents),
     tip: typed(bill?.tip_cents),
     discount: typed(bill?.discount_cents),
@@ -51,8 +53,8 @@ export function draftBill(bill?: Bill): BillDraft {
 }
 
 /** Put what was read from a receipt on a bill, in place of what's there or added to it. */
-export function fillBill(draft: BillDraft, scan: Scan, add: boolean): BillDraft {
-  const typed = (cents: number | null) => (cents ? centsToInput(cents) : "");
+export function fillBill(draft: BillDraft, scan: Scan, add: boolean, unit: Unit): BillDraft {
+  const typed = (amount: number | null) => (amount ? unitToInput(amount, unit) : "");
   // As a sum, so that what was there can still be seen.
   const extra = (before: string, cents: number) => (add && before.trim() ? [before.trim(), typed(cents)].filter(Boolean).join(" + ") : typed(cents));
   return {
@@ -74,23 +76,23 @@ export function onBill(draft: BillDraft): string[] {
   return [...(items ? [items === 1 ? "item" : `${items} items`] : []), ...EXTRAS.filter(({ id }) => centsOf(draft[id]) !== 0).map(({ id }) => id)];
 }
 
-const centsOf = (text: string) => (text.trim() ? readAmount(text).cents : 0);
+const centsOf = (text: string, decimals?: number) => (text.trim() ? readAmount(text, decimals).cents : 0);
 
-/** What's typed as a bill: amounts are 0 when blank, and NaN when they can't be read. */
-export function readBill(draft: BillDraft): Bill {
+/** What's typed as a bill, in `unit`: amounts are 0 when blank, and NaN when they can't be read. */
+export function readBill(draft: BillDraft, { decimals }: Unit): Bill {
   return {
-    items: usedItems(draft).map((i) => ({ id: i.id, name: i.name.trim(), amount_cents: centsOf(i.amount), member_ids: [...i.people] })),
-    tax_cents: centsOf(draft.tax),
-    tip_cents: centsOf(draft.tip),
-    discount_cents: centsOf(draft.discount),
+    items: usedItems(draft).map((i) => ({ id: i.id, name: i.name.trim(), amount_cents: centsOf(i.amount, decimals), member_ids: [...i.people] })),
+    tax_cents: centsOf(draft.tax, decimals),
+    tip_cents: centsOf(draft.tip, decimals),
+    discount_cents: centsOf(draft.discount, decimals),
   };
 }
 
 /** What to say about the first amount on it that can't be read. */
-export function unclearBill(draft: BillDraft): string | undefined {
+export function unclearBill(draft: BillDraft, { decimals }: Unit): string | undefined {
   return [...usedItems(draft).map((i, n) => [itemLabel(i.name, n), i.amount]), ...EXTRAS.map((e) => [e.label, draft[e.id]])]
-    .filter(([, text]) => Number.isNaN(centsOf(text)))
-    .map(([what, text]) => `${what}: ${readAmount(text).error ?? `“${text.trim()}” isn't an amount.`}`)[0];
+    .filter(([, text]) => Number.isNaN(centsOf(text, decimals)))
+    .map(([what, text]) => `${what}: ${readAmount(text, decimals).error ?? `“${text.trim()}” isn't an amount.`}`)[0];
 }
 
 /** What's on a bill, who had what, and what that comes to for each person. */
@@ -99,6 +101,8 @@ export function BillEditor({
   draft,
   onChange,
   notice,
+  unit,
+  converted,
 }: {
   people: Member[];
   draft: BillDraft;
@@ -106,17 +110,21 @@ export function BillEditor({
   onChange: (change: (d: BillDraft) => BillDraft) => void;
   /** Shown next to the total. */
   notice?: ReactNode;
+  /** What's on the bill is in this. */
+  unit: Unit;
+  /** What it comes to in the group's currency, if it's in another one. NaN if that isn't clear yet. */
+  converted?: number;
 }) {
-  const { state, fmt } = useGroup();
-  const currency = state!.settings.currency;
+  const own = useGroup().state!.settings.currency;
   const list = useRef<HTMLUListElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const { items } = draft;
   const full = items.length >= MAX_ITEMS;
-  const bill = readBill(draft);
+  const bill = readBill(draft, unit);
   const total = billTotal(bill);
   // Names don't matter for the preview, and may well come last.
-  const preview = splitBill({ ...bill, items: bill.items.map((i, n) => ({ ...i, name: isVisible(i.name) ? i.name : `Item ${n + 1}` })) });
+  const split = splitBill({ ...bill, items: bill.items.map((i, n) => ({ ...i, name: isVisible(i.name) ? i.name : `Item ${n + 1}` })) }, converted || undefined);
+  const preview = split.ok && converted !== undefined && !(converted > 0) ? { ok: false as const, error: "Enter the exchange rate." } : split;
   const shareOf = new Map(preview.ok ? preview.shares.map((s) => [s.member_id, s.share_cents]) : []);
   const former = people.filter((p) => p.archived && items.some((i) => i.people.has(p.id)));
 
@@ -167,7 +175,18 @@ export function BillEditor({
       )}
       <ul ref={list} aria-label="Items" className={cx("divide-y divide-border rounded-lg border border-border", items.length === 0 && "hidden")}>
         {items.map((item, n) => (
-          <ItemRow key={item.key} item={item} index={n} isLast={n === items.length - 1} people={people} fmt={fmt} change={change} focusItem={focusItem} add={add} remove={remove} />
+          <ItemRow
+            key={item.key}
+            item={item}
+            index={n}
+            isLast={n === items.length - 1}
+            people={people}
+            unit={unit}
+            change={change}
+            focusItem={focusItem}
+            add={add}
+            remove={remove}
+          />
         ))}
       </ul>
       <Button ref={addButton} type="button" onClick={add} disabled={full} className="w-full">
@@ -177,7 +196,7 @@ export function BillEditor({
 
       <div className="divide-y divide-border rounded-lg border border-border text-sm">
         {EXTRAS.map(({ id, label }) => {
-          const unclear = Number.isNaN(centsOf(draft[id]));
+          const unclear = Number.isNaN(centsOf(draft[id], unit.decimals));
           return (
             <div key={id} className="flex flex-wrap items-center gap-3 px-3 py-2">
               <span className="flex-1">
@@ -189,8 +208,9 @@ export function BillEditor({
                 onChange={(value) => onChange((d) => ({ ...d, [id]: value }))}
                 onKeyDown={(e) => onEnter(e, () => focusNext(e.currentTarget))}
                 enterKeyHint="next"
-                fmt={fmt}
-                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{currency}</span>}
+                fmt={unit.fmt}
+                decimals={unit.decimals}
+                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{unit.currency}</span>}
                 placeholder="0"
                 className={cx("pr-11 text-right tabular", unclear && "border-owe text-owe")}
                 wrapperClassName="w-32 shrink-0"
@@ -201,7 +221,7 @@ export function BillEditor({
         })}
         <div className="space-y-2 px-3 py-3">
           <p className="flex justify-between font-semibold">
-            Total <span className="tabular">{Number.isNaN(total) ? "—" : fmt(total)}</span>
+            Total <span className="tabular">{Number.isNaN(total) ? "—" : unit.fmt(total)}</span>
           </p>
           {notice}
         </div>
@@ -217,7 +237,7 @@ export function BillEditor({
                 <li key={p.id} className="flex items-center gap-2.5">
                   <Avatar member={p} size={22} />
                   <span className="min-w-0 flex-1 break-words">{personName(p)}</span>
-                  <span className="tabular">{fmt(shareOf.get(p.id)!)}</span>
+                  <span className="tabular">{formatMoney(shareOf.get(p.id)!, own)}</span>
                 </li>
               ))}
           </ul>
@@ -248,7 +268,7 @@ const ItemRow = memo(function ItemRow({
   index,
   isLast,
   people,
-  fmt,
+  unit,
   change,
   focusItem,
   add,
@@ -258,14 +278,14 @@ const ItemRow = memo(function ItemRow({
   index: number;
   isLast: boolean;
   people: Member[];
-  fmt: (cents: number) => string;
+  unit: Unit;
   change: (key: string, changes: Partial<ItemDraft>) => void;
   focusItem: (index: number, field?: 0 | 1) => void;
   add: () => void;
   remove: (key: string, index: number) => void;
 }) {
   const locked = useLocked();
-  const unclear = Number.isNaN(centsOf(item.amount));
+  const unclear = Number.isNaN(centsOf(item.amount, unit.decimals));
   return (
     <li className="space-y-2 px-3 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -285,7 +305,8 @@ const ItemRow = memo(function ItemRow({
           onChange={(amount) => change(item.key, { amount })}
           onKeyDown={(e) => onEnter(e, () => (isLast ? add() : focusItem(index + 1)))}
           enterKeyHint="next"
-          fmt={fmt}
+          fmt={unit.fmt}
+          decimals={unit.decimals}
           placeholder="0.00"
           className={cx("text-right tabular", unclear && "border-owe text-owe")}
           wrapperClassName="w-24 shrink-0"
