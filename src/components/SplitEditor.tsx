@@ -10,7 +10,7 @@ import type { Bill, Member, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { type BillDraft, BillEditor, draftBill, onBill, usedItems } from "./BillEditor";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, ErrorText, Input } from "./ui";
+import { Avatar, Button, cx, ErrorText, Input, useLocked } from "./ui";
 
 /** A split while it's being filled in. */
 export interface SplitDraft {
@@ -110,6 +110,7 @@ export function SplitEditor({
   };
 }) {
   const { state, fmt } = useGroup();
+  const locked = useLocked();
   const currency = state!.settings.currency;
   const tabs = SPLIT_TABS.filter((t) => (t.id === "itemized" ? byItem && !byItem.refused : t.id !== "exact" || amountCents !== undefined));
   const { type: splitType, selected, values } = draft;
@@ -158,6 +159,7 @@ export function SplitEditor({
           <button
             key={t.id}
             type="button"
+            disabled={locked}
             onClick={() => changeType(t.id)}
             aria-pressed={splitType === t.id}
             className={cx("min-h-9 rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
@@ -194,6 +196,7 @@ export function SplitEditor({
                   {splitType === "equal" ? (
                     <button
                       type="button"
+                      disabled={locked}
                       onClick={() =>
                         onChange((d) => {
                           const n = new Set(d.selected);

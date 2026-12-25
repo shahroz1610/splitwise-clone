@@ -10,7 +10,7 @@ import { isVisible } from "@/lib/text";
 import type { Bill, Member } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, Input } from "./ui";
+import { Avatar, Button, cx, Input, useLocked } from "./ui";
 
 interface ItemDraft {
   /** Tells it apart from the others in the list, also while it has no id. */
@@ -232,6 +232,7 @@ const ItemRow = memo(function ItemRow({
   add: () => void;
   remove: (key: string, index: number) => void;
 }) {
+  const locked = useLocked();
   const unclear = Number.isNaN(centsOf(item.amount));
   return (
     <li className="space-y-2 px-3 py-3">
@@ -260,6 +261,7 @@ const ItemRow = memo(function ItemRow({
         />
         <button
           type="button"
+          disabled={locked}
           onClick={() => remove(item.key, index)}
           aria-label={`Remove ${itemLabel(item.name, index)}`}
           className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
@@ -312,9 +314,11 @@ function Faces({ label, people, chosen, onChange }: { label: string; people: Mem
 }
 
 function Face({ name, label, on, onClick, children }: { name: string; label: string; on: boolean; onClick: () => void; children: ReactNode }) {
+  const locked = useLocked();
   return (
     <button
       type="button"
+      disabled={locked}
       onClick={onClick}
       aria-pressed={on}
       aria-label={label}

@@ -20,7 +20,7 @@ import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
 import { type PicksUsed, personName, useGroup, usePeople } from "./store";
-import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
+import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Locked, Modal, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
 const SEVERAL = "several";
@@ -269,171 +269,174 @@ export function ExpenseForm({
         </>
       }
     >
-      <form id="expense-form" onSubmit={submit} className="space-y-4">
-        {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
-        <div>
-          <Segmented
-            options={[
-              { id: "expense", label: "Expense" },
-              { id: "income", label: "Money back" },
-            ]}
-            value={kind}
-            onChange={(k) => setKind(k as ExpenseKind)}
-          />
-          {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
-          <Field label="Description">
-            <Input
-              autoFocus
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
-              maxLength={120}
+      <Locked value={saving}>
+        <form id="expense-form" onSubmit={submit} className="space-y-4">
+          {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
+          <div>
+            <Segmented
+              options={[
+                { id: "expense", label: "Expense" },
+                { id: "income", label: "Money back" },
+              ]}
+              value={kind}
+              onChange={(k) => setKind(k as ExpenseKind)}
             />
-          </Field>
-          <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
-            {bill ? (
+            {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
+            <Field label="Description">
               <Input
-                readOnly
-                aria-label={`Amount (${currency})`}
-                value={amountCents > 0 ? centsToInput(amountCents) : ""}
-                placeholder="0.00"
-                className="bg-subtle text-right tabular"
+                autoFocus
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
+                maxLength={120}
               />
-            ) : (
-              <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
-            )}
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Field label={income ? "Who received it" : "Paid by"}>
-            <Select
-              value={several ? SEVERAL : paidBy}
-              onChange={(e) => {
-                setSeveral(e.target.value === SEVERAL);
-                if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
-              }}
-            >
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id === meId ? `${p.name} (you)` : personName(p)}
-                </option>
-              ))}
-              {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
-            </Select>
-          </Field>
-          <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              min={schedule ? [schedule.next_date, today()].sort()[0] : repeats ? daysAgo(MAX_DAYS_BACK) : undefined}
-              required
-            />
-          </Field>
-          <div className="col-span-2 sm:col-span-1">
-            <Field label="Category">
-              <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
-                {state!.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
+            </Field>
+            <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
+              {bill ? (
+                <Input
+                  readOnly
+                  aria-label={`Amount (${currency})`}
+                  value={amountCents > 0 ? centsToInput(amountCents) : ""}
+                  placeholder="0.00"
+                  className="bg-subtle text-right tabular"
+                />
+              ) : (
+                <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
+              )}
             </Field>
           </div>
-        </div>
 
-        {!expense && (
-          <div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Repeat">
-                <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
-                  {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
-                  {FREQUENCIES.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field label={income ? "Who received it" : "Paid by"}>
+              <Select
+                value={several ? SEVERAL : paidBy}
+                onChange={(e) => {
+                  setSeveral(e.target.value === SEVERAL);
+                  if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
+                }}
+              >
+                {people.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id === meId ? `${p.name} (you)` : personName(p)}
+                  </option>
+                ))}
+                {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
+              </Select>
+            </Field>
+            <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
+              <Input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                min={schedule ? [schedule.next_date, today()].sort()[0] : repeats ? daysAgo(MAX_DAYS_BACK) : undefined}
+                required
+              />
+            </Field>
+            <div className="col-span-2 sm:col-span-1">
+              <Field label="Category">
+                <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
+                  {state!.categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
                     </option>
                   ))}
                 </Select>
               </Field>
-              {repeats && (
-                <Field label="Until (optional)">
-                  <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
-                </Field>
-              )}
             </div>
-            {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
           </div>
-        )}
 
-        {several && (
-          <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
-        )}
-
-        {initialPicks && bill && (
-          <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
-            <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
-            {notPicked.length > 0 && (
-              <p className="font-medium break-words text-owe">
-                Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
-              </p>
-            )}
-          </div>
-        )}
-
-        <SplitEditor
-          people={people}
-          draft={split}
-          onChange={setSplit}
-          amountCents={amountCents}
-          income={income}
-          byItem={{
-            refused: notByItem,
-            onType: changeType,
-            notice: difference && (
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-owe">{difference}</p>
-                {amountCents > 0 && (
-                  <Button type="button" size="sm" onClick={() => setAmount("")}>
-                    Use {fmt(amountCents)} as the amount
-                  </Button>
+          {!expense && (
+            <div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Repeat">
+                  <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
+                    {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
+                    {FREQUENCIES.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {repeats && (
+                  <Field label="Until (optional)">
+                    <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
+                  </Field>
                 )}
               </div>
-            ),
-          }}
-        />
+              {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
+            </div>
+          )}
 
-        <Field label="Notes (optional)">
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={2}
-            maxLength={1000}
-            className={cx(inputClass, "h-auto py-2")}
-            placeholder="Anything worth remembering"
+          {several && (
+            <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+          )}
+
+          {initialPicks && bill && (
+            <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
+              <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
+              {notPicked.length > 0 && (
+                <p className="font-medium break-words text-owe">
+                  Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
+                </p>
+              )}
+            </div>
+          )}
+
+          <SplitEditor
+            people={people}
+            draft={split}
+            onChange={setSplit}
+            amountCents={amountCents}
+            income={income}
+            byItem={{
+              refused: notByItem,
+              onType: changeType,
+              notice: difference && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-owe">{difference}</p>
+                  {amountCents > 0 && (
+                    <Button type="button" size="sm" onClick={() => setAmount("")}>
+                      Use {fmt(amountCents)} as the amount
+                    </Button>
+                  )}
+                </div>
+              ),
+            }}
           />
-        </Field>
 
-        {repeats ? (
-          !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-            <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
-            <AddPhotos
-              room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-              onAdd={(more) => setPhotos((list) => [...list, ...more])}
-              onPreparing={setPreparing}
-              disabled={saving}
+          <Field label="Notes (optional)">
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              maxLength={1000}
+              readOnly={saving}
+              className={cx(inputClass, "h-auto py-2")}
+              placeholder="Anything worth remembering"
             />
-          </div>
-        )}
+          </Field>
 
-        <ErrorText>{error}</ErrorText>
-      </form>
+          {repeats ? (
+            !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+              <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
+              <AddPhotos
+                room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+                onAdd={(more) => setPhotos((list) => [...list, ...more])}
+                onPreparing={setPreparing}
+                disabled={saving}
+              />
+            </div>
+          )}
+
+          <ErrorText>{error}</ErrorText>
+        </form>
+      </Locked>
     </Modal>
   );
 }
