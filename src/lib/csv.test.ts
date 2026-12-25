@@ -27,6 +27,8 @@ const payment = (p: Partial<Payment>): Payment => ({
   payment_date: "2026-01-01",
   note: null,
   created_at: "2026-01-01T11:00:00Z",
+  parts: [],
+  deleted_parts: [],
   ...p,
 });
 const settings = { group_name: "Flat", currency: "EUR", simplify_debts: true };
@@ -73,6 +75,22 @@ test("several payers are named with what each paid, and can't run as a formula e
   expect(paidBy("Lee, Anna", "B;=1")).toBe(`"Lee, Anna 7.00 + B;'=1 3.00",,10.00,,`);
   // Someone who only paid has a column too.
   expect(lines(csv([anna, member("b", "Gone", true)], [expense({ payers })]))[0]).toContain(",Anna,Gone,");
+});
+
+test("a payment says what it was for, in a column that was empty before", () => {
+  const dinner = expense({ id: "1" });
+  const taxi = expense({ id: "2", description: "=Taxi; -1", expense_date: "2026-01-02" });
+  const parts = [
+    { expense_id: "1", amount_cents: 300 },
+    { expense_id: "2", amount_cents: 150 },
+  ];
+  const [heading, , row] = lines(csv([anna, ben], [dinner, taxi], [payment({ parts })]));
+  expect(heading).toBe("Date,Type,Description,Category,Currency,Amount,Paid by,Paid to,Anna,Ben,Notes");
+  expect(row).toBe("2026-01-01,Payment,For Dinner 3.00 + =Taxi; '-1 1.50,,EUR,5.00,Anna,Ben,,,");
+  // Loaded a moment apart, so one of them isn't there.
+  expect(lines(csv([anna, ben], [dinner], [payment({ parts })]))[2]).toBe("2026-01-01,Payment,For Dinner 3.00,,EUR,5.00,Anna,Ben,,,");
+  expect(lines(csv([anna, ben], [], [payment({ parts })]))[1]).toBe("2026-01-01,Payment,,,EUR,5.00,Anna,Ben,,,");
+  expect(lines(csv([anna, ben], [dinner], [payment({ deleted_parts: [{ description: "Gone", amount_cents: 1 }] })]))[2]).toBe("2026-01-01,Payment,,,EUR,5.00,Anna,Ben,,,");
 });
 
 test("money back is called Income, with its amounts as they are", () => {

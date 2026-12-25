@@ -67,6 +67,13 @@ export function balanceChange(e: Expense, memberId: string): number {
   return memberStats([memberId], [e], []).get(memberId)!.net;
 }
 
+/** `share` in proportion to `part` of `whole`, in whole cents. Exact however large they are, because the database has to get the same. */
+function inProportion(share: number, part: number, whole: number): number {
+  if (whole === 0) return 0;
+  const [two, w] = [BigInt(2), BigInt(whole)];
+  return Number((two * BigInt(share) * BigInt(part) + w) / (two * w));
+}
+
 /**
  * Divide everyone's share of an expense between those who paid, in proportion to what they paid. In whole cents, and so that
  * both sides add up exactly: each person owes their share, and each payer gets what they paid.
@@ -80,7 +87,7 @@ function debtsToPayers({ payers, splits }: Expense): Debt[] {
     let room = total;
     total -= share;
     return payers.map((p, i) => {
-      const amount = i === payers.length - 1 ? share : room && Math.round((share * left[i]) / room);
+      const amount = i === payers.length - 1 ? share : inProportion(share, left[i], room);
       room -= left[i];
       share -= amount;
       left[i] -= amount;
@@ -118,6 +125,18 @@ export function pairwiseDebts(expenses: Expense[], payments: Payment[]): Debt[] 
     debts.push(v > 0 ? { from: small, to: large, amount: v } : { from: large, to: small, amount: -v });
   }
   return debts.sort((a, b) => b.amount - a.amount);
+}
+
+/**
+ * Who owes whom on one expense: what it adds to the debts above. Income counts the other way round: whoever received it owes the others. Which cents
+ * go where depends on the order of the people, so that's always the one of the group in `memberIds`, whatever order they have on the expense.
+ * The function expense_debts in the database does the same.
+ */
+export function expenseDebts(memberIds: string[], e: Expense): Debt[] {
+  const place = new Map(memberIds.map((id, i) => [id, i]));
+  const payers = e.payers.toSorted((a, b) => b.paid_cents - a.paid_cents || (a.member_id < b.member_id ? -1 : 1));
+  const splits = e.splits.toSorted((a, b) => place.get(a.member_id)! - place.get(b.member_id)!);
+  return pairwiseDebts([{ ...e, payers, splits }], []);
 }
 
 /**

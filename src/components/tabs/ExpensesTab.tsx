@@ -1,6 +1,6 @@
 "use client";
 
-import { Banknote, MessageCircle, Paperclip, Pencil, Plus, Receipt, Repeat, Search, Trash2 } from "lucide-react";
+import { Banknote, CircleCheck, MessageCircle, Paperclip, Pencil, Plus, Receipt, Repeat, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { balanceChange } from "@/lib/balances";
 import { categoryIcon } from "@/lib/categories";
@@ -124,9 +124,11 @@ function DateBadge({ date }: { date: string }) {
 }
 
 function ExpenseRow({ e }: { e: Expense }) {
-  const { state, member, category, meId, fmt, setDialog } = useGroup();
+  const { state, member, category, meId, fmt, debtsOn, hasParts, setDialog } = useGroup();
   const comments = state!.comment_counts[e.id] ?? 0;
   const photos = state!.photos[e.id]?.length ?? 0;
+  // Only by payments that say so. Without any, this says nothing about whether it's settled.
+  const paidBack = hasParts(e.id) && debtsOn(e).every((d) => d.covered === d.amount);
   const cat = category(e.category);
   const Icon = categoryIcon(cat.icon);
   // Me first, because only the first name is sure to be shown.
@@ -158,6 +160,12 @@ function ExpenseRow({ e }: { e: Expense }) {
             <span className="shrink-0 text-muted">
               <Repeat size={12} aria-hidden />
               <span className="sr-only">Repeating</span>
+            </span>
+          )}
+          {paidBack && (
+            <span className="shrink-0 text-muted" title="Marked as paid back">
+              <CircleCheck size={12} aria-hidden />
+              <span className="sr-only">Marked as paid back</span>
             </span>
           )}
           {photos > 0 && (
@@ -192,9 +200,11 @@ function ExpenseRow({ e }: { e: Expense }) {
 }
 
 function PaymentRow({ p }: { p: Payment }) {
-  const { member, meId, fmt, api, setDialog } = useGroup();
+  const { state, member, meId, fmt, api, setDialog } = useGroup();
   const [confirm, setConfirm] = useState(false);
   const name = (id: string) => (id === meId ? "You" : (member(id)?.name ?? "?"));
+  const paidFor = p.parts.flatMap((x) => state!.expenses.find((e) => e.id === x.expense_id)?.description ?? []);
+  const about = [paidFor.length > 0 && `For ${shortNames(paidFor)}`, p.note].filter(Boolean).join(" · ");
   return (
     <div className="flex items-center gap-3 px-4 py-3">
       <DateBadge date={p.payment_date} />
@@ -206,7 +216,7 @@ function PaymentRow({ p }: { p: Payment }) {
           <b className="font-medium">{name(p.from_member)}</b> paid <b className="font-medium">{name(p.to_member) === "You" ? "you" : name(p.to_member)}</b>{" "}
           <span className="tabular">{fmt(p.amount_cents)}</span>
         </p>
-        {confirm ? <p className="text-xs text-muted">You can restore it from Activity.</p> : p.note && <p className="truncate text-xs text-muted">{p.note}</p>}
+        {confirm ? <p className="text-xs text-muted">You can restore it from Activity.</p> : about && <p className="truncate text-xs text-muted">{about}</p>}
       </div>
       {confirm ? (
         <div className="flex gap-1">

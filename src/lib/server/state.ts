@@ -11,14 +11,18 @@ import { db } from "./supabase";
 type Deleted = { deleted_at: string | null } | null;
 type ActivityRow = Omit<Activity, "can_restore"> & { expenses: Deleted; payments: Deleted };
 type ExpenseRow = Omit<Expense, "payers" | "splits"> & { expense_payers: Expense["payers"]; expense_splits: Expense["splits"] };
+type PaymentRow = Omit<Payment, "parts" | "deleted_parts"> & {
+  payment_parts: { expense_id: string; amount_cents: number; expenses: Pick<Expense, "description" | "expense_date" | "created_at"> & { deleted_at: string | null } }[];
+};
 
 const EXPENSE_COLUMNS =
   "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, schedule_id, expense_payers(member_id, paid_cents), expense_splits(member_id, share_cents, input_value)";
-const PAYMENT_COLUMNS = "id, from_member, to_member, amount_cents, payment_date, note, created_at";
+const PAYMENT_COLUMNS =
+  "id, from_member, to_member, amount_cents, payment_date, note, created_at, payment_parts(expense_id, amount_cents, expenses(description, expense_date, created_at, deleted_at))";
 
 /** All expenses and payments of a group, newest first, without the deleted ones. */
 export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]; payments: Payment[] }> {
-  const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<Payment>("payments", PAYMENT_COLUMNS, groupId)]);
+  const [expenses, payments] = await Promise.all([allGroupRows<ExpenseRow>("expenses", EXPENSE_COLUMNS, groupId), allGroupRows<PaymentRow>("payments", PAYMENT_COLUMNS, groupId)]);
   return {
     expenses: expenses
       .map(({ expense_payers, expense_splits, ...e }) => ({
@@ -33,7 +37,18 @@ export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]
       }))
       .sort((a, b) => compare(b.expense_date, a.expense_date) || compare(b.created_at, a.created_at) || compare(b.id, a.id)),
     payments: payments
-      .map((p) => ({ ...p, amount_cents: Number(p.amount_cents) }))
+      .map(({ payment_parts, ...p }) => {
+        // Oldest expense first.
+        const parts = payment_parts.sort(
+          (a, b) => compare(a.expenses.expense_date, b.expenses.expense_date) || compare(a.expenses.created_at, b.expenses.created_at) || compare(a.expense_id, b.expense_id),
+        );
+        return {
+          ...p,
+          amount_cents: Number(p.amount_cents),
+          parts: parts.filter((x) => !x.expenses.deleted_at).map((x) => ({ expense_id: x.expense_id, amount_cents: Number(x.amount_cents) })),
+          deleted_parts: parts.filter((x) => x.expenses.deleted_at).map((x) => ({ description: x.expenses.description, amount_cents: Number(x.amount_cents) })),
+        };
+      })
       .sort((a, b) => compare(b.payment_date, a.payment_date) || compare(b.created_at, a.created_at) || compare(b.id, a.id)),
   };
 }
