@@ -457,6 +457,7 @@ describe("only the server's role gets in", () => {
       "missing_occurrences",
       "my_groups",
       "next_occurrence",
+      "note_link",
       "occurrence_date",
       "open_pick_link",
       "part_room",

@@ -77,14 +77,15 @@ function useLinkedExpense() {
 
 /** Opens the form of a payment again that someone was making in another app when the page was dropped. */
 function useUnfinishedPayment() {
-  const { groupId, meId, setDialog } = useGroup();
+  const { groupId, state, setDialog } = useGroup();
+  const account = state?.viewer.email;
   const looked = useRef(false);
   useEffect(() => {
-    if (!meId || looked.current) return;
+    if (!account || looked.current) return;
     looked.current = true;
-    const draft = findDraft(groupId, meId);
-    if (draft) setDialog({ kind: "settle", prefill: { from: draft.from, to: draft.to, draft } });
-  }, [groupId, meId, setDialog]);
+    const draft = findDraft(groupId, account);
+    if (draft) setDialog({ kind: "settle", prefill: { from: draft.from, to: draft.to, amount: draft.suggested, draft } });
+  }, [groupId, account, setDialog]);
 }
 
 function Shell() {

@@ -3,7 +3,7 @@
 import { Copy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { qrCode, qrImage } from "@/lib/qr";
-import { request, useLatest } from "@/lib/request";
+import { ApiError, request, useLatest } from "@/lib/request";
 import type { Member, PayeeUpi } from "@/lib/types";
 import { MAX_UPI_ID, PICTURE_LIMIT, USUAL_LIMIT, upiIdError, upiLink } from "@/lib/upi";
 import { useGroup } from "./store";
@@ -35,6 +35,9 @@ export function PayWithUpi({
   const [copied, setCopied] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const shownId = useRef<HTMLElement>(null);
+  /** The ID that was here until they changed or removed it. */
+  const [before, setBefore] = useState<string | null>(null);
+  const latest = useRef<string | null>(null);
 
   const start = useLatest();
   const load = useCallback(async () => {
@@ -43,16 +46,28 @@ export function PayWithUpi({
     try {
       // Not `api`, for the same reason as with comments.
       const answer = await request<PayeeUpi>("GET", `/api/groups/${groupId}/members/${to.id}/upi`);
-      if (isLatest()) setPayee(answer);
+      if (!isLatest()) return;
+      if (latest.current && latest.current !== answer.upi_id) {
+        setBefore(latest.current);
+        setCopied(false);
+      }
+      latest.current = answer.upi_id ?? latest.current;
+      setPayee(answer);
     } catch {
-      if (isLatest()) setError("Couldn't look up their UPI ID.");
+      // If it's the one that's there already that couldn't be checked, that stays.
+      if (isLatest() && !latest.current) setError("Couldn't look up their UPI ID.");
     }
   }, [groupId, to.id, start]);
   useEffect(() => {
-    if (canHaveOne) load();
+    if (!canHaveOne) return;
+    load();
+    // They may have corrected it meanwhile, just like everything else that's loaded again then.
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
   }, [canHaveOne, load]);
 
   const upiId = canHaveOne ? payee?.upi_id : null;
+  const last = before ?? payee?.upi_id;
   const link = useMemo(() => (upiId ? upiLink({ upiId, name: to.name, cents, note }) : null), [upiId, to.name, cents, note]);
   const code = useMemo(() => link && qrCode(link), [link]);
 
@@ -67,6 +82,14 @@ export function PayWithUpi({
     );
   }
   if (canHaveOne && !payee) return null;
+  if (!upiId && last) {
+    return (
+      <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+        {to.name} can&apos;t be paid with UPI here any more: the ID <b className="break-all">{last}</b> was removed after you opened this. If you haven&apos;t paid yet, ask them
+        first.
+      </p>
+    );
+  }
   if (!upiId) return <p className="text-xs text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own under Settings.</p>;
 
   async function copy() {
@@ -104,9 +127,15 @@ export function PayWithUpi({
           <Copy size={15} /> {copied ? "Copied" : "Copy"}
         </Button>
       </div>
+      {before && before !== upiId && (
+        <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+          {to.name} changed their UPI ID after you opened this. It was <b className="break-all">{before}</b> before.
+        </p>
+      )}
       {payee?.recent && (
         <p className="rounded-lg bg-owe-soft px-3 py-2 text-xs text-owe">
-          This ID was added or changed in the last 7 days. If you didn&apos;t expect that, ask {to.name} about it before you pay, and not in this app.
+          {payee.claimed ? `An account joined as ${to.name} in the last 7 days, and this is its ID.` : "This ID was added or changed in the last 7 days."} If you didn&apos;t expect
+          that, ask {to.name} about it before you pay, and not in this app.
         </p>
       )}
       <p className="text-xs text-muted">
@@ -148,16 +177,18 @@ export function PayWithUpi({
                 Save QR code
               </Button>
             )}
-            <a href={link} onClick={onLeaving} className={buttonClass("ghost", "sm")}>
-              Try a payment link
-            </a>
           </div>
           <p className="hidden text-xs text-muted pointer-coarse:block">
             {cents <= PICTURE_LIMIT
-              ? "On this phone, save the QR code and choose the picture in your UPI app. "
-              : `UPI apps don't take more than ${fmt(PICTURE_LIMIT)} from a picture of a QR code. `}
-            Most of them refuse links to a personal ID.
+              ? "On this phone, save the QR code and choose the picture in your UPI app."
+              : `UPI apps don't take more than ${fmt(PICTURE_LIMIT)} from a picture of a QR code.`}
           </p>
+          <div className="hidden space-y-1 pointer-coarse:block">
+            <p className="text-xs text-muted">There&apos;s also a link, but most UPI apps refuse links to a personal ID. One may open, look ready to pay, and then decline.</p>
+            <a href={link} onClick={onLeaving} className={buttonClass("secondary", "sm")}>
+              Try a payment link
+            </a>
+          </div>
         </>
       ) : (
         <p className="text-xs text-muted">Enter an amount to get a QR code for it.</p>
@@ -168,7 +199,8 @@ export function PayWithUpi({
 
 /** Where one's own UPI ID is set, in the settings of groups in Indian rupees. If there is one, it's also there in others, to be able to remove it. */
 export function UpiCard() {
-  const { state } = useGroup();
+  const { state, reload } = useGroup();
+  const { email } = state!.viewer;
   const [saved, setSaved] = useState<string | null>();
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -181,14 +213,17 @@ export function UpiCard() {
     const isLatest = start();
     setLoadError(false);
     try {
-      const { upi_id } = await request<{ upi_id: string | null }>("GET", "/api/upi");
+      const own = await request<{ upi_id: string | null; email: string }>("GET", "/api/upi");
       if (!isLatest()) return;
+      // Someone else signed in, in another tab. Then this starts afresh for them.
+      if (own.email !== email) return void (await reload());
+      const { upi_id } = own;
       setSaved(upi_id);
       setDraft(upi_id ?? "");
     } catch {
       if (isLatest()) setLoadError(true);
     }
-  }, [start]);
+  }, [start, email, reload]);
   useEffect(() => {
     // load() only sets state after the fetch resolves, so this doesn't cascade renders.
     load();
@@ -203,12 +238,13 @@ export function UpiCard() {
     if (wrong) return;
     setBusy(true);
     try {
-      await request("PUT", "/api/upi", { upi_id: value });
+      await request("PUT", "/api/upi", { upi_id: value, email });
       setSaved(value);
       setDraft(value ?? "");
       setDone(value === null ? "Removed" : "Saved");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save it.");
+      if (err instanceof ApiError && (err.status === 401 || err.details.code === "account_changed")) await reload();
     } finally {
       setBusy(false);
     }

@@ -169,8 +169,10 @@ export interface Payment {
 export interface PayeeUpi {
   /** Null if they have none, left the group, or it isn't in Indian rupees. */
   upi_id: string | null;
-  /** Whether they added or changed it in the last 7 days. */
+  /** Whether they added or changed it in the last 7 days, or `claimed`. */
   recent: boolean;
+  /** Whether their account became this person in the last 7 days. */
+  claimed: boolean;
 }
 
 export interface Activity {

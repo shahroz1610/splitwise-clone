@@ -152,7 +152,7 @@ export async function seed(stack: LocalStack): Promise<string[]> {
     const accounts: { id: string; email: string }[] = await sql`select id, email from auth.users where email in ${sql(USERS.map((u) => u.email))}`;
     const accountId = new Map(accounts.map((a) => [a.email, a.id]));
     for (const { email, upiId } of USERS) {
-      if (upiId && added.includes(email)) await sql`select save_upi_id(${accountId.get(email)!}, ${upiId})`;
+      if (upiId && added.includes(email)) await sql`insert into upi_ids (user_id, upi_id) values (${accountId.get(email)!}, ${upiId})`;
     }
 
     for (const group of GROUPS) {

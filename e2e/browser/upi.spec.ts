@@ -1,24 +1,25 @@
 import { readFileSync } from "node:fs";
 import { devices, type Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
-import { type Group, newGroup, newUser, payment, type User } from "../support/fixtures";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
+import { expense, type Group, newGroup, newUser, payment, type User } from "../support/fixtures";
 import { readQr } from "../support/qr";
 
 test.use(INTERCEPT);
 
 const ID = "ben@examplebank";
+const setId = (user: User, upi_id: string | null) => user.must("PUT", "/api/upi", { upi_id, email: user.email });
 
 /** Anna owes Ben 500 rupees for the Boat and 1,234.50 for the House. He has a UPI ID, unless it's null. */
 async function trip(page: Page, { currency = "INR", upiId = ID as string | null, joined = true } = {}) {
   const [anna, ben] = await Promise.all([newUser("Anna"), newUser("Ben")]);
   const group = await newGroup(anna, { name: "Goa", currency, people: ["Ben", "Cleo"] });
   if (joined) await group.join(ben, "Ben");
-  if (upiId) await ben.must("PUT", "/api/upi", { upi_id: upiId });
+  if (upiId) await setId(ben, upiId);
   const { Anna, Ben } = group.people;
-  await group.addExpense({ paidBy: Ben, among: [Anna], cents: 50000, description: "Boat" });
+  const boat = await group.addExpense({ paidBy: Ben, among: [Anna], cents: 50000, description: "Boat" });
   await group.addExpense({ paidBy: Ben, among: [Anna], cents: 123450, description: "House" });
   await signInAs(page, anna);
-  return { anna, ben, group };
+  return { anna, ben, group, boat };
 }
 
 const form = (page: Page) => page.getByRole("dialog", { name: "Settle up" });
@@ -50,6 +51,23 @@ async function catchLinks(page: Page) {
   });
   return () => page.evaluate(() => (window as unknown as { opened: string[] }).opened);
 }
+
+/** As when coming back to the window. Done once the group has been loaded again. */
+async function comeBack(page: Page) {
+  const loaded = page.waitForResponse((r) => r.url().endsWith("/state"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await (await loaded).finished();
+  await twoFrames(page);
+}
+
+/** The payments that are kept in the browser. */
+const kept = (page: Page) =>
+  page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("splitwisely-payment"))
+      .map((key) => localStorage.getItem(key))
+      .join(),
+  );
 
 const paymentsOf = async (user: User, group: Group) => (await group.state(user)).payments.map((p) => [p.amount_cents, p.note]);
 
@@ -88,7 +106,7 @@ test("in a group with another currency there's nothing to set, but one that's th
   await (await answered).finished();
   await expect(page.getByText("Invite link", { exact: true })).toBeVisible();
   await expect(page.getByLabel("UPI ID")).toHaveCount(0);
-  await anna.must("PUT", "/api/upi", { upi_id: "anna@examplebank" });
+  await setId(anna, "anna@examplebank");
   await page.reload();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByText("Removed", { exact: true })).toBeVisible();
@@ -104,7 +122,11 @@ test("paying someone on a phone: the ID to copy, and the amount in the form in t
   await expect(upi(page)).toContainText(`Pay Ben with UPI${ID}`);
   await expect(upi(page)).toContainText("Pay ₹1,734.50 at this ID in your UPI app, and check the name it shows.");
   await expect(upi(page)).toContainText("this app doesn't handle the money and can't see whether you paid");
-  await expect(upi(page)).toContainText("This ID was added or changed in the last 7 days.");
+  await expect(upi(page)).toContainText(
+    "An account joined as Ben in the last 7 days, and this is its ID. If you didn't expect that, ask Ben about it before you pay, and not in this app.",
+  );
+  // Before the link itself.
+  await expect(upi(page)).toContainText(/most UPI apps refuse links to a personal ID\. One may open, look ready to pay, and then decline\..*Try a payment link/);
   await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
   await expect(upi(page).getByText("Copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ID);
@@ -190,9 +212,30 @@ test.describe("at a computer", () => {
       await expect(link(page)).toBeHidden();
       // Ben records it as soon as he has the money.
       await ben.must("POST", group.path("/payments"), payment(group.people.Anna, group.people.Ben, 9990));
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await comeBack(page);
       await expect(recorded(page)).toBeVisible();
     });
+
+  test("the code on the screen doesn't change either, whether it's recorded or edited by someone else", async ({ page }) => {
+    const { ben, group, boat } = await trip(page);
+    const { Anna, Ben } = group.people;
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(Ben);
+    await form(page).getByRole("listitem").filter({ hasText: "Boat" }).click();
+    const href = `upi://pay?pa=${ID}&pn=Ben&am=500.00&cu=INR`;
+    expect(await readQr(page, await code(page).screenshot())).toBe(href);
+    await ben.must("PUT", group.path(`/expenses/${boat}`), expense({ paidBy: Ben, among: [Anna], cents: 90000, description: "Boat" }));
+    await comeBack(page);
+    await expect(changed(page)).toBeVisible();
+    expect(await readQr(page, await code(page).screenshot())).toBe(href);
+    await ben.must("POST", group.path("/payments"), payment(Anna, Ben, 50000, { [boat]: 50000 }));
+    await comeBack(page);
+    await expect(recorded(page)).toBeVisible();
+    await expect(changed(page)).toHaveCount(0);
+    await expect(amount(page)).toHaveValue("500.00");
+    expect(await readQr(page, await code(page).screenshot())).toBe(href);
+  });
 });
 
 test("only for whoever pays, to someone with an ID, in Indian rupees", async ({ page }) => {
@@ -235,7 +278,7 @@ test("someone without an ID only gets a line about it, and if it can't be looked
   await expect(form(page).getByText("Ben hasn't added a UPI ID. Everyone can add their own under Settings.")).toBeVisible();
   await expect(upi(page)).toHaveCount(0);
   await form(page).getByRole("button", { name: "Cancel" }).click();
-  await ben.must("PUT", "/api/upi", { upi_id: ID });
+  await setId(ben, ID);
   await page.route("**/upi", (route) => route.abort());
   await page.getByRole("button", { name: "Settle", exact: true }).click();
   await expect(form(page).getByText("Couldn't look up their UPI ID.")).toBeVisible();
@@ -260,7 +303,7 @@ test("the ID of one person is gone as soon as another is chosen", async ({ page 
   const id = group.people.Cleo;
   const cleo = await newUser("Cleo");
   await group.join(cleo, "Cleo");
-  await cleo.must("PUT", "/api/upi", { upi_id: "cleo@examplebank" });
+  await setId(cleo, "cleo@examplebank");
   await settle(page, group);
   await expect(upi(page)).toContainText(ID);
   const letGo = await holdNext(page, "GET", `/members/${id}/upi`);
@@ -270,6 +313,131 @@ test("the ID of one person is gone as soon as another is chosen", async ({ page 
   await expect(link(page)).toHaveCount(0);
   await letGo();
   await expect(upi(page)).toContainText("Pay Cleo with UPIcleo@examplebank");
+});
+
+test("the ID is looked up again on coming back, and it says so if it was changed or removed", async ({ page }) => {
+  const { ben, group } = await trip(page);
+  await settle(page, group);
+  await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+  await comeBack(page);
+  await expect(form(page).getByRole("alert")).toHaveCount(0);
+  await setId(ben, "ben.right@examplebank");
+  await comeBack(page);
+  await expect(upi(page).getByRole("alert")).toHaveText("Ben changed their UPI ID after you opened this. It was ben@examplebank before.");
+  await expect(link(page)).toHaveAttribute("href", /pa=ben\.right@examplebank&/);
+  await expect(upi(page).getByText("Copied")).toHaveCount(0);
+  await setId(ben, null);
+  await comeBack(page);
+  await expect(form(page).getByRole("alert")).toContainText("Ben can't be paid with UPI here any more: the ID ben.right@examplebank was removed after you opened this.");
+  await expect(upi(page)).toHaveCount(0);
+  await expect(link(page)).toHaveCount(0);
+});
+
+test("a page that still shows another account can't change the ID of who's signed in", async ({ page }) => {
+  const { anna, ben, group } = await trip(page);
+  await setId(anna, "anna@examplebank");
+  const field = page.getByLabel("UPI ID");
+  const benHas = async () => (await ben.must("GET", "/api/upi")).upi_id;
+  for (const act of [
+    // Before this page knows.
+    async () => {
+      await field.fill("anna.new@examplebank");
+      await page.getByRole("button", { name: "Save UPI ID" }).click();
+    },
+    () => page.getByRole("button", { name: "Remove", exact: true }).click(),
+    // And once it does.
+    async () => {
+      await field.fill("anna.new@examplebank");
+      await comeBack(page);
+    },
+  ]) {
+    await signInAs(page, anna);
+    await page.goto("about:blank");
+    await page.goto(`/groups/${group.id}#settings`);
+    await expect(field).toHaveValue("anna@examplebank");
+    // In another tab.
+    await signInAs(page, ben);
+    await act();
+    await expect(field).toHaveValue(ID);
+    expect(await benHas()).toBe(ID);
+  }
+  // Nor while his is still being looked up: what Anna typed is gone at once.
+  await signInAs(page, anna);
+  await page.goto("about:blank");
+  await page.goto(`/groups/${group.id}#settings`);
+  await expect(field).toHaveValue("anna@examplebank");
+  await field.fill("anna.new@examplebank");
+  await signInAs(page, ben);
+  const letGo = await holdNext(page, "GET", "/api/upi");
+  await comeBack(page);
+  await expect(field).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Save UPI ID" })).toBeDisabled();
+  await letGo();
+  await expect(field).toHaveValue(ID);
+
+  await field.fill("ben.new@examplebank");
+  await page.getByRole("button", { name: "Save UPI ID" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(await benHas()).toBe("ben.new@examplebank");
+  expect((await anna.must("GET", "/api/upi")).upi_id).toBe("anna@examplebank");
+});
+
+/** What the form says if someone else changed what's owed. */
+const changed = (page: Page) => form(page).getByRole("status").filter({ hasText: "after you opened this. The amount is still" });
+
+test.describe("the amount stays what it was, though nobody typed it, when what's owed changes meanwhile:", () => {
+  const tick = (page: Page) => form(page).getByRole("listitem").filter({ hasText: "Boat" }).click();
+
+  test("the other person records it for the same expense", async ({ page }) => {
+    const { ben, group, boat } = await trip(page);
+    await settle(page, group);
+    await tick(page);
+    await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+    await ben.must("POST", group.path("/payments"), payment(group.people.Anna, group.people.Ben, 50000, { [boat]: 50000 }));
+    await comeBack(page);
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await expect(recorded(page)).toHaveText("₹500.00 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
+      await expect(amount(page)).toHaveValue("500.00");
+      await expect(link(page)).toHaveAttribute("href", /am=500\.00&/);
+      await expect(record(page)).toHaveCount(0);
+      expect(await kept(page)).toContain('"basis":50000');
+    }
+  });
+
+  test("the expense is edited", async ({ page }) => {
+    const { ben, group, boat } = await trip(page);
+    const { Anna, Ben } = group.people;
+    await settle(page, group);
+    await tick(page);
+    await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+    await ben.must("PUT", group.path(`/expenses/${boat}`), expense({ paidBy: Ben, among: [Anna], cents: 90000, description: "Boat" }));
+    await comeBack(page);
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await expect(changed(page)).toContainText("What's open on what you ticked changed from ₹500.00 to ₹900.00 after you opened this. The amount is still ₹500.00.");
+      await expect(amount(page)).toHaveValue("500.00");
+      await expect(link(page)).toHaveAttribute("href", /am=500\.00&/);
+    }
+    // It only follows if they want that.
+    await changed(page).getByRole("button", { name: "Use ₹900.00" }).click();
+    await expect(amount(page)).toHaveValue("900.00");
+    await expect(changed(page)).toHaveCount(0);
+    // Or if they change something themselves.
+    await amount(page).fill("");
+    await tick(page);
+    await tick(page);
+    await expect(amount(page)).toHaveValue("900.00");
+  });
+
+  test("another payment is recorded, with nothing ticked", async ({ page }) => {
+    const { ben, group } = await trip(page);
+    await settle(page, group);
+    await ben.must("POST", group.path("/payments"), payment(group.people.Anna, group.people.Ben, 50000));
+    await comeBack(page);
+    await expect(changed(page)).toContainText("What you owe Ben changed from ₹1,734.50 to ₹1,234.50 after you opened this. The amount is still ₹1,734.50.");
+    await expect(amount(page)).toHaveValue("1734.50");
+  });
 });
 
 test.describe("coming back from the UPI app", () => {
@@ -315,20 +483,19 @@ test.describe("coming back from the UPI app", () => {
 
   test("closing the form forgets it, and without leaving it nothing is kept", async ({ page }) => {
     const { group } = await goAndPay(page);
-    const kept = () => page.evaluate(() => localStorage.getItem("splitwisely-payment"));
-    expect(await kept()).toContain("By UPI");
-    expect(await kept()).not.toContain("examplebank");
+    expect(await kept(page)).toContain("By UPI");
+    expect(await kept(page)).not.toContain("examplebank");
     await form(page).getByRole("button", { name: "Cancel" }).click();
-    expect(await kept()).toBeNull();
+    expect(await kept(page)).toBe("");
     await settle(page, group);
     await amount(page).fill("5");
-    expect(await kept()).toBeNull();
+    expect(await kept(page)).toBe("");
     await page.reload();
     await expect(page.getByText("You are owed", { exact: true })).toBeVisible();
     await expect(form(page)).toHaveCount(0);
   });
 
-  test("it doesn't open for someone else, in another group, after a day, or once signed out", async ({ page }) => {
+  test("it doesn't open in another group, after a day, once signed out, or for someone else, who doesn't find it in the browser either", async ({ page }) => {
     const { anna, ben, group } = await goAndPay(page);
     const other = await newGroup(anna, { name: "Other", currency: "INR", people: ["Ben"] });
     const nothing = async (id: string, name: string) => {
@@ -336,34 +503,77 @@ test.describe("coming back from the UPI app", () => {
       await expect(page.getByRole("heading", { name })).toBeVisible();
       await expect(form(page)).toHaveCount(0);
     };
+    const age = (hours: number) =>
+      page.evaluate((ms) => {
+        for (const key of Object.keys(localStorage).filter((k) => k.startsWith("splitwisely-payment")))
+          localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), at: Date.now() - ms }));
+      }, hours * 3_600_000);
     await nothing(other.id, "Other");
-    await page.context().clearCookies();
+    await age(23);
+    await page.goto(`/groups/${group.id}`);
+    await expect(form(page)).toBeVisible();
+    await age(25);
+    await nothing(other.id, "Other");
+    await nothing(group.id, "Goa");
+
+    const pay = async () => {
+      await settle(page, group);
+      await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+      expect(await kept(page)).toContain(anna.email);
+    };
+    await pay();
+    await page.goto("/");
     await signInAs(page, ben);
     await nothing(group.id, "Goa");
-    await page.context().clearCookies();
+    expect(await kept(page)).toBe("");
     await signInAs(page, anna);
-    await page.goto(`/groups/${group.id}`);
-    await expect(form(page)).toBeVisible();
-
-    const age = (ms: number) =>
-      page.evaluate((ms) => {
-        const draft = JSON.parse(localStorage.getItem("splitwisely-payment")!);
-        localStorage.setItem("splitwisely-payment", JSON.stringify({ ...draft, at: Date.now() - ms }));
-      }, ms);
-    await age(23 * 60 * 60 * 1000);
-    await page.goto(`/groups/${other.id}`);
-    await page.goto(`/groups/${group.id}`);
-    await expect(form(page)).toBeVisible();
-    await age(25 * 60 * 60 * 1000);
-    await nothing(other.id, "Other");
-    await nothing(group.id, "Goa");
-
-    await settle(page, group);
-    await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+    await pay();
     await page.goto("/");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByLabel("Email")).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("splitwisely-payment"))).toBeNull();
+    expect(await kept(page)).toBe("");
+  });
+
+  test("nothing of it is left for whoever signs in next in another tab, though the form was still open here", async ({ page }) => {
+    const { ben, group } = await goAndPay(page);
+    await form(page).getByLabel("Note (optional)").fill("Between you and me");
+    const tab = await page.context().newPage();
+    await tab.goto("/");
+    await tab.getByRole("button", { name: "Sign out" }).click();
+    await expect(tab.getByLabel("Email")).toBeVisible();
+    expect(await kept(tab)).toBe("");
+    await signInAs(tab, ben);
+    await comeBack(page);
+    await expect(form(page)).toHaveCount(0);
+    expect(await kept(page)).toBe("");
+    await tab.goto(`/groups/${group.id}`);
+    await expect(tab.getByRole("heading", { name: "Goa" })).toBeVisible();
+    await expect(form(tab)).toHaveCount(0);
+  });
+
+  test("closing a form leaves the one in another tab, and a payment to that person forgets it", async ({ page }) => {
+    const { anna, ben, group, boat } = await goAndPay(page);
+    const other = await newGroup(anna, { name: "Other", currency: "INR", people: ["Ben"] });
+    await other.join(ben, "Ben");
+    const tab = await page.context().newPage();
+    await tab.goto(`/groups/${other.id}`);
+    await other.addExpense({ paidBy: other.people.Ben, among: [other.people.Anna], cents: 7700 });
+    await settle(tab, other);
+    await upi(tab).getByRole("button", { name: "Copy the UPI ID" }).click();
+    await form(page).getByRole("button", { name: "Cancel" }).click();
+    await tab.reload();
+    await expect(amount(tab)).toHaveValue("77.00");
+    // An expense that's opened from a notification comes first. It's still kept, but not shown.
+    await tab.goto("about:blank");
+    await settle(page, group);
+    await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+    await page.goto(`/groups/${group.id}?expense=${boat}`);
+    await page.getByRole("button", { name: "Settle this" }).click();
+    expect(await kept(page)).toContain(group.id);
+    await record(page).click();
+    await expect(form(page)).toHaveCount(0);
+    expect(await kept(page)).not.toContain(group.id);
+    expect(await kept(page)).toContain(other.id);
   });
 
   test("if the other person recorded it meanwhile, it says so before it's recorded again", async ({ page }) => {
@@ -375,7 +585,7 @@ test.describe("coming back from the UPI app", () => {
     await expect(amount(page)).toHaveValue("200 + 50.50");
     await expect(record(page)).toBeVisible();
     await ben.must("POST", group.path("/payments"), payment(Anna, Ben, 25050));
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await comeBack(page);
     await expect(recorded(page)).toHaveText("₹250.50 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
     await expect(record(page)).toHaveCount(0);
     await page.reload();

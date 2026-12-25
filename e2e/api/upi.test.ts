@@ -5,9 +5,13 @@ import { type Group, newGroup, newUser, type User } from "../support/fixtures";
 import { readSession } from "../support/session";
 
 const ID = "anna@examplebank";
-const NONE = { upi_id: null, recent: false };
+const NONE = { upi_id: null, recent: false, claimed: false };
 
-const set = (user: Client, upi_id: unknown) => user.send("PUT", "/api/upi", { upi_id });
+/** As the page of `shown` does it, which is normally whoever is signed in. */
+const set = (user: Client, upi_id: unknown, shown = user as User) => user.send("PUT", "/api/upi", { upi_id, email: shown.email });
+/** Pretend that someone's account became who they are in their groups this many days ago. */
+const joined = async (user: User, days: number) =>
+  void (await sql`update members set linked_at = now() - ${days} * interval '1 day' where auth_user_id = ${await userId(user.email)}`);
 const own = async (user: Client) => (await user.must("GET", "/api/upi")).upi_id;
 /** Where `name` gets paid, as `user` sees it. */
 const payee = (user: Client, group: Group, name: string) => user.send("GET", group.path(`/members/${group.people[name]}/upi`));
@@ -30,7 +34,7 @@ describe("one's own", () => {
     for (const id of [ID, "9876500000@examplebank"]) {
       expect((await set(anna, `  ${id} `)).status).toBe(200);
       expect(await own(anna)).toBe(id);
-      for (const g of [group, other]) expect((await payee(ben, g, "Anna")).data).toEqual({ upi_id: id, recent: true });
+      for (const g of [group, other]) expect((await payee(ben, g, "Anna")).data).toEqual({ upi_id: id, recent: true, claimed: true });
     }
     expect(await own(ben)).toBeNull();
     expect((await set(anna, null)).status).toBe(200);
@@ -60,11 +64,13 @@ describe("one's own", () => {
       expect(reply.data.error).toBeString();
     }
     // Other sites can send this without asking first.
-    expect((await anna.send("PUT", "/api/upi", JSON.stringify({ upi_id: "eve@bank" }), { "content-type": "text/plain" })).status).toBe(400);
+    expect((await anna.send("PUT", "/api/upi", JSON.stringify({ upi_id: "eve@bank" }), { "content-type": "text/plain" })).status).toBe(409);
     expect(await own(anna)).toBe(ID);
     const id = await userId(anna.email);
     for (const wrong of ["anna@bank&am=1", "anna@bank\n", "a@example.com", `${"a".repeat(100)}@bank`])
-      await expect((async () => await sql`select save_upi_id(${id}, ${wrong})`)()).rejects.toThrow("upi_ids_upi_id_check");
+      await expect(
+        (async () => await sql`insert into upi_ids (user_id, upi_id) values (${id}, ${wrong}) on conflict (user_id) do update set upi_id = excluded.upi_id`)(),
+      ).rejects.toThrow("upi_ids_upi_id_check");
   });
 
   test("nobody else can set or remove it, whatever they send", async () => {
@@ -72,8 +78,9 @@ describe("one's own", () => {
     await set(anna, ID);
     const annaId = await userId(anna.email);
     const attempts: [string, string, unknown][] = [
-      ["PUT", "/api/upi", { upi_id: "eve@examplebank", user_id: annaId, p_user_id: annaId, member_id: group.people.Anna, email: anna.email }],
-      ["PUT", `/api/upi?user_id=${annaId}`, { upi_id: "eve@examplebank" }],
+      ["PUT", "/api/upi", { upi_id: "eve@examplebank", user_id: annaId, p_user_id: annaId, member_id: group.people.Anna, email: ben.email }],
+      ["PUT", "/api/upi", { upi_id: "eve@examplebank", email: anna.email }],
+      ["PUT", `/api/upi?user_id=${annaId}`, { upi_id: "eve@examplebank", email: ben.email }],
       ["PATCH", group.path(`/members/${group.people.Anna}`), { upi_id: "eve@examplebank" }],
       ["PATCH", group.path(`/members/${group.people.Dora}`), { upi_id: "eve@examplebank", auth_user_id: annaId }],
       ["POST", group.path("/members"), { name: "Eve", upi_id: "eve@examplebank" }],
@@ -87,20 +94,40 @@ describe("one's own", () => {
     expect(await own(ben)).toBe("eve@examplebank");
   });
 
-  test("not when signed out, nor with a copy of a sign-in that has ended", async () => {
+  test("not from a page that still shows another account, neither setting nor removing it", async () => {
+    const [anna, ben] = await Promise.all([newUser("Anna"), newUser("Ben")]);
+    await set(ben, "ben@examplebank");
+    // Ben signed in in another tab. This one is still Anna's.
+    for (const id of [ID, null]) {
+      const reply = await set(ben, id, anna);
+      expect([reply.status, reply.data.code]).toEqual([409, "account_changed"]);
+      // One that doesn't say.
+      expect((await ben.send("PUT", "/api/upi", { upi_id: id })).status).toBe(409);
+    }
+    expect(await own(ben)).toBe("ben@examplebank");
+    expect(await own(anna)).toBeNull();
+    expect((await ben.must("GET", "/api/upi")).email).toBe(ben.email);
+  });
+
+  test("not when signed out, and with a copy of a sign-in that has ended it can only be removed", async () => {
     const anna = await newUser("Anna");
     await set(anna, ID);
-    for (const [method, body] of [["GET"], ["PUT", { upi_id: "eve@examplebank" }], ["PUT", { upi_id: null }]] as [string, unknown?][])
+    for (const [method, body] of [["GET"], ["PUT", { upi_id: "eve@examplebank", email: anna.email }], ["PUT", { upi_id: null, email: anna.email }]] as [string, unknown?][])
       expect((await new Client().send(method, "/api/upi", body)).status).toBe(401);
 
     const thief = new Client();
     const { cookie } = readSession(anna);
     thief.cookies.set(cookie, anna.cookies.get(cookie)!);
     await anna.must("POST", "/auth/signout", { everywhere: true });
-    expect((await set(thief, "eve@examplebank")).status).toBe(401);
-    expect((await set(thief, null)).status).toBe(401);
+    const refused = await set(thief, "eve@examplebank", anna);
+    expect(refused.status).toBe(403);
+    // Where the database can't see sign-ins, it says this to people who are signed in.
+    expect(refused.data.error).toContain("can't confirm that this sign-in is still valid");
     await anna.signIn();
     expect(await own(anna)).toBe(ID);
+    // For the same reason, removing doesn't depend on it. It can't send money anywhere else.
+    expect((await set(thief, null, anna)).status).toBe(200);
+    expect(await own(anna)).toBeNull();
   });
 });
 
@@ -143,13 +170,42 @@ describe("who can see it", () => {
 
   test("it says so for a week after it was changed, but not after saving the same one again", async () => {
     const { anna, ben, group } = await trip();
+    await joined(anna, 8);
     await set(anna, ID);
+    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: true, claimed: false });
     await sql`update upi_ids set changed_at = now() - interval '7 days 1 minute' where user_id = ${await userId(anna.email)}`;
-    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: false });
+    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: false, claimed: false });
     await set(anna, ID);
-    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: false });
+    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: ID, recent: false, claimed: false });
     await set(anna, "new@examplebank");
-    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: "new@examplebank", recent: true });
+    expect((await payee(ben, group, "Anna")).data).toEqual({ upi_id: "new@examplebank", recent: true, claimed: false });
+  });
+
+  test("it also says so for a week after an account became that person, however old its ID is, and each time another one does", async () => {
+    const { anna, group } = await trip();
+    const old = async (user: User) => {
+      await set(user, `${user.name.toLowerCase()}@examplebank`);
+      await sql`update upi_ids set changed_at = now() - interval '60 days' where user_id = ${await userId(user.email)}`;
+    };
+    const [mallory, dora] = await Promise.all([newUser("Mallory"), newUser("Dora")]);
+    await Promise.all([old(mallory), old(dora)]);
+    const seen = async () => (await payee(anna, group, "Dora")).data;
+    expect(await seen()).toEqual(NONE);
+    // Whatever was owed to Dora would go to Mallory.
+    await group.join(mallory, "Dora");
+    expect(await seen()).toEqual({ upi_id: "mallory@examplebank", recent: true, claimed: true });
+    await joined(mallory, 8);
+    // Changing something else about her doesn't count.
+    await anna.must("PATCH", group.path(`/members/${group.people.Dora}`), { name: "Dora B" });
+    await mallory.must("PATCH", group.path("/notifications"), { on: false });
+    await anna.must("PATCH", group.path(`/members/${group.people.Dora}`), { archived: true });
+    await anna.must("PATCH", group.path(`/members/${group.people.Dora}`), { archived: false });
+    expect(await seen()).toEqual({ upi_id: "mallory@examplebank", recent: false, claimed: false });
+
+    await sql`update members set auth_user_id = null where id = ${group.people.Dora}`;
+    expect(await seen()).toEqual(NONE);
+    await group.join(dora, "Dora");
+    expect(await seen()).toEqual({ upi_id: "dora@examplebank", recent: true, claimed: true });
   });
 });
 

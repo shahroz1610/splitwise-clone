@@ -111,7 +111,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
-- **Only you can set, change or remove your UPI ID**, and it takes a sign-in that hasn't ended. Nobody can add one for someone else, not even for a person without an account, because
+- **Only you can set, change or remove your UPI ID**, and setting it takes a sign-in that hasn't ended. A page that still shows another account, because someone else signed in in
+  another tab, can't change it. Nobody can add one for someone else, not even for a person without an account, because
   that's where the money would go. The server only gives it to active members of a group in Indian rupees that you're active in, and the app only asks for it when they're about to pay you.
   It isn't in exports, activity, notifications, invites or links for picking. Someone who has seen it may of course have written it down.
 - **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
@@ -148,9 +149,11 @@ This is only there in a group in Indian rupees, for a new payment that you make 
 - **The payment link comes last, because it often doesn't work.** NPCI, which runs UPI, has told apps since April 2024 to refuse payments between people that start from a link
   (its circulars OC-76A and OC-76C). An app may open with everything filled in and then decline. On an iPhone with several UPI apps, the phone decides which one opens. If there's none, nothing happens.
 - **Check the name your UPI app shows** before you pay. It comes from the bank, and the one here is only what the group calls that person. If an ID was added or changed in the last 7 days,
-  the form says so: someone who got into an account could have put in their own.
+  the form says so: someone who got into an account could have put in their own. It also does if an account joined as that person in the last 7 days, because whoever has the invite link can
+  choose anyone who hasn't joined yet. The ID is looked up again when you come back to the form, which says so if it was changed or removed.
+- **The amount doesn't change by itself.** If someone else changes what's owed while you're paying, the form says so and keeps the amount, because that's what you paid.
 - **The app never knows whether you paid**, so it records nothing by itself. What you filled in is kept on the device while you're in the other app, for a day at most, even if the phone drops the page.
-  Closing the form or signing out deletes it. If the same payment is recorded meanwhile, by the other person for example, the form says so before you record it again.
+  Closing the form, recording a payment to that person or signing out deletes it, and nobody else who signs in there sees it. If the same payment is recorded meanwhile, by the other person for example, the form says so before you record it again.
 
 The amount, name and note in the code are what's in the form. Signs other than letters, digits, dots and hyphens are left out of the name and note, because some apps refuse them.
 
@@ -338,7 +341,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 13. [`017_receipt_scans.sql`](supabase/migrations/017_receipt_scans.sql) — the limits for scanning receipts. The version before this keeps working on it. Scanning stays off
     until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
 14. [`018_payment_parts.sql`](supabase/migrations/018_payment_parts.sql) — what payments are for. The version before this keeps working on it.
-15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs. The version before this keeps working on it.
+15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs, and when an account joined as someone. The version before this keeps working on it.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -348,7 +351,7 @@ select rolbypassrls from pg_roles where rolname = 'postgres';
 ```
 
 Both have to be `true`, as they are on the local stack. If one isn't, 014 still runs, but its function `is_live_session` can't see any sign-ins. Then notifications can't be
-turned on or sent, so leave out the `VAPID_` variables, nobody can save a UPI ID, and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
+turned on or sent, so leave out the `VAPID_` variables, nobody can save a UPI ID (removing one works), and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
