@@ -277,6 +277,24 @@ test.describe("at a computer", () => {
     expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await kept(page)).toBe("");
   });
+
+  test("an ID they copied is named rather than one that was only on the screen", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 700 });
+    const { ben, group } = await trip(page);
+    await settle(page, group);
+    await expect(code(page)).toBeVisible();
+    await upi(page).getByRole("button", { name: "Copy the UPI ID" }).click();
+    const alert = form(page).getByRole("alert");
+    for (const id of ["ben.second@examplebank", "ben.third@examplebank"]) {
+      await setId(ben, id);
+      await comeBack(page);
+      await expect(upi(page).locator("code")).toHaveText(id);
+      await expect(alert).toHaveText(`Ben changed their UPI ID after you opened this. The UPI ID you had from here was ${ID}.`);
+    }
+    await setId(ben, null);
+    await comeBack(page);
+    await expect(alert).toContainText(`The UPI ID you had from here is ${ID}.`);
+  });
 });
 
 test("only for whoever pays, to someone with an ID, in Indian rupees", async ({ page }) => {

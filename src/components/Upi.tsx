@@ -9,6 +9,8 @@ import { MAX_UPI_ID, PICTURE_LIMIT, USUAL_LIMIT, upiIdError, upiLink } from "@/l
 import { useGroup } from "./store";
 import { Button, buttonClass, Card, cx, ErrorText, Field, Input } from "./ui";
 
+const withLast = (id: string) => (ids: string[]) => [...ids.filter((x) => x !== id), id];
+
 /**
  * In the form of a payment, for whoever is about to make it: where the other person gets paid, and the amount as a QR code. Only for groups in Indian rupees.
  *
@@ -38,8 +40,10 @@ export function PayWithUpi({
   /** The ID that was here until they changed or removed it. */
   const [before, setBefore] = useState<string | null>(null);
   const latest = useRef<string | null>(null);
-  /** The IDs they copied, or had in a code they saw or a link they opened. The latest one last. */
+  /** The IDs they copied, or opened a code or a link of. The latest one last. */
   const [used, setUsed] = useState<string[]>([]);
+  /** The same for the ones in a code that was on the screen. They may not have scanned it. */
+  const [seen, setSeen] = useState<string[]>([]);
 
   const start = useLatest();
   const load = useCallback(async () => {
@@ -67,7 +71,8 @@ export function PayWithUpi({
 
   const upiId = canHaveOne ? payee?.upi_id : null;
   const last = before ?? payee?.upi_id;
-  const other = used.findLast((id) => id !== upiId);
+  const isOther = (id: string) => id !== upiId;
+  const other = used.findLast(isOther) ?? seen.findLast(isOther);
   // Goes to the next line in one piece, unless it's too long for that.
   const usedBefore = other && (
     <span className="inline-block max-w-full wrap-anywhere">
@@ -77,12 +82,11 @@ export function PayWithUpi({
   const link = useMemo(() => (upiId ? upiLink({ upiId, name: to.name, cents, note }) : null), [upiId, to.name, cents, note]);
   const code = useMemo(() => link && qrCode(link), [link]);
 
-  const use = useCallback((id: string) => setUsed((ids) => [...ids.filter((x) => x !== id), id]), []);
   const hasCode = code !== null;
   useEffect(() => {
     // Nothing tells whether they scan it. At a computer it's always there.
-    if (upiId && hasCode && (showCode || !window.matchMedia("(pointer: coarse)").matches)) use(upiId);
-  }, [upiId, hasCode, showCode, use]);
+    if (upiId && hasCode && (showCode || !window.matchMedia("(pointer: coarse)").matches)) setSeen(withLast(upiId));
+  }, [upiId, hasCode, showCode]);
 
   if (error) {
     return (
@@ -107,7 +111,7 @@ export function PayWithUpi({
   if (!upiId) return <p className="text-xs text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own under Settings.</p>;
 
   function leave() {
-    use(upiId!);
+    setUsed(withLast(upiId!));
     onLeaving();
   }
 

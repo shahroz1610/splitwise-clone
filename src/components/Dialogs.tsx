@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
@@ -45,8 +45,28 @@ export function Dialogs() {
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** Have a notice be seen when it appears, wherever someone had scrolled to before they went to pay. */
-const scrollTo = (notice: HTMLElement | null) => notice?.scrollIntoView({ block: "nearest" });
+/** Have a notice or an error be seen when it appears, wherever someone had scrolled to. */
+const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
+/** Put the list back to where it was on the screen, after a tick changed what's around it: by scrolling, or else with a shorter form or some empty space. */
+function putBack(list: HTMLElement, top: number) {
+  const scroller = list.closest<HTMLElement>(".overflow-y-auto")!;
+  const moved = () => list.getBoundingClientRect().top - top;
+  let [above, below] = [0, 0];
+  list.style.margin = "0";
+  scroller.style.maxHeight = "";
+  // In a few steps, because a form in the middle of the screen moves by only half of what's added.
+  for (let i = 0; i < 12; i++) {
+    scroller.scrollTop += moved();
+    const rest = moved();
+    if (Math.abs(rest) < 1) return;
+    if (rest > 0) below += rest;
+    else if (scroller.scrollHeight > scroller.clientHeight) above -= rest;
+    // On a phone it stands on the bottom edge, so what's added below the list pushes that up.
+    else scroller.style.maxHeight = `${scroller.clientHeight + rest}px`;
+    list.style.margin = `${above}px 0 ${below}px`;
+  }
+}
 
 /** Payments recorded from this page. The next form may be open before the group has been loaded again with them. */
 const recordedHere = new Set<string>();
@@ -67,8 +87,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   const [toggled, setToggled] = useState(false);
   const [date, setDate] = useState(draft?.date ?? payment?.payment_date ?? today());
   const [note, setNote] = useState(draft?.note ?? payment?.note ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  /** A new object each time, so that the same one is scrolled to again. */
+  const [error, setError] = useState<{ text: string } | null>(null);
+  /** What the notices said when saving started. They stay like that until it's done: they'd be about this payment itself, and one that goes and comes back moves the form. */
+  const [held, setHeld] = useState<{ recorded: boolean; dueChanged: boolean; dueNow: number } | null>(null);
+  const saving = held !== null;
   /** Whether they went to another app to pay. From then on what's filled in here is kept, because a phone may drop the page meanwhile. */
   const [leaving, setLeaving] = useState(draft !== undefined);
   /** When the newest payment there was when this was opened was recorded. */
@@ -130,12 +153,35 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   const payee = to === meId ? "you" : people.find((m) => m.id === to)?.name;
 
   /** Whether the same payment has been recorded since: by someone else, or by a request whose answer never got here. */
-  const recorded =
-    !payment && !saving && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents && !recordedHere.has(p.id));
+  const recordedNow =
+    !payment && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents && !recordedHere.has(p.id));
 
-  const dueNow = due(from, to, ticked);
+  const dueByNow = due(from, to, ticked);
   /** Whether someone else changed what's owed since the amount was chosen, and it isn't about that amount. */
-  const dueChanged = !payment && !saving && !recorded && cents > 0 && dueNow !== basis && dueNow !== cents;
+  const dueChangedNow = !payment && !recordedNow && cents > 0 && dueByNow !== basis && dueByNow !== cents;
+  const notices = held ?? { recorded: recordedNow, dueChanged: dueChangedNow, dueNow: dueByNow };
+  const { recorded, dueChanged, dueNow } = notices;
+
+  const errorBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) scrollTo(errorBox.current);
+  }, [error]);
+
+  const list = useRef<HTMLFieldSetElement>(null);
+  /** Where the list was on the screen when something in it was tapped. It stays there, so that the next tap doesn't hit another expense. */
+  const listTop = useRef<number | null>(null);
+  const tappedAt = useRef(Number.NEGATIVE_INFINITY);
+  const [, renderAgain] = useReducer((n: number) => n + 1, 0);
+  /** The buttons under the amount go a moment after the tap that left it. */
+  function onSymbolsGone() {
+    if (performance.now() - tappedAt.current > 1000) return;
+    listTop.current = list.current?.getBoundingClientRect().top ?? null;
+    renderAgain();
+  }
+  useLayoutEffect(() => {
+    if (list.current && listTop.current !== null) putBack(list.current, listTop.current);
+    listTop.current = null;
+  });
 
   const [draftId] = useState(() => draft?.id ?? `${Date.now()}-${Math.random()}`);
   const [account] = useState(state!.viewer.account);
@@ -157,6 +203,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   }
 
   function toggle(id: string) {
+    listTop.current = list.current!.getBoundingClientRect().top;
+    tappedAt.current = performance.now();
     const next = new Set(ticked);
     if (!next.delete(id)) next.add(id);
     setTicks({ ...ticks, [pair]: next });
@@ -168,9 +216,9 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (from === to) return setError("Choose two different people.");
-    if (!(cents > 0)) return setError(unclear ?? "Enter an amount greater than zero.");
-    setSaving(true);
+    if (from === to) return setError({ text: "Choose two different people." });
+    if (!(cents > 0)) return setError({ text: unclear ?? "Enter an amount greater than zero." });
+    setHeld(notices);
     try {
       const { id } = await api<{ id: string }>(payment ? "PATCH" : "POST", payment ? `/payments/${payment.id}` : "/payments", {
         from_member: from,
@@ -186,9 +234,9 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
     } catch (err) {
       // So that the message is about what's there to see. Without an answer, it may have been recorded.
       if (!(err instanceof ApiError) || err.details.code === "parts_changed") await reload();
-      setError(err instanceof Error ? err.message : "Could not save the payment.");
+      setError({ text: err instanceof Error ? err.message : "Could not save the payment." });
     } finally {
-      setSaving(false);
+      setHeld(null);
     }
   }
 
@@ -209,7 +257,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
       }
     >
       {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
-      <form id="settle-form" onSubmit={submit} className="space-y-4">
+      <form id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
           <ArrowRight className="text-muted" />
@@ -249,6 +297,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             label={`Amount (${state?.settings.currency})`}
             value={amount}
             onChange={setTyped}
+            onSymbolsGone={onSymbolsGone}
             fmt={fmt}
             placeholder="0.00"
             className="tabular text-lg"
@@ -275,6 +324,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
                   setTyped(centsToInput(dueNow));
                   setBasis(dueNow);
                 }}
+                disabled={saving}
               >
                 Use {fmt(dueNow)}
               </Button>
@@ -288,6 +338,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         )}
         <ExpensePicker
           key={pair}
+          ref={list}
           open={open}
           ticked={ticked}
           onToggle={toggle}
@@ -307,7 +358,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           </Field>
         </div>
         {payeeWithUpi && <PayWithUpi key={to} to={payeeWithUpi} cents={cents} note={note} onLeaving={() => setLeaving(true)} />}
-        <ErrorText>{error}</ErrorText>
+        {error && (
+          <div ref={errorBox}>
+            <ErrorText>{error.text}</ErrorText>
+          </div>
+        )}
       </form>
     </Modal>
   );

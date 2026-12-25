@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, stat, test, twoFrames } from "../support/browser";
 import { expense, type Group, newGroup, newUser, payment } from "../support/fixtures";
 
 test.use(INTERCEPT);
@@ -542,6 +542,127 @@ test("the same between two others, and when someone pays the viewer", async ({ p
   await refresh(page);
   await expect(recorded(page)).toHaveText("€40.00 from Ben to you was recorded after you opened this. Only record it again if it was paid twice.");
 });
+
+/** Anna is about to pay the Boat, 500 euros, which someone changes to 900 meanwhile. */
+async function boatChanges(page: Page) {
+  const world = await flat(page);
+  const boat = await world.owed("Boat", 50000, "2026-05-01");
+  await world.owed("House", 123450, "2026-05-02");
+  const setBoat = (cents: number) => world.anna.must("PUT", world.group.path(`/expenses/${boat}`), expense({ paidBy: world.Ben, among: [world.Anna], cents, description: "Boat" }));
+  await page.goto(`/groups/${world.group.id}`);
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await tap(page, /Boat/, true);
+  await setBoat(90000);
+  await refresh(page);
+  await expect(changed(page)).toBeInViewport({ ratio: 1 });
+  return { ...world, setBoat };
+}
+
+test.describe("when saving fails with a notice there, the error is what's seen:", () => {
+  const cases = {
+    "the server has a problem": {
+      says: "Database is down.",
+      notice: "to €900.00",
+      fail: (page: Page) => page.route("**/payments", (r) => r.fulfill({ status: 500, json: { error: "Database is down." } })),
+    },
+    "what's open has changed again": {
+      says: "What's open on these expenses has changed",
+      notice: "to €300.00",
+      fail: (_: Page, setBoat: (cents: number) => Promise<unknown>) => setBoat(30000),
+    },
+    "there's no connection": { says: "Failed to fetch", notice: "to €900.00", fail: (page: Page) => page.route("**/payments", (r) => r.abort()) },
+  };
+  for (const [name, { says, notice, fail }] of Object.entries(cases))
+    test(name, async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 560 });
+      const { setBoat } = await boatChanges(page);
+      await fail(page, setBoat);
+      const note = form(page).getByLabel("Note (optional)");
+      const scroller = form(page).locator(".overflow-y-auto");
+      const error = form(page).locator("form > :last-child").filter({ hasText: says });
+      await note.fill("Cash");
+      // The buttons under the amount go a moment later.
+      await expect(form(page).getByRole("button", { name: "Plus" })).toHaveCount(0);
+      await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      const before = await scroller.evaluate((el) => el.scrollTop);
+      expect(before).toBeGreaterThan(100);
+      await note.press("Enter");
+      await expect(error).toBeInViewport({ ratio: 0.95 });
+      await expect(changed(page)).toContainText(notice);
+      await expect(changed(page)).not.toBeInViewport({ ratio: 1 });
+      await expect(note).toBeFocused();
+      // Nor does loading the group again bring the notice back into view.
+      await refresh(page);
+      await twoFrames(page);
+      await expect(error).toBeInViewport({ ratio: 0.95 });
+      expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(before);
+    });
+});
+
+test("a notice stays while it's being saved, and the same error is scrolled to again", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 560 });
+  await boatChanges(page);
+  const note = form(page).getByLabel("Note (optional)");
+  const scroller = form(page).locator(".overflow-y-auto");
+  const letGo = await holdNext(page, "POST", "/payments");
+  await note.press("Enter");
+  await expect(form(page).getByRole("button", { name: "Saving…" })).toBeVisible();
+  await expect(changed(page).getByRole("button", { name: "Use €900.00" })).toBeDisabled();
+  await letGo();
+  await expect(form(page)).toBeHidden();
+
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await amount(page).fill("0");
+  for (let i = 0; i < 2; i++) {
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    await form(page).getByRole("button", { name: "Record payment" }).click();
+    await expect(form(page).getByText("Enter an amount greater than zero.")).toBeInViewport({ ratio: 0.95 });
+  }
+});
+
+for (const [width, height] of [
+  [375, 560],
+  [375, 700],
+  [375, 1000],
+  [1280, 900],
+])
+  for (const anchoring of [true, false])
+    test(`the expenses stay where they are when a tick adds or removes a notice, at ${width} x ${height}${anchoring ? "" : ", without scroll anchoring"}`, async ({ page }) => {
+      const { group, Anna, Ben } = await boatChanges(page);
+      await page.setViewportSize({ width, height });
+      // Safari may not have it.
+      if (!anchoring) await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
+      await group.addPayment(Anna, Ben, 123450);
+      await refresh(page);
+      await expect(form(page).getByRole("button", { name: "Anna owes Ben €900.00 — use this" })).toHaveCount(1);
+      const scroller = form(page).locator(".overflow-y-auto");
+      const tops = () => choices(page).evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().top));
+      /** Tap one with the form scrolled this far, and see whether the rows moved. */
+      const stays = async (name: RegExp, checked: boolean, notice: Locator | null, scroll: number) => {
+        await scroller.evaluate((el, y) => el.scrollTo(0, y), scroll);
+        // Scrolls to it if it has to, as the real one would.
+        await choices(page).filter({ hasText: name }).click({ trial: true });
+        const before = await tops();
+        await tap(page, name, checked);
+        await expect(form(page).getByRole("status")).toHaveCount(notice ? 1 : 0);
+        if (notice) await expect(notice).toHaveCount(1);
+        // The buttons under the amount go a moment later, the first time.
+        if (scroll === 0) await expect(form(page).getByRole("button", { name: "Plus" })).toHaveCount(0);
+        await twoFrames(page);
+        for (const [i, top] of (await tops()).entries()) expect(Math.abs(top - before[i]), `${name} ${checked} ${scroll}: ${before[i]} to ${top}`).toBeLessThan(1.5);
+      };
+      await expect(changed(page)).toHaveCount(1);
+      await stays(/Boat/, false, null, 0);
+      for (const scroll of [0, 60, 9999]) {
+        // The same amount as the payment that was recorded.
+        await stays(/House/, true, recorded(page), scroll);
+        await stays(/House/, false, null, scroll);
+      }
+      // What's left empty for that goes again once there's no need for it.
+      await stays(/House/, true, recorded(page), 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
 
 test("what's ticked can't be changed while it's being saved, and an answer after closing leaves the next form alone", async ({ page }) => {
   const { group, owed } = await flat(page);

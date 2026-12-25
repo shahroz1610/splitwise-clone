@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, CircleCheck } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 import type { OpenExpense } from "@/lib/payback";
 import type { Expense, Payment, PaymentPart } from "@/lib/types";
 import { useGroup } from "./store";
@@ -12,6 +12,7 @@ const SHOWN = 3;
 
 /** In the form of a payment: which expenses it's for, out of the ones that are open between the two people, and how much of it goes to each. */
 export function ExpensePicker({
+  ref,
   open,
   ticked,
   onToggle,
@@ -22,6 +23,7 @@ export function ExpensePicker({
   maybeSettled,
   disabled,
 }: {
+  ref: Ref<HTMLFieldSetElement>;
   /** Oldest first, the order in which they're paid. */
   open: OpenExpense[];
   ticked: ReadonlySet<string>;
@@ -48,7 +50,7 @@ export function ExpensePicker({
   const rest = amountCents - parts.reduce((a, p) => a + p.amount_cents, 0);
 
   return (
-    <fieldset className="space-y-1.5" disabled={disabled}>
+    <fieldset ref={ref} className="space-y-1.5" disabled={disabled}>
       <legend className="text-[13px] font-medium text-muted">Which expenses is it for? (optional)</legend>
       {listed.length > 0 && (
         <ul className="divide-y divide-border rounded-lg border border-border">
