@@ -164,10 +164,10 @@ function SignIn() {
     <Card className="space-y-4 p-6">
       {(mode === "signin" || mode === "signup") && (
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-subtle p-1 text-sm">
-          <ModeButton active={mode === "signin"} onClick={() => go("signin")}>
+          <ModeButton active={mode === "signin"} onClick={() => go("signin")} disabled={busy}>
             Sign in
           </ModeButton>
-          <ModeButton active={mode === "signup"} onClick={() => go("signup")}>
+          <ModeButton active={mode === "signup"} onClick={() => go("signup")} disabled={busy}>
             Create account
           </ModeButton>
         </div>
@@ -188,7 +188,7 @@ function SignIn() {
 
         {(mode === "signin" || mode === "signup" || mode === "forgot") && (
           <Field label="Email">
-            <Input type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <Input type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} readOnly={busy} required />
           </Field>
         )}
         {(mode === "signin" || mode === "signup") && (
@@ -234,7 +234,7 @@ function SignIn() {
       </form>
 
       {mode === "signin" && (
-        <button type="button" onClick={() => go("forgot")} className="w-full text-center text-sm text-muted hover:text-fg">
+        <button type="button" onClick={() => go("forgot")} disabled={busy} className="w-full text-center text-sm text-muted hover:text-fg disabled:opacity-50">
           Forgot password?
         </button>
       )}
@@ -244,7 +244,7 @@ function SignIn() {
         </button>
       )}
       {mode !== "signin" && mode !== "signup" && (
-        <button type="button" onClick={() => go("signin")} className="w-full text-center text-sm text-muted hover:text-fg">
+        <button type="button" onClick={() => go("signin")} disabled={busy} className="w-full text-center text-sm text-muted hover:text-fg disabled:opacity-50">
           Back to sign in
         </button>
       )}
@@ -269,9 +269,14 @@ function SignIn() {
   );
 }
 
-function ModeButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function ModeButton({ active, onClick, disabled, children }: { active: boolean; onClick: () => void; disabled: boolean; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className={cx("rounded-md px-3 py-1.5 font-medium", active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg")}>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cx("rounded-md px-3 py-1.5 font-medium", active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg")}
+    >
       {children}
     </button>
   );

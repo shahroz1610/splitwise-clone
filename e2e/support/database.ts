@@ -19,6 +19,8 @@ export async function groupRows(groupId: string) {
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,
            (select jsonb_agg(to_jsonb(i) order by i.id) from expense_items i where i.group_id = ${groupId}) as items,
            (select jsonb_agg(to_jsonb(p) order by p.item_id, p.member_id) from expense_item_people p where p.group_id = ${groupId}) as item_people,
+           (select jsonb_agg(to_jsonb(l) order by l.expense_id) from pick_links l where l.group_id = ${groupId}) as pick_links,
+           (select jsonb_agg(to_jsonb(p) order by p.item_id, p.member_id) from picks p where p.group_id = ${groupId}) as picks,
            (select jsonb_agg(to_jsonb(c) order by c.id) from comments c where c.group_id = ${groupId}) as comments,
            (select jsonb_agg(to_jsonb(p) order by p.id) from receipt_photos p where p.group_id = ${groupId}) as photos,
            (select jsonb_agg(to_jsonb(s) order by s.id) from schedules s where s.group_id = ${groupId}) as schedules,

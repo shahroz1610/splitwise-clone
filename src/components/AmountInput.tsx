@@ -25,6 +25,7 @@ export function AmountInput({
   suffix,
   className,
   wrapperClassName,
+  readOnly,
   ...props
 }: {
   label: string;
@@ -36,6 +37,7 @@ export function AmountInput({
   wrapperClassName?: string;
   placeholder?: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
   "aria-invalid"?: boolean;
 } & Pick<ComponentProps<"input">, "onKeyDown" | "enterKeyHint">) {
   const input = useRef<HTMLInputElement>(null);
@@ -57,6 +59,7 @@ export function AmountInput({
       <div className={cx("relative", wrapperClassName)}>
         <Input
           {...props}
+          readOnly={readOnly}
           ref={input}
           inputMode="decimal"
           autoComplete="off"
@@ -75,7 +78,7 @@ export function AmountInput({
         />
         {suffix}
       </div>
-      {active && (
+      {active && !readOnly && (
         <div className="order-last hidden basis-full grid-cols-6 gap-1.5 pointer-coarse:grid">
           {SYMBOLS.map(([symbol, name]) => (
             <button

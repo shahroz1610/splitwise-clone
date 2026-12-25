@@ -88,6 +88,14 @@ export function readExpense(body: Record<string, unknown>, members: Map<string, 
   return { kind, description, amount, payers, category, splitType, notes, shares: split.shares, bill };
 }
 
+/** Which picks a form was filled in from, and for which version of the expense. */
+function readPicksUsed(v: unknown) {
+  const { version, updated_at } = v as Record<string, unknown>;
+  const isRight = (value: unknown, pattern: RegExp): value is string => typeof value === "string" && pattern.test(value);
+  if (!isRight(version, /^[0-9a-f]{32}$/) || !isRight(updated_at, /^[0-9T:.+-]{19,40}$/)) throw new HttpError(400, "Open the picks again.");
+  return { version, updated_at };
+}
+
 /** Validate an expense payload, save it atomically and log the activity. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, viewer: Viewer) {
   const { group, member } = viewer;
@@ -97,29 +105,41 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const expenseDate = date(body.expense_date, "Date");
   const before = id === null ? null : await peopleOnExpense(group.id, id);
 
+  const args = {
+    p_group_id: group.id,
+    p_id: id,
+    p_kind: kind,
+    p_description: description,
+    p_amount_cents: amount,
+    p_payers: payers,
+    p_category: category,
+    p_split_type: splitType,
+    p_expense_date: expenseDate,
+    p_notes: notes,
+    p_splits: shares,
+    p_activity_kind: id ? "expense_updated" : "expense_added",
+    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+    p_actor_name: member.name,
+    p_activity_amount_cents: amount,
+    p_bill: bill,
+  };
+  // Filled in from what people picked through a link, which that ends.
+  const picks = id === null || body.picks == null ? null : readPicksUsed(body.picks);
   const result = await timed(
     "save_expense rpc",
-    db().rpc("save_expense", {
-      p_group_id: group.id,
-      p_id: id,
-      p_kind: kind,
-      p_description: description,
-      p_amount_cents: amount,
-      p_payers: payers,
-      p_category: category,
-      p_split_type: splitType,
-      p_expense_date: expenseDate,
-      p_notes: notes,
-      p_splits: shares,
-      p_activity_kind: id ? "expense_updated" : "expense_added",
-      p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
-      p_actor_name: member.name,
-      p_activity_amount_cents: amount,
-      p_bill: bill,
-    }),
+    picks ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, ...args }) : db().rpc("save_expense", args),
   );
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  const saved = check(result) as string;
+  const answer = check(result) as string | { id: string } | { picks_version: string | null; updated_at: string };
+  if (typeof answer === "object" && "picks_version" in answer) {
+    const why = !answer.picks_version
+      ? "The link was turned off or its picks were used since you opened this."
+      : answer.updated_at !== picks?.updated_at
+        ? "Someone changed this expense since you opened it."
+        : "Someone changed what they picked since you opened this.";
+    throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
+  }
+  const saved = typeof answer === "object" ? answer.id : answer;
   expenseSaved(viewer, saved, { kind, description, amount_cents: amount, payers, splits: shares }, before);
   return { id: saved };
 }

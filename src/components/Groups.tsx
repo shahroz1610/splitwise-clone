@@ -3,7 +3,7 @@
 import { ChevronRight, LogOut, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { totalsByCurrency } from "@/lib/balances";
 import { CURRENCIES, formatMoney } from "@/lib/money";
 import { ApiError, request, useLatest } from "@/lib/request";
@@ -12,13 +12,15 @@ import { AuthScreen } from "./AuthScreen";
 import { usePushOwner } from "./Notifications";
 import { InstallPrompt } from "./Pwa";
 import { useSignOut } from "./SignOut";
-import { Avatar, Button, Card, cx, Empty, ErrorText, Field, Input, LoadFailed, Loading, Modal, Select } from "./ui";
+import { Avatar, Button, Card, cx, Empty, ErrorText, Field, Input, LoadFailed, Loading, Modal, Select, useOnScreen } from "./ui";
 
 export function Groups() {
   const [list, setList] = useState<GroupList | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  /** Which time it is that the form for a new group is open, or null. */
+  const [creating, setCreating] = useState<number | null>(null);
+  const opened = useRef(0);
 
   const { signOut, signOutError } = useSignOut();
   usePushOwner(list?.viewer.email);
@@ -37,7 +39,7 @@ export function Groups() {
       if (err instanceof ApiError && err.status === 401) {
         setSignedOut(true);
         setList(null);
-        setCreating(false);
+        setCreating(null);
         setLoadError(null);
       } else setLoadError(err instanceof Error ? err.message : "Could not load your groups.");
     }
@@ -55,12 +57,13 @@ export function Groups() {
   if (!list) return loadError ? <LoadFailed title="Couldn't load your groups" message={loadError} onRetry={reload} /> : <Loading />;
 
   const { groups, viewer, create } = list;
+  const startCreating = () => setCreating(++opened.current);
   return (
     <div className="mx-auto min-h-dvh max-w-2xl px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-6">
       <header className="flex items-center gap-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-4 md:pt-7 md:pb-7">
         <h1 className="mr-auto truncate text-lg font-semibold tracking-tight md:text-2xl">Your groups</h1>
         {groups.length > 0 && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
+          <Button variant="primary" onClick={startCreating}>
             <Plus size={16} /> New group
           </Button>
         )}
@@ -80,7 +83,7 @@ export function Groups() {
                 <p className="mt-3">Creating groups is switched off here until the owner sets a passcode.</p>
               ) : (
                 <div className="mt-4">
-                  <Button variant="primary" onClick={() => setCreating(true)}>
+                  <Button variant="primary" onClick={startCreating}>
                     <Plus size={16} /> New group
                   </Button>
                 </div>
@@ -99,7 +102,7 @@ export function Groups() {
         )}
       </main>
 
-      {creating && <NewGroup list={list} onClose={() => setCreating(false)} />}
+      {creating && <NewGroup key={creating} list={list} onClose={() => setCreating((c) => (c === creating ? null : c))} onCreatedLate={reload} />}
     </div>
   );
 }
@@ -152,7 +155,9 @@ function GroupRow({ group: g }: { group: GroupSummary }) {
   );
 }
 
-function NewGroup({ list, onClose }: { list: GroupList; onClose: () => void }) {
+/** `onCreatedLate` is for when someone cancelled or left while it was being created: then it's only added to the list. */
+function NewGroup({ list, onClose, onCreatedLate }: { list: GroupList; onClose: () => void; onCreatedLate: () => void }) {
+  const onScreen = useOnScreen();
   const router = useRouter();
   const needsPasscode = list.create === "passcode";
   const [name, setName] = useState("");
@@ -174,8 +179,10 @@ function NewGroup({ list, onClose }: { list: GroupList; onClose: () => void }) {
         ...(needsPasscode && { passcode }),
       });
       // This screen stays mounted in the background, so close the dialog before leaving.
+      const stayed = onScreen.current;
       onClose();
-      router.push(`/groups/${id}`);
+      if (stayed) router.push(`/groups/${id}`);
+      else onCreatedLate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the group.");
       setBusy(false);

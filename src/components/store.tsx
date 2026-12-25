@@ -5,7 +5,7 @@ import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
-import type { Bill, Category, Expense, GroupState, Member, Payment, Schedule } from "@/lib/types";
+import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -13,9 +13,12 @@ export interface SettlePrefill {
   amount?: number;
 }
 
+/** Which picks a form was filled in from, and for which version of the expense. */
+export type PicksUsed = Pick<PickLink, "updated_at"> & { version: string };
+
 type Dialog =
-  // An expense that's split by item needs its bill to be edited.
-  | { kind: "expense"; expense: Expense | null; bill?: Bill }
+  // An expense that's split by item needs its bill to be edited. With `picks` if that's filled in from what people picked.
+  | { kind: "expense"; expense: Expense | null; bill?: Bill; picks?: PicksUsed }
   | { kind: "expense-detail"; expense: Expense }
   | { kind: "schedule"; schedule: Schedule }
   | { kind: "settle"; prefill: SettlePrefill }
@@ -28,7 +31,8 @@ interface Store {
   /** Set when the group can't be shown. Not being a member looks the same as the group not existing. */
   blocked: "signed_out" | "not_found" | null;
   loadError: string | null;
-  reload: () => Promise<void>;
+  /** Returns what it loaded, or null if that failed or something newer is on its way. */
+  reload: () => Promise<GroupState | null>;
   /** Call an endpoint of this group; `path` is relative to it, like "/expenses". */
   api: <T = unknown>(method: string, path: string, body?: RequestBody) => Promise<T>;
   /** The signed-in user's member id. */
@@ -42,7 +46,11 @@ interface Store {
   stats: Map<string, MemberStats>;
   debts: Debt[];
   dialog: Dialog;
+  /** Another number each time one is opened. */
+  dialogId: number;
   setDialog: (d: Dialog) => void;
+  /** Close the dialog with this number, or have it show something else, unless it isn't the open one any more. For anything that waited for an answer. */
+  changeDialog: (id: number, d: Dialog) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -51,28 +59,32 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const [state, setState] = useState<GroupState | null>(null);
   const [blocked, setBlocked] = useState<Store["blocked"]>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [{ dialog, dialogId }, setOpened] = useState<{ dialog: Dialog; dialogId: number }>({ dialog: null, dialogId: 0 });
+  const setDialog = useCallback((dialog: Dialog) => setOpened((o) => ({ dialog, dialogId: o.dialogId + 1 })), []);
+  const changeDialog = useCallback((id: number, dialog: Dialog) => setOpened((o) => (o.dialog && o.dialogId === id ? { ...o, dialog } : o)), []);
 
   const start = useLatest();
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<GroupState | null> => {
     const isLatest = start();
     try {
       const next = await request<GroupState>("GET", `/api/groups/${groupId}/state`);
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       setState(next);
       setBlocked(null);
       setLoadError(null);
+      return next;
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
         setBlocked(err.status === 401 ? "signed_out" : "not_found");
         setState(null);
         setDialog(null);
         setLoadError(null);
       } else setLoadError(err instanceof Error ? err.message : "Could not load the group.");
+      return null;
     }
-  }, [groupId, start]);
+  }, [groupId, start, setDialog]);
 
   useEffect(() => {
     // reload() only sets state after the fetch resolves, so this doesn't cascade renders.
@@ -129,9 +141,11 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       stats,
       debts,
       dialog,
+      dialogId,
       setDialog,
+      changeDialog,
     };
-  }, [groupId, state, blocked, loadError, reload, api, dialog]);
+  }, [groupId, state, blocked, loadError, reload, api, dialog, dialogId, setDialog, changeDialog]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

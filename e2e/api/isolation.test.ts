@@ -21,6 +21,7 @@ async function twoGroups() {
   const scheduleId = await target.addSchedule({ paidBy: target.people.Olivia, among: [target.people.Oscar] });
   const itemizedId = await target.addItemized({ paidBy: target.people.Olivia, items: [["Soup", 700, [target.people.Olivia, target.people.Oscar]]], tip: 70 });
   const [{ id: itemId }] = (await olivia.must("GET", target.path(`/expenses/${itemizedId}/bill`))).items;
+  await olivia.must("POST", target.path(`/expenses/${itemizedId}/link`), {});
   return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId, scheduleId, itemizedId, itemId };
 }
 const SPLITWISE = "Date,Description,Category,Cost,Currency,A,B\n2026-07-04,Imported,General,20.00,USD,10.00,-10.00\n";
@@ -42,6 +43,9 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["read the items", ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/bill`]],
   ["add an expense by item", ({ target: { people: p } }) => ["POST", "/expenses", itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
   ["edit an expense by item", ({ target: { people: p }, itemizedId }) => ["PUT", `/expenses/${itemizedId}`, itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
+  ["see the link for picking", ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/link`]],
+  ["make a link for picking", ({ itemizedId }) => ["POST", `/expenses/${itemizedId}/link`, { replace: true }]],
+  ["turn off the link for picking", ({ itemizedId }) => ["DELETE", `/expenses/${itemizedId}/link`]],
   ["see a photo", ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
   ["add a photo", ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
   ["remove a photo", ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
@@ -123,6 +127,9 @@ describe("someone else's ids, sent through my own group", () => {
     ["comment on their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Hello" }]],
     ["delete their comment", 404, ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
     ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
+    ["see their link for picking", 404, ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/link`]],
+    ["replace their link for picking", 404, ({ itemizedId }) => ["POST", `/expenses/${itemizedId}/link`, { replace: true }]],
+    ["turn off their link for picking", 404, ({ itemizedId }) => ["DELETE", `/expenses/${itemizedId}/link`]],
     ["read their items", 404, ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/bill`]],
     [
       "edit their expense by item",

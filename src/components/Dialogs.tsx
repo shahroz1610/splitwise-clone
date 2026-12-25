@@ -13,25 +13,28 @@ import { AmountInput } from "./AmountInput";
 import { Comments } from "./Comments";
 import { ExpenseForm } from "./ExpenseForm";
 import { ExpensePhotos } from "./Photos";
+import { PickLink } from "./PickLink";
 import { personName, type SettlePrefill, useGroup, usePeople } from "./store";
 import { Avatar, Button, ErrorText, Field, formatDate, Input, Modal, Select, today } from "./ui";
 
 export function Dialogs() {
-  const { dialog, setDialog } = useGroup();
-  const close = () => setDialog(null);
+  const { dialog, dialogId, changeDialog } = useGroup();
+  // Saving can finish long after this was closed. Then whatever was opened since stays open.
+  const close = useCallback(() => changeDialog(dialogId, null), [changeDialog, dialogId]);
   if (!dialog) return null;
+  // The key makes each opening start afresh. Otherwise what's typed in one form could end up in, and change, what the next one is about.
   switch (dialog.kind) {
     case "expense":
-      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} onClose={close} />;
+      return <ExpenseForm key={dialogId} expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
     case "schedule":
-      return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
+      return <ExpenseForm key={dialogId} expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
-      return <ExpenseDetail expense={dialog.expense} onClose={close} />;
+      return <ExpenseDetail key={dialogId} expense={dialog.expense} onClose={close} />;
     case "settle":
-      return <PaymentForm payment={null} prefill={dialog.prefill} onClose={close} />;
+      return <PaymentForm key={dialogId} payment={null} prefill={dialog.prefill} onClose={close} />;
     case "payment": {
       const { payment } = dialog;
-      return <PaymentForm payment={payment} prefill={{ from: payment.from_member, to: payment.to_member, amount: payment.amount_cents }} onClose={close} />;
+      return <PaymentForm key={dialogId} payment={payment} prefill={{ from: payment.from_member, to: payment.to_member, amount: payment.amount_cents }} onClose={close} />;
     }
   }
 }
@@ -90,6 +93,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         </>
       }
     >
+      {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
       <form id="settle-form" onSubmit={submit} className="space-y-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
@@ -98,7 +102,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Who paid">
-            <Select value={from} onChange={(e) => setFrom(e.target.value)}>
+            <Select value={from} onChange={(e) => setFrom(e.target.value)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -107,7 +111,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             </Select>
           </Field>
           <Field label="Paid to">
-            <Select value={to} onChange={(e) => setTo(e.target.value)}>
+            <Select value={to} onChange={(e) => setTo(e.target.value)} disabled={saving}>
               {people.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? `${m.name} (you)` : personName(m)}
@@ -120,20 +124,29 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           label={`Amount (${state?.settings.currency})`}
           hint={
             suggested ? (
-              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setAmount(centsToInput(suggested))}>
+              <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setAmount(centsToInput(suggested))} disabled={saving}>
                 {member(from)?.name} owes {member(to)?.name} {fmt(suggested)} — use this
               </button>
             ) : undefined
           }
         >
-          <AmountInput label={`Amount (${state?.settings.currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-lg" autoFocus />
+          <AmountInput
+            label={`Amount (${state?.settings.currency})`}
+            value={amount}
+            onChange={setAmount}
+            fmt={fmt}
+            placeholder="0.00"
+            className="tabular text-lg"
+            autoFocus
+            readOnly={saving}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} readOnly={saving} />
           </Field>
           <Field label="Note (optional)">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Bank transfer" />
+            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Bank transfer" readOnly={saving} />
           </Field>
         </div>
         <ErrorText>{error}</ErrorText>
@@ -147,7 +160,7 @@ const NOT_LOADED = "Couldn't load the items.";
 
 /** The bill of an expense that's split by item, once it's loaded. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
-  const { groupId, state, loadError, reload, setDialog } = useGroup();
+  const { groupId, state, loadError, reload, dialogId, changeDialog } = useGroup();
   const [bill, setBill] = useState<Bill | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
@@ -181,8 +194,8 @@ function useBill(expense: Expense) {
 
   const latest = state!.expenses.find((e) => e.id === id);
   useEffect(() => {
-    if (changed && latest && latest.updated_at !== updated_at) setDialog({ kind: "expense-detail", expense: latest });
-  }, [changed, latest, updated_at, setDialog]);
+    if (changed && latest && latest.updated_at !== updated_at) changeDialog(dialogId, { kind: "expense-detail", expense: latest });
+  }, [changed, latest, updated_at, dialogId, changeDialog]);
 
   // Another reload can take over from the one above, so this goes by how the last one went.
   const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);
@@ -315,7 +328,12 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
         <section className="mt-5 border-t border-border pt-4" aria-label="Items">
           <h3 className="text-[13px] font-medium text-muted">Items</h3>
           {bill ? (
-            <BillItems bill={bill} />
+            <>
+              <BillItems bill={bill} />
+              <div className="mt-4">
+                <PickLink expense={expense} bill={bill} onOutdated={loadBill} />
+              </div>
+            </>
           ) : billError ? (
             <div className="mt-3 space-y-2">
               <ErrorText>{billError}</ErrorText>
