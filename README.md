@@ -125,13 +125,13 @@ A payment can say which expenses it's for, and how much of it goes to each. That
 
 - **What someone owes on an expense** is their share, divided between those who paid in proportion to what they paid. If two people owe each other on it, only the difference counts. For
   money back it's the other way round: whoever received it owes the others.
-- **In the form**, the open expenses between the two people are listed, oldest first. The amount is the sum of what's ticked until you type another one. If that's less, the oldest are
+- **In the form**, the open expenses between the two people are listed, newest first. The amount is the sum of what's ticked until you type another one. If that's less, the oldest are
   paid first and the last one partly; if it's more, the rest is a payment that isn't for any expense.
 - **"Marked as paid"** only means that a payment says so. A group that settles up with plain payments sees nothing about it on its expenses, because they may well be settled:
-  that's under **Balances**.
+  that's under **Balances**. **Settle this** is only there for someone who still owes the other person.
 - **When something changes afterwards**, a payment never covers more than what's owed, or more than it is. If an expense gets smaller or is paid by someone else, what payments cover is lowered, the
   newest payment first, and Activity says so. The same goes for a payment that's lowered without saying what it's for, and for something restored after others took its place. A payment between other people
-  starts without any. What was for a deleted expense, or by a deleted payment, doesn't count until that's restored.
+  starts without any. If someone takes an expense off a payment, Activity names it. What was for a deleted expense, or by a deleted payment, doesn't count until that's restored.
 
 ## Importing from Splitwise
 

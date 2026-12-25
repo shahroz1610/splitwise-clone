@@ -7,7 +7,7 @@ import type { Expense, Payment, PaymentPart } from "@/lib/types";
 import { useGroup } from "./store";
 import { Avatar, Button, cx, formatDate } from "./ui";
 
-/** How many expenses the form of a payment lists at first, so that it stays short. */
+/** How many expenses the form of a payment lists at first, so that it stays short. The newest ones: older ones were often settled by payments that don't say so. */
 const SHOWN = 3;
 
 /** In the form of a payment: which expenses it's for, out of the ones that are open between the two people, and how much of it goes to each. */
@@ -22,6 +22,7 @@ export function ExpensePicker({
   maybeSettled,
   disabled,
 }: {
+  /** Oldest first, the order in which they're paid. */
   open: OpenExpense[];
   ticked: ReadonlySet<string>;
   onToggle: (id: string) => void;
@@ -38,7 +39,7 @@ export function ExpensePicker({
   const { fmt } = useGroup();
   const [all, setAll] = useState(false);
   const [atFirst] = useState(ticked);
-  const listed = open.filter(({ expense: { id } }, i) => all || i < SHOWN || ticked.has(id) || atFirst.has(id));
+  const listed = [...open].reverse().filter(({ expense: { id } }, i) => all || i < SHOWN || ticked.has(id) || atFirst.has(id));
   if (!open.length && !gone && !deleted.length) return null;
 
   const partOf = new Map(parts.map((p) => [p.expense_id, p.amount_cents]));
@@ -108,13 +109,14 @@ export function ExpensePicker({
  * here about who has paid: what people really owe is under Balances.
  */
 export function PaidBack({ expense }: { expense: Expense }) {
-  const { state, debts, debtsOn, hasParts, member, meId, fmt, setDialog } = useGroup();
+  const { debtsOn, stillOwed, hasParts, member, meId, fmt, setDialog } = useGroup();
   const marked = hasParts(expense.id);
-  /** Not if everything between the two is settled, with whatever payments. */
-  const owes = (to: string) => debts.some((d) => d.from === meId && (state!.settings.simplify_debts || d.to === to));
   const rows = debtsOn(expense)
     .map((d) => ({ ...d, open: d.amount - d.covered }))
-    .map((d) => ({ ...d, canSettle: d.from === meId && d.open > 0 && owes(d.to) }))
+    .map((d) => ({
+      ...d, // Not if everything between the two is settled, with whatever payments.
+      canSettle: d.from === meId && d.open > 0 && stillOwed(d.from, d.to).cents > 0,
+    }))
     .filter((d) => marked || d.canSettle);
   if (rows.length === 0) return null;
   const name = (id: string, me: string) => (id === meId ? me : member(id)?.name);
@@ -137,7 +139,7 @@ export function PaidBack({ expense }: { expense: Expense }) {
                     {fmt(d.amount)} marked as paid
                   </>
                 ) : d.covered > 0 ? (
-                  `${fmt(d.covered)} of ${fmt(d.amount)} marked as paid, ${fmt(d.open)} open`
+                  `${fmt(d.covered)} of ${fmt(d.amount)} marked as paid, ${fmt(d.open)} not marked`
                 ) : marked ? (
                   `${fmt(d.amount)}, no payment marked for it`
                 ) : (

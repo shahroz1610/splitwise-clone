@@ -460,6 +460,7 @@ describe("only the server's role gets in", () => {
       "part_room",
       "picks_by_person",
       "push_targets",
+      "quoted_list",
       "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",

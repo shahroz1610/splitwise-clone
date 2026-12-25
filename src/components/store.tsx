@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
-import { coveredBy, debtsOn, type ExpenseDebt } from "@/lib/payback";
+import { coveredBy, debtsOn, type ExpenseDebt, stillOwed } from "@/lib/payback";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
 import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
@@ -50,6 +50,8 @@ interface Store {
   debts: Debt[];
   /** Who owes whom on one expense, and how much of it payments say they're for. */
   debtsOn: (e: Expense) => ExpenseDebt[];
+  /** What someone still owes someone else at most, whatever payments say they were for. */
+  stillOwed: ReturnType<typeof stillOwed>;
   /** Whether any payment says it's for this expense. */
   hasParts: (expenseId: string) => boolean;
   dialog: Dialog;
@@ -127,7 +129,8 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     const currency = state?.settings.currency ?? "USD";
     const memberIds = members.map((m) => m.id);
     const covered = coveredBy(state?.payments ?? []);
-    const { stats, debts } = groupDebts(memberIds, state?.expenses ?? [], state?.payments ?? [], state?.settings.simplify_debts ?? true);
+    const simplify = state?.settings.simplify_debts ?? true;
+    const { stats, debts } = groupDebts(memberIds, state?.expenses ?? [], state?.payments ?? [], simplify);
     const meId = state?.viewer.member_id ?? null;
     return {
       groupId,
@@ -145,6 +148,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       stats,
       debts,
       debtsOn: (e) => debtsOn(memberIds, e, covered),
+      stillOwed: stillOwed(memberIds, state?.expenses ?? [], state?.payments ?? [], simplify),
       hasParts: (id) => covered.has(id),
       dialog,
       dialogId,

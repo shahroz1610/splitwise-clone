@@ -212,10 +212,22 @@ describe("changing a payment", () => {
     expect(await parts()).toEqual({ [id]: { [dinner]: 1000, [taxi]: 500 } });
     await save(payment(Ben, Anna, 1500, { [taxi]: 500 }));
     expect(await parts()).toEqual({ [id]: { [taxi]: 500 } });
-    expect(await said(2)).toEqual(["Updated payment: Ben → Anna $15.00 for “Taxi”", "Updated payment: Ben → Anna $15.00 for “Dinner” and “Taxi”"]);
+    expect(await said(2)).toEqual(["Updated payment: Ben → Anna $15.00 for “Taxi”, no longer for “Dinner”", "Updated payment: Ben → Anna $15.00 for “Dinner” and “Taxi”"]);
     await save(payment(Ben, Anna, 1500, {}));
     expect(await parts()).toEqual({ [id]: {} });
-    expect(await said(1)).toEqual(["Updated payment: Ben → Anna $15.00"]);
+    expect(await said(1)).toEqual(["Updated payment: Ben → Anna $15.00, no longer for “Taxi”"]);
+  });
+
+  test("names what was restored while the form was open and isn't kept", async () => {
+    const { anna, group, Anna, Ben, owedByBen, remove, restore, parts, said } = await flat();
+    const [dinner, taxi, tea, cake] = [await owedByBen(1000), await owedByBen(500, "Taxi"), await owedByBen(100, "Tea"), await owedByBen(100, "Cake")];
+    const id = await group.addPayment(Ben, Anna, 1700, { [dinner]: 1000, [tea]: 100, [cake]: 100 });
+    await remove(`/expenses/${dinner}`);
+    // The form is opened here, and doesn't know that the dinner comes back.
+    await restore();
+    await anna.must("PATCH", group.path(`/payments/${id}`), payment(Ben, Anna, 1700, { [taxi]: 500, [tea]: 100, [cake]: 100 }));
+    expect(await parts()).toEqual({ [id]: { [taxi]: 500, [tea]: 100, [cake]: 100 } });
+    expect(await said(1)).toEqual(["Updated payment: Ben → Anna $17.00 for “Taxi” and 2 others, no longer for “Dinner”"]);
   });
 
   test("by an app version that doesn't know about this keeps it right, and says what changed", async () => {

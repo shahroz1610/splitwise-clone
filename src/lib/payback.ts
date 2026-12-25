@@ -1,4 +1,4 @@
-import { type Debt, expenseDebts } from "./balances";
+import { type Debt, expenseDebts, memberStats, pairwiseDebts } from "./balances";
 import type { Expense, Payment, PaymentPart } from "./types";
 
 /** What payments say they're for: how much from whom to whom, by expense id. Expenses no payment is for aren't in it. */
@@ -44,6 +44,20 @@ export function openExpenses(memberIds: string[], expenses: Expense[], payments:
       return debt && debt.covered < debt.amount ? [{ expense, open: debt.amount - debt.covered }] : [];
     })
     .sort(({ expense: a }, { expense: b }) => compare(a.expense_date, b.expense_date) || compare(a.created_at, b.created_at) || compare(a.id, b.id));
+}
+
+/**
+ * How much `from` really still owes `to` at most, whatever payments say they were for. With simplified debts it's also never more than `from` owes in all
+ * (then `overall` is true), because the rest is settled between others.
+ */
+export function stillOwed(memberIds: string[], expenses: Expense[], payments: Payment[], simplify: boolean) {
+  const debts = pairwiseDebts(expenses, payments);
+  const stats = simplify ? memberStats(memberIds, expenses, payments) : null;
+  return (from: string, to: string): { cents: number; overall: boolean } => {
+    const between = debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
+    const inAll = stats ? Math.max(0, -(stats.get(from)?.net ?? 0)) : between;
+    return { cents: Math.min(between, inAll), overall: inAll < between };
+  };
 }
 
 /** Spread a payment over the expenses it's for, in their order, until nothing is left of it. So it may be for only part of the last one. */

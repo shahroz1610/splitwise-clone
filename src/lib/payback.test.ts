@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { balanceChange, expenseDebts, groupDebts, memberStats, pairwiseDebts } from "./balances";
 import { splitBill } from "./bill";
-import { coveredBy, debtsOn, openExpenses, spread } from "./payback";
+import { coveredBy, debtsOn, openExpenses, spread, stillOwed } from "./payback";
 import { allocate, computeSplits } from "./splits";
 import type { Expense, ExpenseKind, Payment, PaymentPart } from "./types";
 
@@ -175,6 +175,23 @@ test("the open expenses between two people, oldest first", () => {
   ]);
   expect(open("a", "b")).toEqual([["other way", 100]]);
   expect(open("a", "a")).toEqual([]);
+});
+
+test("what's still owed counts every payment, whatever it was for", () => {
+  // b paid a back without saying what for, and owes c.
+  const expenses = [expense({ a: 1000 }, { b: 1000 }, { id: "dinner" }), expense({ c: 500 }, { b: 500 }, { id: "taxi" })];
+  for (const simplify of [true, false]) {
+    const owed = stillOwed(IDS, expenses, [payment("b", "a", 1000)], simplify);
+    expect(owed("b", "a")).toEqual({ cents: 0, overall: false });
+    expect(owed("b", "c")).toEqual({ cents: 500, overall: false });
+    expect(owed("c", "b").cents).toBe(0);
+  }
+  // d owes b, so b owes less in all than a gets from b.
+  const more = [...expenses, expense({ b: 1200 }, { d: 1200 }, { id: "boat" })];
+  expect(stillOwed(IDS, more, [], true)("b", "a")).toEqual({ cents: 300, overall: true });
+  expect(stillOwed(IDS, more, [], false)("b", "a")).toEqual({ cents: 1000, overall: false });
+  const even = [...more, expense({ b: 900 }, { d: 900 }, { id: "tent" })];
+  expect(stillOwed(IDS, even, [], true)("b", "a")).toEqual({ cents: 0, overall: true });
 });
 
 test("an amount goes to the oldest expenses first, and the last one may only get part", () => {

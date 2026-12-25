@@ -633,7 +633,17 @@ drop trigger if exists fit_changed_payment on payments;
 create trigger fit_changed_payment after update on payments
   for each row when (new.amount_cents < old.amount_cents or new.from_member <> old.from_member or new.to_member <> old.to_member) execute function fit_changed_payment();
 
--- Add a payment or change it, with what it's for and its activity entry. p_parts is [{"expense_id": "…", "amount_cents": 1}, …], or null to leave that as it is.
+-- “A”, “A” and “B”, or “A” and 2 others. Null if there are none.
+create or replace function quoted_list(p_names text[])
+returns text
+language sql
+immutable
+as $$
+  select '“' || p_names[1] || '”' || case cardinality(p_names) when 1 then '' when 2 then ' and “' || p_names[2] || '”' else ' and ' || cardinality(p_names) - 1 || ' others' end;
+$$;
+
+-- Add a payment or change it, with what it's for and its activity entry, which also names what it isn't for any more: that may be something that was restored
+-- while the form was open, so that whoever saved it never saw it. p_parts is [{"expense_id": "…", "amount_cents": 1}, …], or null to leave that as it is.
 -- Fails with PAR01 if one of them is more than there's room for, see check_part. Parts on deleted expenses aren't in p_parts, and stay for when those are
 -- restored. Returns null if the group doesn't have the payment, or it's deleted.
 create or replace function save_payment(
@@ -653,6 +663,7 @@ as $$
 declare
   v_id uuid;
   v_for text[];
+  v_off text[];
 begin
   if p_parts <> '[]' then
     perform lock_expenses(p_group_id, array(select (x ->> 'expense_id')::uuid from jsonb_array_elements(p_parts) as x));
@@ -667,21 +678,25 @@ begin
       return null;
     end if;
     -- Before the change, so that nothing is said about the ones someone just took off. If one that's in p_parts is deleted by now, check_part refuses it below.
-    delete from payment_parts x using expenses e
-     where p_parts is not null and x.group_id = p_group_id and x.payment_id = v_id and e.id = x.expense_id
-       and (e.deleted_at is null or e.id::text in (select p ->> 'expense_id' from jsonb_array_elements(p_parts) as p));
+    with named as (
+      select (p ->> 'expense_id')::uuid as id from jsonb_array_elements(p_parts) as p
+    ), gone as (
+      delete from payment_parts x using expenses e
+       where p_parts is not null and x.group_id = p_group_id and x.payment_id = v_id and e.id = x.expense_id and (e.deleted_at is null or e.id in (select id from named))
+      returning e.id, e.description, e.expense_date, e.created_at
+    )
+    select array_agg(description order by expense_date, created_at, id) into v_off from gone where id not in (select id from named);
     update payments set from_member = p_from_member, to_member = p_to_member, amount_cents = p_amount_cents, payment_date = p_payment_date, note = p_note where id = v_id;
   end if;
   insert into payment_parts (group_id, payment_id, expense_id, amount_cents)
   select p_group_id, v_id, (x ->> 'expense_id')::uuid, (x ->> 'amount_cents')::bigint from jsonb_array_elements(p_parts) as x;
 
-  select array_agg('“' || e.description || '”' order by e.expense_date, e.created_at, e.id) into v_for
+  select array_agg(e.description order by e.expense_date, e.created_at, e.id) into v_for
     from payment_parts x join expenses e on e.id = x.expense_id
    where x.group_id = p_group_id and x.payment_id = v_id and e.deleted_at is null;
   insert into activity (group_id, kind, message, actor_name, amount_cents, payment_id)
   values (p_group_id, case when p_id is null then 'payment_added' else 'payment_updated' end,
-          p_activity_message || case coalesce(cardinality(v_for), 0) when 0 then '' when 1 then ' for ' || v_for[1] when 2 then ' for ' || v_for[1] || ' and ' || v_for[2]
-                                                                     else ' for ' || v_for[1] || ' and ' || cardinality(v_for) - 1 || ' others' end,
+          p_activity_message || coalesce(' for ' || quoted_list(v_for), '') || coalesce(', no longer for ' || quoted_list(v_off), ''),
           p_actor_name, p_amount_cents, v_id);
   return v_id;
 end;
@@ -2131,6 +2146,7 @@ revoke execute on function lock_expenses(uuid, uuid[]) from public, anon, authen
 revoke execute on function check_part() from public, anon, authenticated;
 revoke execute on function cut_part(payment_parts, bigint, text) from public, anon, authenticated;
 revoke execute on function fit_parts(uuid, uuid, uuid, text) from public, anon, authenticated;
+revoke execute on function quoted_list(text[]) from public, anon, authenticated;
 revoke execute on function fit_changed_payment() from public, anon, authenticated;
 revoke execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text) from public, anon, authenticated;
 grant execute on function expense_debts(uuid) to service_role;
@@ -2139,5 +2155,6 @@ grant execute on function lock_expenses(uuid, uuid[]) to service_role;
 grant execute on function check_part() to service_role;
 grant execute on function cut_part(payment_parts, bigint, text) to service_role;
 grant execute on function fit_parts(uuid, uuid, uuid, text) to service_role;
+grant execute on function quoted_list(text[]) to service_role;
 grant execute on function fit_changed_payment() to service_role;
 grant execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text) to service_role;

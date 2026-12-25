@@ -87,6 +87,9 @@ test("a payment says what it was for, in a column that was empty before", () => 
   const [heading, , row] = lines(csv([anna, ben], [dinner, taxi], [payment({ parts })]));
   expect(heading).toBe("Date,Type,Description,Category,Currency,Amount,Paid by,Paid to,Anna,Ben,Notes");
   expect(row).toBe("2026-01-01,Payment,For Dinner 3.00 + =Taxi; '-1 1.50,,EUR,5.00,Anna,Ben,,,");
+  // Loaded a moment apart, so one of them isn't there.
+  expect(lines(csv([anna, ben], [dinner], [payment({ parts })]))[2]).toBe("2026-01-01,Payment,For Dinner 3.00,,EUR,5.00,Anna,Ben,,,");
+  expect(lines(csv([anna, ben], [], [payment({ parts })]))[1]).toBe("2026-01-01,Payment,,,EUR,5.00,Anna,Ben,,,");
   expect(lines(csv([anna, ben], [dinner], [payment({ deleted_parts: [{ description: "Gone", amount_cents: 1 }] })]))[2]).toBe("2026-01-01,Payment,,,EUR,5.00,Anna,Ben,,,");
 });
 
