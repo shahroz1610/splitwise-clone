@@ -48,9 +48,12 @@ const NONE: ReadonlySet<string> = new Set();
 /** Have a notice or an error be seen when it appears, wherever someone had scrolled to. */
 const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
+/** What scrolls in the dialog that this is in. */
+const scrollerOf = (el: HTMLElement) => el.closest<HTMLElement>(".overflow-y-auto")!;
+
 /** Put the list back to where it was on the screen, after a tick changed what's around it: by scrolling, or else with a shorter form or some empty space. */
 function putBack(list: HTMLElement, top: number) {
-  const scroller = list.closest<HTMLElement>(".overflow-y-auto")!;
+  const scroller = scrollerOf(list);
   const moved = () => list.getBoundingClientRect().top - top;
   let [above, below] = [0, 0];
   list.style.margin = "0";
@@ -167,6 +170,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
     if (error) scrollTo(errorBox.current);
   }, [error]);
 
+  const form = useRef<HTMLFormElement>(null);
   const list = useRef<HTMLFieldSetElement>(null);
   /** Where the list was on the screen when something in it was tapped. It stays there, so that the next tap doesn't hit another expense. */
   const listTop = useRef<number | null>(null);
@@ -197,6 +201,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   }
 
   function choosePeople(from: string, to: string) {
+    // Between other people it's another list, so nothing has to stay where it was. The space around the old one goes with it.
+    scrollerOf(form.current!).style.maxHeight = "";
     setFrom(from);
     setTo(to);
     setBasis(due(from, to, ticks[`${from}>${to}`] ?? NONE));
@@ -257,7 +263,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
       }
     >
       {/* Locked while saving, so nothing typed by then is dropped. Read-only where possible, because that keeps the focus if it fails. */}
-      <form id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
+      <form ref={form} id="settle-form" onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex items-center justify-center gap-4 py-2">
           <Avatar member={people.find((m) => m.id === from)} size={48} />
           <ArrowRight className="text-muted" />
