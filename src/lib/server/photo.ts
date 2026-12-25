@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { cleanImage } from "../image-file";
+import { cleanImage, type ImageFile } from "../image-file";
 import { MAX_PHOTO_BYTES, MAX_PHOTO_PIXELS, MAX_PHOTO_SIDE, MAX_PHOTOS } from "../photos";
 import type { Viewer } from "./auth";
 import { requireExpense } from "./expense";
@@ -17,17 +17,23 @@ const files = () => db().storage.from("receipts");
 /** Where a file is. The browser never gets to see this. */
 const filePath = (groupId: string, expenseId: string, file: string) => `${groupId}/${expenseId}/${file}`;
 
-/** Add the photo in the request body to an expense. Doing it again with the same id, after an answer that got lost, changes nothing. */
-export async function addPhoto(expenseId: string, id: string, req: Request, viewer: Viewer) {
-  const { group, member } = viewer;
-  await requireExpense(expenseId, viewer);
-  if (!isUuid(id)) throw new HttpError(404, "Photo not found.");
+/** The photo in a request body, checked and without its metadata. */
+export async function imageFrom(req: Request): Promise<ImageFile> {
   const image = cleanImage(await readBytes(req, MAX_PHOTO_BYTES, "This photo is too big."));
   if (!image) throw new HttpError(415, "Only JPEG, PNG and WebP photos can be added.");
   const { width, height } = image;
   if (Math.max(width, height) > MAX_PHOTO_SIDE || width * height > MAX_PHOTO_PIXELS) {
     throw new HttpError(413, `This photo has too many pixels (${width} × ${height}). It can have up to 25 megapixels, and 8,000 pixels on its longest side.`);
   }
+  return image;
+}
+
+/** Add the photo in the request body to an expense. Doing it again with the same id, after an answer that got lost, changes nothing. */
+export async function addPhoto(expenseId: string, id: string, req: Request, viewer: Viewer) {
+  const { group, member } = viewer;
+  await requireExpense(expenseId, viewer);
+  if (!isUuid(id)) throw new HttpError(404, "Photo not found.");
+  const image = await imageFrom(req);
 
   // Never the id it was sent with: a new name can't be in use.
   const file = randomUUID();
@@ -50,8 +56,8 @@ export async function addPhoto(expenseId: string, id: string, req: Request, view
   return { id };
 }
 
-/** The picture itself. */
-export async function readPhoto(expenseId: string, id: string, { group }: Viewer): Promise<Response> {
+/** The file of a photo, for someone in the group. */
+export async function loadPhoto(expenseId: string, id: string, { group }: Viewer): Promise<{ data: Blob; type: string }> {
   const photo =
     isUuid(expenseId) && isUuid(id)
       ? (check(
@@ -69,9 +75,15 @@ export async function readPhoto(expenseId: string, id: string, { group }: Viewer
     console.error("reading a photo failed", error);
     throw new HttpError(502, "The photo couldn't be loaded. Try again.");
   }
+  return { data, type: photo.content_type };
+}
+
+/** The picture itself. */
+export async function readPhoto(expenseId: string, id: string, viewer: Viewer): Promise<Response> {
+  const { data, type } = await loadPhoto(expenseId, id, viewer);
   return new Response(data, {
     headers: {
-      "Content-Type": photo.content_type,
+      "Content-Type": type,
       "Content-Disposition": "inline",
       "X-Content-Type-Options": "nosniff",
       // Never on disk: it would still be there after signing out.

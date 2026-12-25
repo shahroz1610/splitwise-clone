@@ -1,23 +1,10 @@
 import { createECDH } from "node:crypto";
-import { LOOPBACK } from "../loopback";
+import { testOrigin } from "./test-origin";
 
 /** The push services of the browsers there are: Chrome and most others, Firefox, Safari, and Edge on Windows. */
 const HOSTS = [/^fcm\.googleapis\.com$/, /^([a-z0-9-]+\.)*push\.services\.mozilla\.com$/, /^([a-z0-9-]+\.)*push\.apple\.com$/, /^([a-z0-9-]+\.)*notify\.windows\.com$/];
 
 type Env = Record<string, string | undefined>;
-
-/**
- * The fake push service of the tests, if there is one. Only while the database is on this computer too, so setting the variable does
- * nothing in production, and only if it's itself on this computer.
- */
-function testOrigin(env: Env): string | null {
-  try {
-    const test = new URL(env.PUSH_TEST_ORIGIN ?? "");
-    return LOOPBACK.test(new URL(env.SUPABASE_URL ?? "").hostname) && LOOPBACK.test(test.hostname) ? test.origin : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Whether messages may be sent to this address. It comes from the browser, so without this anyone with an account could have the server
@@ -28,7 +15,7 @@ export function isPushEndpoint(value: unknown, env: Env = process.env): value is
   const url = new URL(value);
   // What's stored is what's called.
   if (url.href !== value || url.username || url.password || url.hash) return false;
-  if (url.origin === testOrigin(env)) return true;
+  if (url.origin === testOrigin("PUSH_TEST_ORIGIN", env)) return true;
   return url.protocol === "https:" && url.port === "" && HOSTS.some((h) => h.test(url.hostname));
 }
 

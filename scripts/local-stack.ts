@@ -93,6 +93,8 @@ export function appEnv(stack: LocalStack) {
     SUPABASE_SERVICE_ROLE_KEY: stack.serviceRoleKey,
     GROUP_PASSCODE: LOCAL_PASSCODE,
     CRON_SECRET: LOCAL_CRON_SECRET,
+    // It costs money, so not the one in .env.local.
+    OPENROUTER_API_KEY: "",
     NEXT_TELEMETRY_DISABLED: "1",
   };
 }

@@ -2,7 +2,7 @@
 
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
-import { cx, Input } from "./ui";
+import { cx, Input, useLocked } from "./ui";
 
 const SYMBOLS = [
   ["+", "Plus"],
@@ -41,6 +41,7 @@ export function AmountInput({
   "aria-invalid"?: boolean;
 } & Pick<ComponentProps<"input">, "onKeyDown" | "enterKeyHint">) {
   const input = useRef<HTMLInputElement>(null);
+  const locked = useLocked();
   const [active, setActive] = useState(false);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
@@ -78,7 +79,7 @@ export function AmountInput({
         />
         {suffix}
       </div>
-      {active && !readOnly && (
+      {active && !readOnly && !locked && (
         <div className="order-last hidden basis-full grid-cols-6 gap-1.5 pointer-coarse:grid">
           {SYMBOLS.map(([symbol, name]) => (
             <button

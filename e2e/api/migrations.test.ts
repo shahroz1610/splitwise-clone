@@ -234,6 +234,32 @@ test.serial("016 leaves what's there alone, can't be run twice, and the version 
   });
 });
 
+// By itself, for the same reason.
+test.serial("017 can't be run twice, and counts scans right however many come at once, for each account and in total", async () => {
+  await withEmptyProjects(async (create, connectAgain) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("017_"));
+    await migrate(db, files.slice(0, at + 1));
+    const before = await schemaOf(db);
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect(await schemaOf(db)).toEqual(before);
+
+    const connections = [db, ...Array.from({ length: 7 }, () => connectAgain(db))];
+    const people: { id: string }[] = await db`insert into auth.users (id, email) select gen_random_uuid(), 'scan' || n || '@example.com' from generate_series(1, 6) n returning id`;
+    await db`insert into scans values ((now() at time zone 'UTC')::date - 1, ${people[0].id}, 99)`;
+    let next = 0;
+    const claim = async (person: number, inTotal: number): Promise<string> => (await connections[next++ % 8]`select claim_scan(${people[person].id}, 5, ${inTotal}) as r`)[0].r;
+    const count = (results: string[]) => Object.fromEntries(["ok", "account", "total"].map((r) => [r, results.filter((x) => x === r).length]));
+    // One account, whose count of yesterday doesn't matter.
+    expect(count(await Promise.all(Array.from({ length: 20 }, () => claim(0, 100))))).toEqual({ ok: 5, account: 15, total: 0 });
+    // Everyone together, 5 of 18 already gone.
+    expect(count(await Promise.all(Array.from({ length: 40 }, (_, i) => claim(1 + (i % 5), 18))))).toMatchObject({ ok: 13 });
+    expect(await claim(5, 18)).toMatch(/total|account/);
+    expect([...(await db`select sum(count)::int as n, count(distinct day)::int as days from scans`)]).toEqual([{ n: 18, days: 1 }]);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

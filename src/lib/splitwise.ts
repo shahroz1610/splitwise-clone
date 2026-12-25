@@ -151,7 +151,7 @@ const PAYMENT = new Set(
 const isPayment = (category: string) => PAYMENT.has(category.toLowerCase());
 
 /** The first characters of a text, without cutting one in half. */
-function shorten(text: string, max: number) {
+export function shorten(text: string, max: number) {
   let short = "";
   for (const c of text) {
     if (short.length + c.length > max - 1) break;

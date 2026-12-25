@@ -35,6 +35,10 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
   The server takes files of up to 4 MB, 25 megapixels and 8,000 pixels on the longest side, which is more than the app sends.
+- **Scan receipts** — add a photo of a receipt to an expense, or open one that has a photo, and tap **Scan**. An AI service reads it and the form is filled in **by item**: items, tax, tip and
+  discount, and for a new expense also the description and date if you haven't changed them. Nothing is saved until you've checked it, said who had what (tap who had all of it, then change
+  single items) and saved. If the items don't come to the total on the receipt, it says by how much. What can't be read stays empty and is named. Off until you
+  [set it up](#scanning-receipts).
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
 - **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
@@ -93,6 +97,13 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Photos are only for the group.** They're in a private Storage bucket that has no policies, so only the server gets at them. It checks that
   you're an active member each time it sends one, and tells the browser not to keep it. It only takes real JPEG, PNG and WebP files
   of up to 4 MB, and strips their metadata itself, whatever the browser did.
+- **Scanning sends the photo to an AI service**, and the form says so. It only happens when someone taps **Scan**, and only a group's active members can. The server sends the photo, without its
+  metadata, and instructions that are always the same to [OpenRouter](https://openrouter.ai), which passes them on to a company that runs the model
+  `deepseek/deepseek-v4.1-flash-1214`. Nothing about the group, its people or the account is sent, but whatever is printed on the receipt is in the photo. Each request has
+  `zdr: true` and `data_collection: "deny"`, so only companies that say they keep nothing and don't train on it get it, and `require_parameters: true`. If there's none, scanning fails;
+  it never tries without these or with another model. What comes back is only used to fill in fields of the form, after a strict check.
+- **Scans are limited** to 30 a day for each account and 200 for everyone together, counted in the database before anything is sent. A day is one in UTC.
+  One that's stopped counts too. The form ignores its answer, but on Vercel the server can't tell with the Bun runtime that nobody is waiting any more, so it may still be paid for.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
@@ -209,12 +220,13 @@ bun run test:browser                              # phone-sized Chromium, with P
 
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
 make stays in the local database until `db:reset`. One of them upgrades a filled database from the single-group version with every migration
-there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100. To run a few of them:
+there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`,
 with the logs of the last five runs that failed.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Notifications are tested with a stand-in for the push services, so also check on a real
+phone, sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
+receipts are read isn't: use `bun run try-scan`. Notifications are tested with a stand-in for the push services, so also check on a real
 phone, on Android and on an iPhone from the installed app:
 
 - Turn them on, have someone else add an expense with you, and tap the notification while the app is closed and while it's open: it opens that expense.
@@ -237,6 +249,15 @@ phone, on Android and on an iPhone from the installed app:
 **Notifications** are off until you add three more variables: run `bunx web-push generate-vapid-keys` once, put the two keys in `VAPID_PUBLIC_KEY` and
 `VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to `mailto:` and an address where you can be reached, or your site's `https:` address. Push services see that one, and
 Apple's refuses made-up ones. Keep the keys: with new ones, everyone has to turn notifications on again. Never put the private key in Git.
+
+<a id="scanning-receipts"></a>
+**Scanning receipts** is off until you add `OPENROUTER_API_KEY`, a key from [openrouter.ai](https://openrouter.ai/settings/keys). Each photo costs money, from the credit of that account:
+
+- Give the key a credit limit. One request can't cost more than a few cents, because the length of the answer is capped, and there are at most 200 a day.
+- In OpenRouter's privacy settings, allow **ZDR only**. Without that, its `zdr` setting also lets through companies that keep something for a while if it looks like abuse.
+  Leave the logging of inputs and outputs off. OpenRouter itself checks photos for abuse of children, and may keep what it finds.
+- Try it with your own receipts: put the key in `.env.local` and run `bun run try-scan --currency EUR receipt.jpg`. It prints what's read, how long it took and what it cost.
+  `--effort low` lets the model think a little first. The app uses `none`, which hasn't been compared on real receipts yet.
 
 **About the daily call.** Repeating expenses are created when someone opens the group or the list of groups. For groups nobody opens,
 Vercel calls `/api/cron/daily` once a day, between 5 and 6 in the morning UTC, with `CRON_SECRET` to show that it's Vercel. Without that
@@ -277,6 +298,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 11. [`015_itemized_splits.sql`](supabase/migrations/015_itemized_splits.sql) — splitting a bill by item. The version before this keeps working on it, but can't
     edit an expense that's split by item, so reload the app where it's still open.
 12. [`016_pick_links.sql`](supabase/migrations/016_pick_links.sql) — links for picking items. The version before this keeps working on it.
+13. [`017_receipt_scans.sql`](supabase/migrations/017_receipt_scans.sql) — the limits for scanning receipts. The version before this keeps working on it. Scanning stays off
+    until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -366,7 +389,7 @@ src/lib/browser-push.ts      turns notifications on and off in the browser
 src/lib/scale-photo.ts       makes photos smaller in the browser
 src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
-scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
+scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects; `try-scan.ts` reads a receipt with the real service
 e2e/                         API, database and browser tests, and the script that runs them
 src/proxy.ts                 refreshes the Supabase Auth session cookie on API requests
 src/app/auth/                email sign-in, confirmation, password reset, Google sign-in, sign-out

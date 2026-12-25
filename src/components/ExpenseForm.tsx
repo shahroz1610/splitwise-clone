@@ -13,14 +13,15 @@ import { ApiError } from "@/lib/request";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
 import { isVisible } from "@/lib/text";
-import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
+import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Scan, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { readBill, unclearBill, usedItems } from "./BillEditor";
+import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
-import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
+import { ScanPhotos } from "./ScanPhotos";
+import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry, withType } from "./SplitEditor";
 import { type PicksUsed, personName, useGroup, usePeople } from "./store";
-import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
+import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Locked, Modal, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
 const SEVERAL = "several";
@@ -58,12 +59,15 @@ export function ExpenseForm({
   const [amount, setAmount] = useState(source && !savedBill ? centsToInput(source.amount_cents) : "");
   /** The amount that was taken over from the items when another split was chosen. Nobody typed that one. */
   const [fromItems, setFromItems] = useState<string | null>(null);
+  /** The amount that was taken from a receipt because the items come to something else, and what to call it. */
+  const [fromReceipt, setFromReceipt] = useState<{ amount: string; words: string } | null>(null);
   const [paidBy, setPaidBy] = useState(source?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
   const [several, setSeveral] = useState(source !== null && source.payers.length > 1);
   /** With several payers, what's typed next to each. */
   const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
   const [category, setCategory] = useState(source?.category ?? GENERAL);
-  const [date, setDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [firstDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [date, setDate] = useState(firstDate);
   const [repeat, setRepeat] = useState<Frequency | typeof ONCE>(schedule?.frequency ?? ONCE);
   const repeats = repeat !== ONCE;
   const [endDate, setEndDate] = useState(schedule?.end_date ?? "");
@@ -89,6 +93,8 @@ export function ExpenseForm({
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  /** The id of the photo that's being read. */
+  const [scanning, setScanning] = useState<string | null>(null);
 
   // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
@@ -133,9 +139,10 @@ export function ExpenseForm({
   function differenceTo(entered: number) {
     if (Number.isNaN(entered)) return `“${amount.trim()}”, which you entered as the amount, can't be read.`;
     if (Number.isNaN(amountCents) || entered === amountCents) return null;
+    const what = `${fmt(entered)} ${amount === fromReceipt?.amount ? fromReceipt.words : "you entered"}`;
     return entered > amountCents
-      ? `${fmt(entered - amountCents)} of the ${fmt(entered)} you entered isn't in the items yet.`
-      : `The items come to ${fmt(amountCents - entered)} more than the ${fmt(entered)} you entered.`;
+      ? `${fmt(entered - amountCents)} of the ${what} isn't in the items yet.`
+      : `The items come to ${fmt(amountCents - entered)} more than the ${what}.`;
   }
 
   function changeType(type: SplitType) {
@@ -144,6 +151,47 @@ export function ExpenseForm({
       setAmount(centsToInput(amountCents));
       setFromItems(centsToInput(amountCents));
     }
+  }
+
+  /**
+   * Fill in what was read from a receipt. Nothing that was typed is replaced, except what's on the bill if that was chosen. Returns what to say about it:
+   * what was filled in, and what to check.
+   */
+  function fillIn(scan: Scan, how: "replace" | "add"): string[] {
+    const add = how === "add";
+    const next = fillBill(split.bill, scan, add);
+    setSplit((d) => ({ ...withType(d, "itemized", people), bill: fillBill(d.bill, scan, add) }));
+
+    const total = (draft: typeof next) => billTotal(readBill(draft));
+    const alone = total(fillBill(split.bill, scan, false));
+    const wasOnReceipt = amount !== "" && amount === fromReceipt?.amount;
+    const says: string[] = [];
+    if (!amount.trim() || amount === fromItems || wasOnReceipt) {
+      const before = !add ? 0 : wasOnReceipt ? typed.cents : total(split.bill);
+      const expected = before + (scan.total_cents ?? alone);
+      const differs = !Number.isNaN(expected) && expected !== total(next);
+      setAmount(differs ? centsToInput(expected) : "");
+      setFromReceipt(differs ? { amount: centsToInput(expected), words: add ? "it should come to with the receipt" : "on the receipt" } : null);
+    } else if (!add && scan.total_cents !== null && scan.total_cents !== typed.cents) {
+      says.push(`The receipt says ${fmt(scan.total_cents)}. The amount you entered stays as it is.`);
+    }
+    // Also here, because on a phone the items are far below.
+    if (scan.total_cents !== null && alone !== scan.total_cents)
+      says.unshift(
+        `Together that's ${fmt(alone)}, which is ${fmt(Math.abs(alone - scan.total_cents))} ${alone < scan.total_cents ? "less" : "more"} than the ${fmt(scan.total_cents)} on the receipt.`,
+      );
+    else if (scan.total_cents !== null && !scan.total_doubtful) says.push(`Together that's ${fmt(alone)}, as it says on the receipt.`);
+
+    const filledIn = listed(fillBill(split.bill, scan, false));
+    if (!source && !description.trim() && scan.description) {
+      setDescription(scan.description);
+      filledIn.push("the description");
+    }
+    if (!source && date === firstDate && scan.date) {
+      setDate(scan.date);
+      filledIn.push(`the date (${formatDate(scan.date)})`);
+    }
+    return [`Filled in from the receipt: ${joinNames(filledIn)}. Nothing is saved yet. Check it, and tap who had what.`, ...says, ...scan.notes];
   }
 
   async function submit(e: React.FormEvent) {
@@ -252,6 +300,36 @@ export function ExpenseForm({
     );
   }
 
+  const canScan = state!.viewer.scan;
+  const removePhoto = saving ? undefined : (photo: NewPhoto) => setPhotos((list) => list.filter((p) => p !== photo));
+  // Next to the split if a receipt can fill that in.
+  const photoSection = repeats ? (
+    !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+  ) : (
+    <div className="space-y-3">
+      <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+      {canScan && !income ? (
+        <ScanPhotos
+          photos={photos}
+          expenseId={expense?.id}
+          onRemove={removePhoto}
+          scanning={scanning}
+          onScanning={setScanning}
+          onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
+          onFill={fillIn}
+        />
+      ) : (
+        <PendingPhotos photos={photos} onRemove={removePhoto} />
+      )}
+      <AddPhotos
+        room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+        onAdd={(more) => setPhotos((list) => [...list, ...more])}
+        onPreparing={setPreparing}
+        disabled={saving}
+      />
+    </div>
+  );
+
   return (
     <Modal
       open
@@ -263,180 +341,175 @@ export function ExpenseForm({
           <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing}>
+          <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing || scanning !== null}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </>
       }
     >
-      <form id="expense-form" onSubmit={submit} className="space-y-4">
-        {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
-        <div>
-          <Segmented
-            options={[
-              { id: "expense", label: "Expense" },
-              { id: "income", label: "Money back" },
-            ]}
-            value={kind}
-            onChange={(k) => setKind(k as ExpenseKind)}
-          />
-          {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
-          <Field label="Description">
-            <Input
-              autoFocus
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
-              maxLength={120}
+      <Locked value={saving}>
+        <form id="expense-form" onSubmit={submit} className="space-y-4">
+          {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
+          <div>
+            <Segmented
+              options={[
+                { id: "expense", label: "Expense" },
+                { id: "income", label: "Money back" },
+              ]}
+              value={kind}
+              onChange={(k) => setKind(k as ExpenseKind)}
             />
-          </Field>
-          <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
-            {bill ? (
+            {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
+            <Field label="Description">
               <Input
-                readOnly
-                aria-label={`Amount (${currency})`}
-                value={amountCents > 0 ? centsToInput(amountCents) : ""}
-                placeholder="0.00"
-                className="bg-subtle text-right tabular"
+                autoFocus
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
+                maxLength={120}
               />
-            ) : (
-              <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
-            )}
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Field label={income ? "Who received it" : "Paid by"}>
-            <Select
-              value={several ? SEVERAL : paidBy}
-              onChange={(e) => {
-                setSeveral(e.target.value === SEVERAL);
-                if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
-              }}
-            >
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id === meId ? `${p.name} (you)` : personName(p)}
-                </option>
-              ))}
-              {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
-            </Select>
-          </Field>
-          <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              min={schedule ? [schedule.next_date, today()].sort()[0] : repeats ? daysAgo(MAX_DAYS_BACK) : undefined}
-              required
-            />
-          </Field>
-          <div className="col-span-2 sm:col-span-1">
-            <Field label="Category">
-              <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
-                {state!.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
+            </Field>
+            <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
+              {bill ? (
+                <Input
+                  readOnly
+                  aria-label={`Amount (${currency})`}
+                  value={amountCents > 0 ? centsToInput(amountCents) : ""}
+                  placeholder="0.00"
+                  className="bg-subtle text-right tabular"
+                />
+              ) : (
+                <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
+              )}
             </Field>
           </div>
-        </div>
 
-        {!expense && (
-          <div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Repeat">
-                <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
-                  {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
-                  {FREQUENCIES.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field label={income ? "Who received it" : "Paid by"}>
+              <Select
+                value={several ? SEVERAL : paidBy}
+                onChange={(e) => {
+                  setSeveral(e.target.value === SEVERAL);
+                  if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
+                }}
+              >
+                {people.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id === meId ? `${p.name} (you)` : personName(p)}
+                  </option>
+                ))}
+                {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
+              </Select>
+            </Field>
+            <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
+              <Input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                min={schedule ? [schedule.next_date, today()].sort()[0] : repeats ? daysAgo(MAX_DAYS_BACK) : undefined}
+                required
+              />
+            </Field>
+            <div className="col-span-2 sm:col-span-1">
+              <Field label="Category">
+                <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
+                  {state!.categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
                     </option>
                   ))}
                 </Select>
               </Field>
-              {repeats && (
-                <Field label="Until (optional)">
-                  <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
-                </Field>
-              )}
             </div>
-            {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
           </div>
-        )}
 
-        {several && (
-          <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
-        )}
-
-        {initialPicks && bill && (
-          <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
-            <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
-            {notPicked.length > 0 && (
-              <p className="font-medium break-words text-owe">
-                Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
-              </p>
-            )}
-          </div>
-        )}
-
-        <SplitEditor
-          people={people}
-          draft={split}
-          onChange={setSplit}
-          amountCents={amountCents}
-          income={income}
-          byItem={{
-            refused: notByItem,
-            onType: changeType,
-            notice: difference && (
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-owe">{difference}</p>
-                {amountCents > 0 && (
-                  <Button type="button" size="sm" onClick={() => setAmount("")}>
-                    Use {fmt(amountCents)} as the amount
-                  </Button>
+          {!expense && (
+            <div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Repeat">
+                  <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
+                    {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
+                    {FREQUENCIES.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {repeats && (
+                  <Field label="Until (optional)">
+                    <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
+                  </Field>
                 )}
               </div>
-            ),
-          }}
-        />
+              {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
+            </div>
+          )}
 
-        <Field label="Notes (optional)">
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={2}
-            maxLength={1000}
-            className={cx(inputClass, "h-auto py-2")}
-            placeholder="Anything worth remembering"
+          {several && (
+            <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+          )}
+
+          {initialPicks && bill && (
+            <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
+              <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
+              {notPicked.length > 0 && (
+                <p className="font-medium break-words text-owe">
+                  Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
+                </p>
+              )}
+            </div>
+          )}
+
+          {canScan && photoSection}
+
+          <SplitEditor
+            people={people}
+            draft={split}
+            onChange={setSplit}
+            amountCents={amountCents}
+            income={income}
+            byItem={{
+              refused: notByItem,
+              onType: changeType,
+              notice: difference && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-owe">{difference}</p>
+                  {amountCents > 0 && (
+                    <Button type="button" size="sm" onClick={() => setAmount("")}>
+                      Use {fmt(amountCents)} as the amount
+                    </Button>
+                  )}
+                </div>
+              ),
+            }}
           />
-        </Field>
 
-        {repeats ? (
-          !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-            <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
-            <AddPhotos
-              room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-              onAdd={(more) => setPhotos((list) => [...list, ...more])}
-              onPreparing={setPreparing}
-              disabled={saving}
+          <Field label="Notes (optional)">
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              maxLength={1000}
+              readOnly={saving}
+              className={cx(inputClass, "h-auto py-2")}
+              placeholder="Anything worth remembering"
             />
-          </div>
-        )}
+          </Field>
 
-        <ErrorText>{error}</ErrorText>
-      </form>
+          {!canScan && photoSection}
+
+          <ErrorText>{error}</ErrorText>
+        </form>
+      </Locked>
     </Modal>
   );
 }
+
+/** What's on a bill, for a list: "1 item", "tip". */
+const listed = (bill: BillDraft) => onBill(bill).map((what) => (what === "item" ? "1 item" : what));
 
 /** To compare what's in the form: what's blank is the same as what isn't there, and the order people were chosen in doesn't matter. */
 const asText = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Set ? [...v].sort() : typeof v === "string" ? v.trim() || undefined : v));
