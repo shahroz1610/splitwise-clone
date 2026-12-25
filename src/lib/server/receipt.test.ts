@@ -73,6 +73,7 @@ describe("receipts", () => {
       tip_cents: 489,
       discount_cents: 0,
       total_cents: 3151,
+      total_doubtful: false,
       notes: [],
     });
     expect(sum(s)).toBe(3151);
@@ -125,7 +126,7 @@ describe("receipts", () => {
       ["Rundung", 1],
     ]);
     expect([s.discount_cents, sum(s)]).toEqual([402, 246]);
-    expect(s.notes).toEqual(["An item that cost nothing is left out."]);
+    expect(s.notes).toEqual(["Below zero, so it's part of the discount: “Leergut” and “Rundung”.", "An item that cost nothing is left out."]);
   });
 
   test("a currency without decimals", () => {
@@ -178,6 +179,66 @@ describe("receipts", () => {
     expect(scan({ lines: lines("tax_included"), total: null }).tax_cents).toBe(0);
     const unclear = scan({ lines: lines("tax_unclear"), total: "12,00" });
     expect([unclear.tax_cents, unclear.notes]).toEqual([0, ["It isn't clear whether the tax is already in the prices, so it's left out."]]);
+  });
+
+  test("tax that only fits the total against its label is said, with the amount, and the total is doubtful", () => {
+    const burger = (total: string, tip: string | null = null) =>
+      scan({ currency: "$", lines: [item("Burger", "20.00"), line("tax_added", "Tax", "1.60"), ...(tip ? [line("tip", "Tip", tip)] : [])], total }, "USD");
+    // The total is really the subtotal, or doesn't have the tax for another reason.
+    for (const [s, total] of [
+      [burger("20.00"), "$20.00"],
+      [burger("24.00", "4.00"), "$24.00"],
+      // Printed before the tip, which is as much as the tax.
+      [burger("21.60", "1.60"), "$21.60"],
+    ] as const) {
+      expect([s.tax_cents, s.total_doubtful]).toEqual([0, true]);
+      expect(s.notes).toEqual([
+        `Tax of $1.60 looks like it comes on top, but only without it does everything come to the total of ${total}, so it's left out. Check the total and the tax on the receipt.`,
+      ]);
+    }
+    expect(burger("21.60")).toMatchObject({ tax_cents: 160, total_doubtful: false, notes: [] });
+
+    const vat = (total: string) => scan({ lines: [item("Tee", "10,00"), item(null, null), line("tax_included", "MwSt", "1,60")], total });
+    expect(vat("11,60")).toMatchObject({ tax_cents: 160, total_doubtful: true });
+    expect(vat("11,60").notes).toEqual([
+      "A line couldn't be read and is left out.",
+      "Tax of €1.60 looks like it's already in the prices, but only with it added does everything come to the total of €11.60, so it's added. Check the total and the tax on the receipt.",
+    ]);
+    expect(vat("10,00")).toMatchObject({ tax_cents: 0, total_doubtful: false });
+    expect(vat("10,00").notes).toContain("Tax is already in the prices, so it isn't added again.");
+  });
+
+  test("says what's below zero, doesn't multiply right, or comes to nothing", () => {
+    const s = scan({
+      lines: [item("Wine", "12,00", "3", "4,50"), item("Beer", "9,00", "2", "4,50"), item("Ham", "3,00", "0,2 kg", "15,00"), item(null, "-1,00"), item("Leergut", "-2,00")],
+      total: "0,00",
+    });
+    expect([s.items[0], s.discount_cents, s.total_cents]).toEqual([{ name: "3 × Wine", amount_cents: 1200 }, 300, null]);
+    expect(s.notes).toEqual([
+      "The quantity and the price of one don't come to the amount: “Wine”. The amount is what's filled in, so check it.",
+      "Below zero, so it's part of the discount: one without a name and “Leergut”.",
+      "The total on it is €0.00, so there's nothing to compare the items with.",
+    ]);
+    const many = scan({ lines: [item("Tea", "9,00"), ...Array.from({ length: 5 }, () => item("Back", "-1,00"))], total: "4,00" });
+    expect(many.notes).toEqual(["Below zero, so it's part of the discount: 5 lines."]);
+  });
+
+  test("nothing is more than an expense can have", () => {
+    const most = "100000000000,00";
+    expect(scan({ lines: [item("Tea", null, "3", most), item("Cake", "1,00")] }).items[0].amount_cents).toBeNull();
+    expect(scan({ lines: [item("Tea", null, "1", most)] }).items[0].amount_cents).toBe(1e13);
+    expect(refused({ lines: [item("Tea", most), item("Cake", "0,01")] })).toBe("What's on this receipt comes to more than an expense can have.");
+    expect(refused({ lines: [item("Tea", most), line("tip", "Tip", "1,00")] })).toContain("more than an expense can have");
+    const s = scan({ lines: [item("Tea", "1,00"), line("discount", "A", most), line("discount", "B", most)], total: "1,00" });
+    expect([s.discount_cents, s.notes]).toEqual([0, ["The discount couldn't be read and is left out."]]);
+  });
+
+  test("endless text takes no time", () => {
+    const [blank, digits] = [" ".repeat(200_000), "1 ".repeat(100_000)];
+    const started = performance.now();
+    for (const long of [`3${blank}!`, `${digits}!`, `${blank}1${blank}`, `$`.repeat(200_000), "1.".repeat(100_000), "-".repeat(200_000)])
+      scan({ merchant: long, date_printed: long, currency: null, lines: [item(long, "1,00", long, long), item("Tea", long)], total: long });
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   test("what can't be read is empty or left out, and said", () => {
@@ -276,9 +337,32 @@ test("amounts are read only if they're clear", () => {
     ["0x10", null],
     ["", null],
     ["--2", null],
+    // Digits that were misread as letters, and signs that aren't around an amount.
+    ["lOO5.00", null],
+    ["1 OOO", null],
+    ["1.50O", null],
+    ["1.50 l", null],
+    ["1$500", null],
+    ["1€50", null],
+    // Another currency than the group's.
+    ["$12.50", null],
+    ["12.50 USD", null],
+    ["12,50 kr", null],
+    ["12²", null],
+    ["250/-", 25_000],
+    ["1.250,00/-", 125_000],
+    ["500※", 50_000],
+    ["12.50 ※", 1250],
+    ["１２．５０", 1250],
+    ["－２，００", -200],
+    [`12.50${" ".repeat(50)}`, null],
     ["99999999999999999", null],
   ] as const)
     expect(cents(text), text).toBe(expected);
+  expect(cents("Rs. 250/-", "INR")).toBe(25_000);
+  expect(cents("￥１，２００", "JPY")).toBe(120_000);
+  expect(cents("450円※", "JPY")).toBe(45_000);
+  expect(cents("US$5.00", "USD")).toBe(500);
   // Next to others, a group of three is clear.
   expect(cents("1.250", "EUR", ["3,50"])).toBe(125_000);
   expect(cents("1,250", "USD", ["3.50"])).toBe(125_000);
@@ -303,6 +387,33 @@ test("dates are read only if they're clear", () => {
   expect(date("03/04/2026", "CAD")).toBe("could be two different days");
   expect(date("03/14/2026", "CAD")).toBe("2026-03-14");
   expect(date("26/03/04", "JPY")).toBe("could be two different days");
+  // Whatever is printed next to it, and whatever the service makes of it.
+  for (const text of [
+    "03/04/2026 18:45",
+    "Sat 03/04/2026",
+    "Date: 03/04/2026",
+    "Nr.03/04/2026",
+    "18:45 03/04/2026",
+    "03/04/26 18.45.12",
+    "03/04/2026 6:45pm",
+    "０３/０４/２０２６",
+  ]) {
+    expect(date(text, "EUR", "2026-03-04"), text).toBe("2026-04-03");
+    expect(date(text, "USD", "2026-04-03"), text).toBe("2026-03-04");
+    expect(date(text, "CAD", "2026-04-03"), text).toBe("could be two different days");
+  }
+  expect(date("26/03/04 12:01", "JPY", "2026-03-04")).toBe("could be two different days");
+  expect(date("2026/03/04 12:01", "JPY", "2026-04-03")).toBe("2026-03-04");
+  expect(date("Sat 31/02/2026", "EUR", "2026-03-04")).toBe("can't be right");
+  expect(date("03/04/2026 - 05/04/2026", "EUR", "2026-04-03")).toBe("could be two different days");
+  expect(date("03/04/2026, 3.4.26", "EUR", "2026-03-04")).toBe("2026-04-03");
+  // Not a date as such, so nobody knows which is the month.
+  for (const text of ["03/04 2026", "03.04 2026", "03 04 2026", "03/04-2026", `Sat ${"x".repeat(300)} 4 March 2026`])
+    expect(date(text, "EUR", "2026-03-04"), text).toBe("can't be right");
+  // With the month as a word, a time next to it doesn't matter, and isn't the day.
+  for (const text of ["Wed 4 March 2026 18:45", "4. März 2026, 18.45 Uhr", "4 Mar 26 6 pm", "2026年3月4日 12:01"]) expect(date(text, "EUR", "2026-03-04"), text).toBe("2026-03-04");
+  expect(date("March 2026 04:15", "EUR", "2026-03-04")).toBe("can't be right");
+  expect(date("2026年4月3日", "JPY", "2026-03-04")).toBe("can't be right");
   // The year isn't on it, the day is another one, there's no such day, and it's still to come.
   expect(date("4 March", "EUR", "2026-03-04")).toBe("can't be right");
   expect(date("5 March 2026", "EUR", "2026-03-04")).toBe("can't be right");

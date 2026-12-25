@@ -1,5 +1,6 @@
 import { MAX_ITEM_NAME, MAX_ITEMS } from "../bill";
 import { isDate } from "../dates";
+import { formatMoney, MAX_CENTS } from "../money";
 import { joinNames } from "../names";
 import { readAmount, readDate, shorten } from "../splitwise";
 import { isVisible, oneLine } from "../text";
@@ -87,15 +88,28 @@ export function parseAnswer(content: unknown): ReceiptAnswer | null {
   return answer as unknown as ReceiptAnswer;
 }
 
-/** An amount without what can be printed around it, such as "€ 12,50", "12.50 A", "2.00-" and "(2.00)". */
+/** Letters, digits and signs that are as wide as Japanese ones, as the ordinary ones. Only those: "½" and "²" mean something else. */
+const narrow = (s: string) => s.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+
+/** What stands for a currency next to an amount. */
+const MONEY = String.raw`[A-Za-z]{0,3}\p{Sc}|[A-Za-z]{2,4}\.?|円`;
+const MONEY_BEFORE = new RegExp(String.raw`^([-+(]*)\s*(${MONEY})\s*(?=[\d.,(+-])`, "u");
+const MONEY_AFTER = new RegExp(String.raw`\s*(${MONEY})(?=[-)]*$)`, "u");
+
+/**
+ * An amount without what can be printed around it, such as "€ 12,50", "12.50 A", "2.00-", "250/-" and "(2.00)". Letters only go if they're the
+ * currency of the group, or the tax rate behind a price: the ones in "lOO5.00", "1 OOO" and "O.50" are digits someone misread.
+ */
 function bare(printed: string, currency: string): string {
-  const s = oneLine(printed)
+  const ours = (whole: string, money: string, kept = "") => (isCurrency(money, currency) ? kept : whole);
+  const s = narrow(oneLine(printed))
     .replace(/[\u2010-\u2015\u2212]/g, "-")
-    .replace(/(?<![A-Za-z])[A-Za-z]{0,3}\p{Sc}|円/gu, " ")
-    .trim()
-    // Only codes there are, and only the letter for the tax rate behind it: the O in "O.50" and "1O" is a zero someone misread.
-    .replace(/^([-+(]?)\s*(?:[A-Z]{3}|(?:Rs|S?Fr|Dhs?|SR)\.?)\s*(?=[\d-])/i, "$1")
-    .replace(/(\s+|(?<=[.,]\d\d-?))([A-Za-z]{1,3}|\*)(?=[-)]?$)/, "")
+    .replace(MONEY_BEFORE, (whole, sign, money) => ours(whole, money, sign))
+    .replace(/\s*[*※](?=[-)]?$)/, "")
+    .replace(/(?<=[.,]\d\d-?)\s*(?![OoIl]+(?:[-)]|$))([A-Za-z]{1,2})(?=[-)]?$)/, (whole, letters) => (isCurrency(letters, currency) === false ? whole : ""))
+    .replace(MONEY_AFTER, (whole, money) => ours(whole, money))
+    // How whole rupees are written.
+    .replace(/(?<=\d)\s*\/-$/, "")
     .replace(/^([-+])\s+/, "$1");
   // "12.-" and "12,--" are 12.00.
   const whole = /^([-+]?\d+)[.,]-{1,2}$/.exec(s);
@@ -113,11 +127,13 @@ const decimals = (currency: string) => new Intl.NumberFormat("en", { style: "cur
  * next to "12,50", "1.250" is a thousand and more.
  */
 export function amountReader(all: (string | null)[], currency: string): (printed: string | null) => number | null {
-  const amounts = all.flatMap((a) => (a === null ? [] : [bare(a, currency)]));
+  // Nothing longer is an amount, and the patterns above could take long with it.
+  const isShort = (printed: string | null): printed is string => printed !== null && printed.length <= 40;
+  const amounts = all.filter(isShort).map((a) => bare(a, currency));
   const [comma, dot] = [amounts.some((a) => /,\d{1,2}$/.test(a)), amounts.some((a) => /\.\d{1,2}$/.test(a))];
   const thousands = decimals(currency) === 0 ? ".," : comma && !dot ? "." : dot && !comma ? "," : "";
   return (printed) => {
-    if (printed === null) return null;
+    if (!isShort(printed)) return null;
     const s = bare(printed, currency);
     let cents = readAmount(s);
     if (cents === "ambiguous" && thousands.includes(/[.,]/.exec(s)![0])) cents = readAmount(s.replace(/[.,]/, ""));
@@ -164,34 +180,61 @@ function isCurrency(printed: string, currency: string): boolean | null {
 
 const DAY = 86_400_000;
 
+/** Three numbers with the same sign between them, wherever they are. */
+const NUMERIC_DATE = /(?<!\d)(\d{1,4})\s*([./-])\s*(\d{1,2})\s*\2\s*(\d{4}|\d{1,2})(?!\d)/g;
+/** "18:45", "18:45:12", "18.45", "18h45" and "6 pm". */
+const TIME = /(?<![\d./-])\d{1,2}(?:[:.h]\d{2}){1,2}(?![\d./-])|(?<!\d)\d{1,2}\s?[ap]\.?m\b/gi;
+const DOTTED_TIME = /^([01]?\d|2[0-3])\.[0-5]\d\.[0-5]\d$/;
+
+/** A date that's all numbers, in the order that's usual where the currency is. */
+function numericDate([, first, sign, second, last]: RegExpMatchArray, currency: string): string | "ambiguous" | "invalid" {
+  // Canada uses both.
+  const canadian = Number(first) > 12 ? "day first" : Number(second) > 12 ? "month first" : null;
+  const order = currency === "USD" ? "month first" : currency === "CAD" ? canadian : "day first";
+  if (currency === "JPY" && first.length < 4) return "ambiguous";
+  const found =
+    first.length === 4
+      ? readDate([first, second.padStart(2, "0"), last.padStart(2, "0")].join("-"))
+      : readDate([first, second, last.length === 2 ? `20${last}` : last].join(sign), order);
+  return typeof found === "string" ? found : found.date;
+}
+
 /** The date of a receipt, or what to say about one that isn't clear. */
 function receiptDate({ date_printed, date }: ReceiptAnswer, currency: string, now: Date): { date: string } | { note: string | null } {
-  const printed = oneLine(date_printed ?? "").slice(0, 40);
-  if (!printed) return { note: null };
-  const parts = /^(\d{1,4})\s*([./-])\s*(\d{1,2})\s*\2\s*(\d{4}|\d{1,2})\.?$/.exec(printed);
+  const all = narrow(oneLine(date_printed ?? ""));
+  if (!all) return { note: null };
+  const printed = all.length > 40 ? shorten(all, 40) : all;
+  const unclear = { note: `The date on it, ${printed}, can't be right or can't be read, so it isn't filled in.` };
+  // Too long to be a date, and a part of it could be another one.
+  if (all.length > 200) return unclear;
+
+  // Some print the time with dots as well.
+  const isTime = (m: RegExpMatchArray) => DOTTED_TIME.test(m[0]) && numericDate(m, currency) === "invalid";
+  const numeric = [...all.matchAll(NUMERIC_DATE)].filter((m) => !isTime(m));
   let read: string | null = null;
-  if (parts) {
-    const [, first, sign, second, last] = parts;
-    // Canada uses both.
-    const canadian = Number(first) > 12 ? "day first" : Number(second) > 12 ? "month first" : null;
-    const order = currency === "USD" ? "month first" : currency === "CAD" ? canadian : "day first";
-    const found =
-      first.length === 4
-        ? readDate([first, second.padStart(2, "0"), last.padStart(2, "0")].join("-"))
-        : readDate([first, second, last.length === 2 ? `20${last}` : last].join(sign), order);
-    if (found === "ambiguous" || (currency === "JPY" && first.length < 4)) return { note: `The date on it, ${printed}, could be two different days, so it isn't filled in.` };
-    read = typeof found === "string" ? null : found.date;
+  if (numeric.length) {
+    const found = new Set(numeric.map((m) => numericDate(m, currency)));
+    const [only] = found;
+    if (found.size > 1 || only === "ambiguous") return { note: `The date on it, ${printed}, could be two different days, so it isn't filled in.` };
+    if (only !== "invalid") read = only;
   } else if (isDate(date)) {
-    // With the month as a word. The day and the year still have to be there.
-    const [year, , day] = date.split("-").map(Number);
-    const numbers = (printed.match(/\d+/g) ?? []).map(Number);
-    if (numbers.includes(day) && (numbers.includes(year) || numbers.includes(year % 100))) read = date;
+    // With the month as a word, or as in Japan. There have to be the day and the year, and no other numbers: one could be the month.
+    const [year, month, day] = date.split("-").map(Number);
+    const named = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(all);
+    const numbers = (all.replace(TIME, " ").match(/\d+/g) ?? []).map(Number);
+    const isYear = (n: number) => n === year || n === year % 100;
+    const fits = named
+      ? [year, month, day].every((n, i) => n === Number(named[i + 1]))
+      : numbers.length === 2 && ((numbers[0] === day && isYear(numbers[1])) || (isYear(numbers[0]) && numbers[1] === day));
+    if (fits) read = date;
   }
   // A day more, because it can be tomorrow already where it's from.
-  if (!read || read < "2000-01-01" || Date.parse(read) > now.getTime() + DAY)
-    return { note: `The date on it, ${printed}, can't be right or can't be read, so it isn't filled in.` };
+  if (!read || read < "2000-01-01" || Date.parse(read) > now.getTime() + DAY) return unclear;
   return { date: read };
 }
+
+/** Names in quotes, or how many there are if that's more than three. */
+const named = (names: string[], many: string) => (names.length > 3 ? `${names.length} ${many}` : joinNames(names.map((n) => (n ? `“${n}”` : "one without a name"))));
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("#", String(n)));
 
@@ -206,6 +249,7 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
   if (answer.photo === "unreadable") return no(nothing);
 
   const notes: string[] = [];
+  const fmt = (cents: number) => formatMoney(cents, currency);
   const printedCurrency = oneLine(answer.currency ?? "").slice(0, 20);
   const same = printedCurrency ? isCurrency(printedCurrency, currency) : null;
   if (same === false) return no(`This receipt is in ${printedCurrency}, and this group is in ${currency}. Nothing is filled in, because amounts aren't converted.`);
@@ -217,14 +261,15 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
   const items: Scan["items"] = [];
   const sums = { discount: 0, tip: 0, tax_added: 0, tax_included: 0, tax_unclear: 0 };
   const unread = new Set<string>();
+  const [negative, odd]: string[][] = [[], []];
   let [dropped, free] = [0, 0];
   for (const line of answer.lines) {
     let cents = read(line.amount);
-    const count = /^\s*(\d{1,3})\s*[x×*]?\s*$/i.exec(line.quantity ?? "")?.[1];
-    if (line.amount === null && count) {
-      const each = read(line.unit_price);
-      if (each !== null) cents = each * Number(count);
-    }
+    // Nothing longer is a quantity, and the pattern could take long with it.
+    const count = (line.quantity ?? "").length > 20 ? undefined : /^\s*(\d{1,3})\s*[x×*]?\s*$/i.exec(narrow(line.quantity ?? ""))?.[1];
+    const each = count ? read(line.unit_price) : null;
+    const product = each === null ? null : each * Number(count);
+    if (line.amount === null && product !== null && product <= MAX_CENTS) cents = product;
     if (line.kind !== "item") {
       if (cents === null) unread.add(line.kind.startsWith("tax") ? "tax" : line.kind);
       else if (line.kind === "discount") sums.discount += Math.abs(cents);
@@ -234,9 +279,13 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
     }
     const name = oneLine(line.name ?? "");
     const known = isVisible(name);
+    const short = name.length > 40 ? shorten(name, 40) : known ? name : "";
+    if (cents && product && Math.abs(product) !== Math.abs(cents)) odd.push(short);
     if (cents === 0) free++;
-    else if (cents !== null && cents < 0) sums.discount -= cents;
-    else if (cents === null && !known) dropped++;
+    else if (cents !== null && cents < 0) {
+      sums.discount -= cents;
+      negative.push(short);
+    } else if (cents === null && !known) dropped++;
     else {
       const full = !known ? "" : count && Number(count) > 1 && !name.startsWith(count) ? `${Number(count)} × ${name}` : name;
       items.push({ name: full.length > MAX_ITEM_NAME ? shorten(full, MAX_ITEM_NAME) : full, amount_cents: cents });
@@ -245,11 +294,21 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
   if (items.length === 0) return no(nothing);
   if (items.length > MAX_ITEMS) return no(`There are ${items.length} items on this receipt, and ${MAX_ITEMS} is the most an expense can have.`);
 
+  for (const kind of ["discount", "tip", "tax_added", "tax_included", "tax_unclear"] as const) {
+    if (sums[kind] <= MAX_CENTS) continue;
+    sums[kind] = 0;
+    unread.add(kind.startsWith("tax") ? "tax" : kind);
+  }
+  const priced = items.reduce((sum, i) => sum + (i.amount_cents ?? 0), 0);
+  if (priced + sums.tip + sums.tax_added + sums.tax_unclear + sums.tax_included > MAX_CENTS) return no("What's on this receipt comes to more than an expense can have.");
+
   const unpriced = items.filter((i) => i.amount_cents === null);
   if (unpriced.length)
     notes.push(
       `${unpriced.length > 3 ? `The amounts of ${unpriced.length} items` : `The amount of ${joinNames(unpriced.map((i) => `“${i.name}”`))}`} couldn't be read for certain. Fill in what's empty.`,
     );
+  if (odd.length) notes.push(`The quantity and the price of one don't come to the amount: ${named(odd, "items")}. The amount is what's filled in, so check it.`);
+  if (negative.length) notes.push(`Below zero, so it's part of the discount: ${named(negative, "lines")}.`);
   const nameless = items.filter((i) => !i.name).length;
   if (nameless) notes.push(plural(nameless, "The name of an item couldn't be read. Fill it in.", "The names of # items couldn't be read. Fill them in."));
   if (dropped) notes.push(plural(dropped, "A line couldn't be read and is left out.", "# lines couldn't be read and are left out."));
@@ -257,13 +316,24 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
 
   // The total shows whether tax was added, whatever the service made of it: at most one of these fits, unless there's no tax.
   const { tax_added, tax_included, tax_unclear, tip, discount } = sums;
-  const rest = items.reduce((sum, i) => sum + (i.amount_cents ?? NaN), 0) + tip - discount;
+  const rest = (unpriced.length ? NaN : priced) + tip - discount;
   const fits = [tax_added, tax_added + tax_unclear, tax_added + tax_unclear + tax_included, 0].find((t) => rest + t === total);
   const tax = fits ?? tax_added;
-  if (fits === undefined && tax_unclear) notes.push("It isn't clear whether the tax is already in the prices, so it's left out.");
+  // What's printed next to the tax says otherwise. Then it can also be the total that's wrong, for example because it's really the subtotal.
+  const against = tax < tax_added ? tax_added : tax > tax_added + tax_unclear ? tax_included : 0;
+  if (against)
+    notes.push(
+      `${
+        tax
+          ? `Tax of ${fmt(against)} looks like it's already in the prices, but only with it added does everything come to the total of ${fmt(total!)}, so it's added.`
+          : `Tax of ${fmt(against)} looks like it comes on top, but only without it does everything come to the total of ${fmt(total!)}, so it's left out.`
+      } Check the total and the tax on the receipt.`,
+    );
+  else if (fits === undefined && tax_unclear) notes.push("It isn't clear whether the tax is already in the prices, so it's left out.");
   else if (tax < tax_added + tax_unclear + tax_included) notes.push("Tax is already in the prices, so it isn't added again.");
   if (unread.size) notes.push(`The ${joinNames([...unread])} couldn't be read and ${unread.size === 1 ? "is" : "are"} left out.`);
-  if (!total) notes.push("The total couldn't be read, so there's nothing to compare the items with.");
+  if (total === null) notes.push("The total couldn't be read, so there's nothing to compare the items with.");
+  if (total === 0) notes.push(`The total on it is ${fmt(0)}, so there's nothing to compare the items with.`);
   if (same === null) notes.push(`${printedCurrency ? `The currency “${printedCurrency}” isn't known` : "No currency is printed on it"}, so check that it's in ${currency}.`);
 
   const day = receiptDate(answer, currency, now);
@@ -279,6 +349,7 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
       tip_cents: tip,
       discount_cents: discount,
       total_cents: total || null,
+      total_doubtful: against > 0,
       notes,
     },
   };

@@ -175,7 +175,12 @@ export function ExpenseForm({
     } else if (!add && scan.total_cents !== null && scan.total_cents !== typed.cents) {
       says.push(`The receipt says ${fmt(scan.total_cents)}. The amount you entered stays as it is.`);
     }
-    if (scan.total_cents !== null && alone === scan.total_cents) says.push(`Together that's ${fmt(alone)}, as it says on the receipt.`);
+    // Also here, because on a phone the items are far below.
+    if (scan.total_cents !== null && alone !== scan.total_cents)
+      says.unshift(
+        `Together that's ${fmt(alone)}, which is ${fmt(Math.abs(alone - scan.total_cents))} ${alone < scan.total_cents ? "less" : "more"} than the ${fmt(scan.total_cents)} on the receipt.`,
+      );
+    else if (scan.total_cents !== null && !scan.total_doubtful) says.push(`Together that's ${fmt(alone)}, as it says on the receipt.`);
 
     const filledIn = listed(fillBill(split.bill, scan, false));
     if (!source && !description.trim() && scan.description) {

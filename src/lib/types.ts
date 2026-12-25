@@ -213,6 +213,8 @@ export interface Scan {
   discount_cents: number;
   /** What the receipt says it all comes to. */
   total_cents: number | null;
+  /** Whether everything only comes to that total if the tax isn't what it says it is. Then the total can be the one that's wrong. */
+  total_doubtful: boolean;
   /** What couldn't be read, or needs a look, in sentences. */
   notes: string[];
 }

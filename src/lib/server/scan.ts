@@ -38,6 +38,7 @@ export async function scanReceipt(body: Record<string, unknown>, req: Request, v
   const image = body.photo_id === undefined ? await imageFrom(req) : await storedImage(body, viewer);
   let used: "account" | "total" | null = null;
   const reading = await askAboutReceipt(image, key, {
+    // Saves money where it works. On Vercel it never fires with the Bun runtime, so there the answer is still paid for, and nobody gets it.
     cancelled: req.signal,
     claim: async () => {
       const claimed = check(await db().rpc("claim_scan", { p_user_id: viewer.user.id, p_per_account: PER_ACCOUNT, p_in_total: IN_TOTAL })) as "ok" | "account" | "total";

@@ -103,6 +103,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   `zdr: true` and `data_collection: "deny"`, so only companies that say they keep nothing and don't train on it get it, and `require_parameters: true`. If there's none, scanning fails;
   it never tries without these or with another model. What comes back is only used to fill in fields of the form, after a strict check.
 - **Scans are limited** to 30 a day for each account and 200 for everyone together, counted in the database before anything is sent. A day is one in UTC.
+  One that's stopped counts too. The form ignores its answer, but on Vercel the server can't tell with the Bun runtime that nobody is waiting any more, so it may still be paid for.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.

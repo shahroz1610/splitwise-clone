@@ -14,6 +14,8 @@ const EFFORT: Effort = "none";
 const MAX_TOKENS = 8192;
 /** For everything together, in milliseconds. The route may take a little longer than that, see its maxDuration. */
 const TIME_LIMIT = 45_000;
+/** The most that's read of an answer, in bytes. What was asked for is far smaller. */
+const MAX_ANSWER = 1_000_000;
 /** A second try only makes sense with this much time left. */
 const RETRY_TIME = 15_000;
 
@@ -21,6 +23,8 @@ const RETRY_TIME = 15_000;
 export interface Failure {
   reason: "setup" | "no_host" | "busy" | "timeout" | "refused" | "too_long" | "invalid" | "unavailable" | "limit";
   detail: string;
+  /** Not worth another try, although the answer can't be used. */
+  final?: true;
 }
 export type Reading = ({ answer: ReceiptAnswer } | { failure: Failure }) & { /** What OpenRouter says it cost, in dollars. */ cost: number };
 
@@ -55,7 +59,9 @@ function failureOf(status: number, error: Record<string, unknown>): Failure {
   const detail = [status, type, metadata.limit_source, metadata.provider_name, String(error.message ?? "").slice(0, 300)].filter(Boolean).join(" ");
   const reason = (): Failure["reason"] => {
     if (type === "content_policy_violation" || type === "refusal") return "refused";
-    if (type === "max_tokens_exceeded") return "too_long";
+    if (type === "max_tokens_exceeded" || type === "context_length_exceeded") return "too_long";
+    // The photo is too big for whoever runs the model, or not something it can use.
+    if (status === 413 || status === 422) return "refused";
     // Too much at once for the credit there is, which passes.
     if (status === 429 || type === "provider_overloaded" || (status === 402 && metadata.limit_source === "openrouter_in_flight_budget")) return "busy";
     if ([400, 401, 402, 403].includes(status)) return type.includes("image") ? "refused" : "setup";
@@ -65,6 +71,26 @@ function failureOf(status: number, error: Record<string, unknown>): Failure {
     return "unavailable";
   };
   return { reason: reason(), detail };
+}
+
+/** The text of an answer, or null if it's longer than any that can be used. The rest isn't waited for. */
+async function readText(res: Response): Promise<string | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > MAX_ANSWER) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString();
+}
+
+function parse(text: string | null): unknown {
+  try {
+    return JSON.parse(text ?? "null");
+  } catch {
+    return null;
+  }
 }
 
 async function askOnce(image: ImageFile, key: string, effort: Effort | undefined, signal: AbortSignal): Promise<Reading> {
@@ -79,10 +105,13 @@ async function askOnce(image: ImageFile, key: string, effort: Effort | undefined
     cache: "no-store",
     signal,
   });
-  const data = (await res.json().catch((err) => {
-    if (signal.aborted) throw err;
-    return null;
-  })) as { error?: object; choices?: { error?: object; finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown } }[]; usage?: { cost?: unknown } } | null;
+  const text = await readText(res);
+  if (text === null && res.ok) return failed({ reason: "invalid", detail: `more than ${MAX_ANSWER} bytes`, final: true });
+  const data = parse(text) as {
+    error?: object;
+    choices?: { error?: object; finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown } }[];
+    usage?: { cost?: unknown };
+  } | null;
   if (typeof data?.usage?.cost === "number") cost = data.usage.cost;
   const choice = data?.choices?.[0];
   // It can also fail halfway, and then the status is still 200.
@@ -97,7 +126,7 @@ async function askOnce(image: ImageFile, key: string, effort: Effort | undefined
 
 /**
  * Have a photo read. An answer that can't be used gets one more try, anything else none. `claim` is asked before each, because each costs money, and gives a
- * failure if there's to be none. Throws only if `cancelled` says that nobody is waiting any more.
+ * failure if there's to be none. Throws only if `cancelled` says that nobody is waiting any more, which not every host of the app can tell.
  */
 export async function askAboutReceipt(
   image: ImageFile,
@@ -119,7 +148,7 @@ export async function askAboutReceipt(
     }
   };
   const first = await attempt();
-  if (!("failure" in first) || first.failure.reason !== "invalid" || end - Date.now() < Math.min(RETRY_TIME, timeLimit / 2)) return first;
+  if (!("failure" in first) || first.failure.reason !== "invalid" || first.failure.final || end - Date.now() < Math.min(RETRY_TIME, timeLimit / 2)) return first;
   const second = await attempt();
   // Without a scan left for it, the first one still only failed because of its answer.
   return { ...("failure" in second && second.failure.reason === "limit" ? first : second), cost: first.cost + second.cost };

@@ -168,6 +168,7 @@ test("says by how much the items and the total on the receipt differ, and adds n
   await button(form, "Scan new photo 1").click();
   await expect(form.getByText("The amount of “Wine” couldn't be read for certain. Fill in what's empty.")).toBeVisible();
   await expect(form.getByText("Tax is already in the prices, so it isn't added again.")).toBeVisible();
+  await expect(form.getByText("Together that's €12.50, which is €17.50 less than the €30.00 on the receipt.")).toBeVisible();
   await expect(field(form, "Tax")).toHaveValue("");
   await expect(field(form, "Item 2 amount")).toHaveValue("");
   await expect(form.getByText("€17.50 of the €30.00 on the receipt isn't in the items yet.")).toBeVisible();
@@ -191,6 +192,24 @@ test("says by how much the items and the total on the receipt differ, and adds n
   await button(form, "Save").click();
   await expect(form).toBeHidden();
   expect((await saved()).amount_cents).toBe(3450);
+});
+
+test("doesn't say that it all fits if the tax only does against its label", async ({ page }) => {
+  const { group } = await flat(page);
+  const form = await openForm(page, group.id);
+  await choose(
+    form,
+    receipt(
+      [
+        ["item", "Burger", "20,00"],
+        ["tax_added", "Tax", "1,60"],
+      ],
+      "20,00",
+    ),
+  );
+  await button(form, "Scan new photo 1").click();
+  await expect(form.getByText("Tax of €1.60 looks like it comes on top, but only without it does everything come to the total of €20.00, so it's left out.")).toBeVisible();
+  await expect(form.getByText("Together that's")).toHaveCount(0);
 });
 
 test("an answer that comes late changes nothing that was typed since", async ({ page }) => {

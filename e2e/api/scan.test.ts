@@ -44,6 +44,7 @@ describe("reading a receipt", () => {
       tip_cents: 300,
       discount_cents: 0,
       total_cents: 3350,
+      total_doubtful: false,
       notes: [],
     });
     expect(await groupRows(group.id)).toEqual(before);
@@ -155,8 +156,9 @@ describe("when the service has a problem", () => {
     expect(log()).not.toContain("Private words");
   });
 
-  test("cancelling stops the request, so that it isn't paid for longer than needed", async () => {
-    const { anna, group } = await flat();
+  // Where the server can tell, so not on Vercel with the Bun runtime. It counts either way, because that's done before anything is sent.
+  test("cancelling stops the request, and still counts", async () => {
+    const { anna, group, used } = await flat();
     const photo = await photoOf({ hangs: true });
     const asking = new AbortController();
     const cookie = [...anna.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
@@ -169,6 +171,7 @@ describe("when the service has a problem", () => {
     asking.abort();
     await expect(reply).rejects.toThrow();
     expect(await until((r) => r[0].cancelled)).toBe(true);
+    expect(await used()).toBe(1);
   });
 });
 
