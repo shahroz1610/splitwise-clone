@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { balanceChange, expenseDebts, groupDebts, memberStats, pairwiseDebts } from "./balances";
 import { splitBill } from "./bill";
-import { coveredBy, debtsOn, openExpenses, spread, stillOwed } from "./payback";
+import { coveredBy, debtsOn, openExpenses, owedAtMost, spread, stillOwed } from "./payback";
 import { allocate, computeSplits } from "./splits";
 import type { Expense, ExpenseKind, Payment, PaymentPart } from "./types";
 
@@ -182,16 +182,66 @@ test("what's still owed counts every payment, whatever it was for", () => {
   const expenses = [expense({ a: 1000 }, { b: 1000 }, { id: "dinner" }), expense({ c: 500 }, { b: 500 }, { id: "taxi" })];
   for (const simplify of [true, false]) {
     const owed = stillOwed(IDS, expenses, [payment("b", "a", 1000)], simplify);
-    expect(owed("b", "a")).toEqual({ cents: 0, overall: false });
-    expect(owed("b", "c")).toEqual({ cents: 500, overall: false });
-    expect(owed("c", "b").cents).toBe(0);
+    expect(owed("b", "a")).toBe(0);
+    expect(owed("b", "c")).toBe(500);
+    expect(owed("c", "b")).toBe(0);
   }
   // d owes b, so b owes less in all than a gets from b.
   const more = [...expenses, expense({ b: 1200 }, { d: 1200 }, { id: "boat" })];
-  expect(stillOwed(IDS, more, [], true)("b", "a")).toEqual({ cents: 300, overall: true });
-  expect(stillOwed(IDS, more, [], false)("b", "a")).toEqual({ cents: 1000, overall: false });
+  expect(stillOwed(IDS, more, [], true)("b", "a")).toBe(300);
+  expect(stillOwed(IDS, more, [], false)("b", "a")).toBe(1000);
   const even = [...more, expense({ b: 900 }, { d: 900 }, { id: "tent" })];
-  expect(stillOwed(IDS, even, [], true)("b", "a")).toEqual({ cents: 0, overall: true });
+  expect(stillOwed(IDS, even, [], true)("b", "a")).toBe(0);
+});
+
+test("what someone could have a reason to pay includes debts that go through others", () => {
+  // b paid a what Balances said, for c's lunch and not for the dinner after it.
+  const expenses = [expense({ c: 1000 }, { b: 1000 }, { id: "taxi" }), expense({ a: 1000 }, { c: 1000 }, { id: "lunch" }), expense({ a: 1000 }, { b: 1000 }, { id: "dinner" })];
+  const payments = [payment("b", "a", 1000)];
+  expect(stillOwed(IDS, expenses, payments, true)("b", "a")).toBe(0);
+  expect(owedAtMost(IDS, expenses, payments, true, "b", "a")).toEqual({ cents: 1000, inAll: true });
+  expect(owedAtMost(IDS, expenses, payments, false, "b", "a")).toEqual({ cents: 0, inAll: false });
+  expect(owedAtMost(IDS, expenses, payments, false, "b", "c")).toEqual({ cents: 1000, inAll: false });
+});
+
+test("it's never less than the debt Balances shows, nor more than someone owes in all", () => {
+  let [through, between] = [0, 0];
+  for (let seed = 1; seed <= 500; seed++) {
+    const next = random(seed);
+    const other = (i: number) => IDS[(i + 1 + next(4)) % 5];
+    const expenses = Array.from({ length: 1 + next(8) }, (_, n) => {
+      const [i, a, b] = [next(5), 1 + next(900), 1 + next(900)];
+      return expense({ [IDS[i]]: a + b }, { [IDS[i]]: a, [other(i)]: b }, { id: String(n), kind: next(5) ? "expense" : "income" });
+    });
+    const payments = Array.from({ length: next(5) }, () => {
+      const i = next(5);
+      return payment(IDS[i], other(i), 1 + next(900));
+    });
+    for (const simplify of [true, false]) {
+      const { stats, debts } = groupDebts(IDS, expenses, payments, simplify);
+      const own = stillOwed(IDS, expenses, payments, simplify);
+      for (const from of IDS) {
+        for (const to of IDS) {
+          if (from === to) continue;
+          const { cents, inAll } = owedAtMost(IDS, expenses, payments, simplify, from, to);
+          const shown = debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
+          expect(cents).toBeGreaterThanOrEqual(shown);
+          expect(cents).toBeGreaterThanOrEqual(own(from, to));
+          // Without simplified debts someone can owe one person more than in all, because others owe them.
+          if (!simplify) expect({ cents, inAll }).toEqual({ cents: shown, inAll: false });
+          else {
+            const total = Math.max(0, -stats.get(from)!.net);
+            expect(cents).toBeLessThanOrEqual(total);
+            expect(inAll).toBe(cents === total);
+            if (shown > own(from, to)) through++;
+            if (shown < own(from, to)) between++;
+          }
+        }
+      }
+    }
+  }
+  // Both are really in there.
+  expect(Math.min(through, between)).toBeGreaterThan(100);
 });
 
 test("an amount goes to the oldest expenses first, and the last one may only get part", () => {

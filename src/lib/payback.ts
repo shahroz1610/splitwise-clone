@@ -1,4 +1,4 @@
-import { type Debt, expenseDebts, memberStats, pairwiseDebts } from "./balances";
+import { type Debt, expenseDebts, groupDebts, memberStats, pairwiseDebts } from "./balances";
 import type { Expense, Payment, PaymentPart } from "./types";
 
 /** What payments say they're for: how much from whom to whom, by expense id. Expenses no payment is for aren't in it. */
@@ -47,17 +47,27 @@ export function openExpenses(memberIds: string[], expenses: Expense[], payments:
 }
 
 /**
- * How much `from` really still owes `to` at most, whatever payments say they were for. With simplified debts it's also never more than `from` owes in all
- * (then `overall` is true), because the rest is settled between others.
+ * How much `from` still owes `to` for what was between the two, whatever payments say they were for. With simplified debts it's also never more than `from`
+ * owes in all, because the rest is settled between others.
  */
 export function stillOwed(memberIds: string[], expenses: Expense[], payments: Payment[], simplify: boolean) {
   const debts = pairwiseDebts(expenses, payments);
   const stats = simplify ? memberStats(memberIds, expenses, payments) : null;
-  return (from: string, to: string): { cents: number; overall: boolean } => {
+  return (from: string, to: string): number => {
     const between = debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
-    const inAll = stats ? Math.max(0, -(stats.get(from)?.net ?? 0)) : between;
-    return { cents: Math.min(between, inAll), overall: inAll < between };
+    return stats ? Math.min(between, Math.max(0, -(stats.get(from)?.net ?? 0))) : between;
   };
+}
+
+/**
+ * How much `from` could have a reason to pay `to`: what's between the two, or what Balances shows if that's more, because simplified debts also go through
+ * other people. `inAll` is true if that's everything `from` owes.
+ */
+export function owedAtMost(memberIds: string[], expenses: Expense[], payments: Payment[], simplify: boolean, from: string, to: string): { cents: number; inAll: boolean } {
+  const { stats, debts } = groupDebts(memberIds, expenses, payments, simplify);
+  const shown = debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
+  const cents = Math.max(shown, stillOwed(memberIds, expenses, payments, simplify)(from, to));
+  return { cents, inAll: simplify && cents === Math.max(0, -(stats.get(from)?.net ?? 0)) };
 }
 
 /** Spread a payment over the expenses it's for, in their order, until nothing is left of it. So it may be for only part of the last one. */

@@ -115,7 +115,7 @@ export function PaidBack({ expense }: { expense: Expense }) {
     .map((d) => ({ ...d, open: d.amount - d.covered }))
     .map((d) => ({
       ...d, // Not if everything between the two is settled, with whatever payments.
-      canSettle: d.from === meId && d.open > 0 && stillOwed(d.from, d.to).cents > 0,
+      canSettle: d.from === meId && d.open > 0 && stillOwed(d.from, d.to) > 0,
     }))
     .filter((d) => marked || d.canSettle);
   if (rows.length === 0) return null;

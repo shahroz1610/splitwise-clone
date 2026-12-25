@@ -171,7 +171,7 @@ test("a group that settles with plain payments isn't told that anything is still
   await page.getByRole("button", { name: "Settle", exact: true }).click();
   await expect(amount(page)).toHaveValue("5.00");
   await expect(choices(page)).toHaveText([/Cinema.*€5\.00/, /Taxi.*€9\.00/]);
-  const hint = form(page).getByText("€14.00 is more than you owe Ben (€5.00), so some of it may be settled already.");
+  const hint = form(page).getByText("€14.00 is more than you owe in all (€5.00), so some of it may be settled already.");
   await expect(hint).toBeVisible();
   await tap(page, /Cinema/, true);
   await expect(hint).toHaveCount(0);
@@ -213,6 +213,62 @@ test("the form says so if an expense comes to more than someone owes in all", as
   await paidBack(page).getByRole("button", { name: "Settle this" }).click();
   await expect(amount(page)).toHaveValue("124.00");
   await expect(form(page).getByText("€124.00 is more than you owe in all (€84.00), so some of it may be settled already.")).toBeVisible();
+  // It has nothing to add to an amount that's really owed.
+  await amount(page).fill("84");
+  await expect(form(page).getByText("That's €40.00 less than what's open on it.")).toBeVisible();
+  await expect(form(page).getByText(/may be settled already/)).toHaveCount(0);
+  await amount(page).fill("84.01");
+  await expect(form(page).getByText(/may be settled already/)).toBeVisible();
+});
+
+test.describe("a debt that Balances has go through someone else isn't doubted", () => {
+  /** Anna paid Ben what Balances said, for Cleo's lunch. With the dinner after it, the two are even between themselves, and Balances has her pay Ben again. */
+  async function routed(page: Page) {
+    const { group, Anna, Ben, Cleo, owed } = await flat(page);
+    await group.addExpense({ paidBy: Cleo, among: [Anna], cents: 1000, description: "Taxi" });
+    await group.addExpense({ paidBy: Ben, among: [Cleo], cents: 1000, description: "Lunch" });
+    await group.addPayment(Anna, Ben, 1000);
+    const dinner = await owed("Dinner", 1000, "2026-05-01");
+    return { group, Anna, Ben, dinner };
+  }
+  const doubt = (page: Page) => page.getByRole("dialog").getByText(/may be settled already/);
+
+  test("in a new payment", async ({ page }) => {
+    const { group } = await routed(page);
+    await page.goto(`/groups/${group.id}`);
+    await openTab(page, "Balances");
+    await page.getByRole("button", { name: "Settle", exact: true }).click();
+    await expect(form(page).getByRole("button", { name: "Anna owes Ben €10.00 — use this" })).toBeVisible();
+    await expect(choices(page)).toHaveText([/Dinner.*€10\.00/]);
+    await expect(doubt(page)).toHaveCount(0);
+    await tap(page, /Dinner/, true);
+    await expect(doubt(page)).toHaveCount(0);
+    await form(page).getByRole("button", { name: "Record payment" }).click();
+    await expect(form(page)).toBeHidden();
+    await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  });
+
+  test("when editing one", async ({ page }) => {
+    const { group, Anna, Ben, dinner } = await routed(page);
+    await group.addPayment(Anna, Ben, 1000, { [dinner]: 1000 });
+    await page.goto(`/groups/${group.id}`);
+    // Newest first.
+    await page.getByRole("button", { name: "Edit payment" }).first().click();
+    await expect(tick(page, /Dinner/)).toBeChecked();
+    await expect(doubt(page)).toHaveCount(0);
+    // Not only because of the amount.
+    await amount(page).fill("");
+    await expect(choices(page)).toHaveText([/Dinner.*€10\.00/]);
+    await expect(doubt(page)).toHaveCount(0);
+    await amount(page).fill("10.01");
+    await expect(doubt(page)).toHaveCount(0);
+    // Another expense does come to more, and it says that it's without this payment.
+    await group.addExpense({ paidBy: Ben, among: [Anna], cents: 500, description: "Tea" });
+    await group.addPayment(Anna, Ben, 500);
+    await refresh(page);
+    await tap(page, /Tea/, true);
+    await expect(form(page, "Edit payment").getByText("€15.00 is more than you owe in all without this payment (€10.00), so some of it may be settled already.")).toBeVisible();
+  });
 });
 
 test("changing and deleting afterwards", async ({ page }) => {

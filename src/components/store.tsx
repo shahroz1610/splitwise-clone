@@ -50,7 +50,7 @@ interface Store {
   debts: Debt[];
   /** Who owes whom on one expense, and how much of it payments say they're for. */
   debtsOn: (e: Expense) => ExpenseDebt[];
-  /** What someone still owes someone else at most, whatever payments say they were for. */
+  /** What someone still owes someone else for what was between the two, whatever payments say they were for. */
   stillOwed: ReturnType<typeof stillOwed>;
   /** Whether any payment says it's for this expense. */
   hasParts: (expenseId: string) => boolean;

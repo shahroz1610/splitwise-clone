@@ -6,7 +6,7 @@ import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
-import { openExpenses, spread, stillOwed } from "@/lib/payback";
+import { openExpenses, owedAtMost, spread } from "@/lib/payback";
 import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
@@ -72,7 +72,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
     const ids = members.map((m) => m.id);
     return {
       open: from === to ? [] : openExpenses(ids, expenses, others, from, to),
-      owed: stillOwed(ids, expenses, others, settings.simplify_debts)(from, to),
+      owed: owedAtMost(ids, expenses, others, settings.simplify_debts, from, to),
     };
   }, [state, payment, from, to]);
   const ticked = ticks[pair] ?? NONE;
@@ -87,9 +87,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 
   const payer = from === meId ? "you" : member(from)?.name;
   const listedSum = sum(chosen.length ? chosen : open);
+  /** Someone chose an amount that's really owed. Then it doesn't matter that the expenses come to more. */
+  const fine = typed !== null && cents > 0 && cents <= owed.cents;
   const maybeSettled =
-    listedSum > owed.cents
-      ? `${fmt(listedSum)} is more than ${payer} ${from === meId ? "owe" : "owes"} ${owed.overall ? "in all" : to === meId ? "you" : member(to)?.name}${payment ? " without this payment" : ""} (${fmt(owed.cents)}), so some of it may be settled already.`
+    listedSum > owed.cents && !fine
+      ? `${fmt(listedSum)} is more than ${payer} ${from === meId ? "owe" : "owes"} ${owed.inAll ? "in all" : to === meId ? "you" : member(to)?.name}${payment ? " without this payment" : ""} (${fmt(owed.cents)}), so some of it may be settled already.`
       : null;
 
   function toggle(id: string) {
