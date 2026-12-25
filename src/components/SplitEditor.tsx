@@ -42,6 +42,15 @@ export const equalDraft = (people: Member[]) =>
     people.map((p) => ({ member_id: p.id, value: null })),
   );
 
+/** Choose another way to split. What's typed for this one is kept, to come back to. */
+export function withType(d: SplitDraft, type: SplitType, people: Member[]): SplitDraft {
+  if (type === d.type) return d;
+  const kept = { ...d.kept, [d.type]: d.values };
+  if (type === "equal" || type === "itemized") return { ...d, type, kept };
+  const fresh = type === "shares" ? Object.fromEntries(people.map((p) => [p.id, d.selected.has(p.id) ? "1" : ""])) : {};
+  return { ...d, type, kept, values: kept[type] ?? fresh };
+}
+
 const SPLIT_TABS: { id: SplitType; label: string; hint: string }[] = [
   { id: "equal", label: "Equally", hint: "Split evenly between the selected people." },
   { id: "exact", label: "Exact", hint: "Enter how much each person owes." },
@@ -126,12 +135,7 @@ export function SplitEditor({
     // Tapping the current one must not reset what's typed.
     if (type === splitType) return;
     byItem?.onType(type);
-    onChange((d) => {
-      const kept = { ...d.kept, [d.type]: d.values };
-      if (type === "equal" || type === "itemized") return { ...d, type, kept };
-      const fresh = type === "shares" ? Object.fromEntries(people.map((p) => [p.id, d.selected.has(p.id) ? "1" : ""])) : {};
-      return { ...d, type, kept, values: kept[type] ?? fresh };
-    });
+    onChange((d) => withType(d, type, people));
   }
 
   const remaining = (() => {

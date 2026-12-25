@@ -25,9 +25,10 @@ async function dropLeftovers(owner: SQL) {
 
 /**
  * Make databases that look like a new Supabase project, next to the one the app uses: the parts Supabase provides are copied from that one,
- * and `public` is empty. `run` gets a function that makes one. They're all gone when it's done.
+ * and `public` is empty. `run` gets a function that makes one, and one that
+ * connects to one of them once more, for doing several things at once. They're all gone when it's done.
  */
-export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => Promise<T>): Promise<T> {
+export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>, connectAgain: (db: SQL) => SQL) => Promise<T>): Promise<T> {
   const url = new URL(assertLocal(stack.dbUrl, "database URL"));
   const container = (await docker(["ps", "--quiet", "--filter", `publish=${url.port}`])).trim();
   if (!/^\w+$/.test(container)) throw new SetupError(`Could not find the container of the local database on port ${url.port}.`);
@@ -37,7 +38,7 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => 
   const owner = new SQL(url.href, { max: 1 });
   await owner`select pg_advisory_lock(hashtext(${PREFIX + id}))`;
   const names: string[] = [];
-  const connections: SQL[] = [];
+  const connections = new Map<SQL, string>();
   /** Same as the one the app uses, but for the name of the database. */
   const connect = (name: string) => new SQL(Object.assign(new URL(url), { pathname: `/${name}` }).href, { max: 1 });
   const createFrom = async (template: string) => {
@@ -75,13 +76,17 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>) => 
       await setup.unsafe(`alter default privileges in schema public grant all on ${what} to anon, authenticated, service_role`);
     }
     await setup.close();
-    return await run(async () => {
-      const db = connect(await createFrom(base));
-      connections.push(db);
+    const open = (name: string) => {
+      const db = connect(name);
+      connections.set(db, name);
       return db;
-    });
+    };
+    return await run(
+      async () => open(await createFrom(base)),
+      (db) => open(connections.get(db)!),
+    );
   } finally {
-    for (const db of connections) await db.close();
+    for (const db of connections.keys()) await db.close();
     for (const name of names) await sql`drop database if exists ${sql(name)} with (force)`;
     await owner.close();
   }

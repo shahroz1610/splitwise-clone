@@ -29,7 +29,7 @@ beforeAll(() => {
   });
   hostedUrl = `http://0.0.0.0:${hosted.port}`;
   dir = mkdtempSync(join(tmpdir(), "splitwisely-env-"));
-  writeFileSync(join(dir, ".env.local"), `SUPABASE_URL=${hostedUrl}\nSUPABASE_ANON_KEY=hosted\nSUPABASE_SERVICE_ROLE_KEY=hosted\nGROUP_PASSCODE=hosted\n`);
+  writeFileSync(join(dir, ".env.local"), `SUPABASE_URL=${hostedUrl}\nSUPABASE_ANON_KEY=hosted\nSUPABASE_SERVICE_ROLE_KEY=hosted\nGROUP_PASSCODE=hosted\nOPENROUTER_API_KEY=real\n`);
 });
 afterAll(async () => {
   await hosted.stop(true);
@@ -70,15 +70,15 @@ test.each(["scripts/db.ts seed", "scripts/db.ts reset", "scripts/db.ts dev", "e2
 /** What the app would see for SUPABASE_URL when started in a folder whose .env.local points at a hosted project. */
 async function supabaseUrlSeenIn(folder: string, env: Record<string, string | undefined>) {
   const nextEnv = Bun.resolveSync("@next/env", join(ROOT, "node_modules/next"));
-  const code = `require(${JSON.stringify(nextEnv)}).loadEnvConfig(process.cwd()); console.log(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)`;
+  const code = `require(${JSON.stringify(nextEnv)}).loadEnvConfig(process.cwd()); console.log(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, process.env.OPENROUTER_API_KEY || "no key")`;
   const run = Bun.spawn(["bun", "-e", code], { cwd: folder, env: { ...env, NODE_ENV: "production" }, stdout: "pipe" });
   return (await new Response(run.stdout).text()).trim();
 }
 
 test("a .env.local for a hosted project loses to the local stack", async () => {
-  const inherited = { ...process.env, SUPABASE_URL: undefined, SUPABASE_SERVICE_ROLE_KEY: undefined };
+  const inherited = { ...process.env, SUPABASE_URL: undefined, SUPABASE_SERVICE_ROLE_KEY: undefined, OPENROUTER_API_KEY: undefined };
   // Without our settings it is picked up, so this really is the file that would be read.
-  expect(await supabaseUrlSeenIn(dir, inherited)).toBe(`${hostedUrl} hosted`);
-  expect(await supabaseUrlSeenIn(dir, appEnv(parseStack(JSON.stringify(LOCAL))))).toBe(`${LOCAL.API_URL} ${LOCAL.SERVICE_ROLE_KEY}`);
+  expect(await supabaseUrlSeenIn(dir, inherited)).toBe(`${hostedUrl} hosted real`);
+  expect(await supabaseUrlSeenIn(dir, appEnv(parseStack(JSON.stringify(LOCAL))))).toBe(`${LOCAL.API_URL} ${LOCAL.SERVICE_ROLE_KEY} no key`);
   expect(calls).toBe(0);
 });

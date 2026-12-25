@@ -334,6 +334,14 @@ create table if not exists push_subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- How many photos each account had an AI service read today, in UTC. Each costs money, and anyone can sign up. Days that are over are deleted.
+create table if not exists scans (
+  day date not null,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  count int not null check (count > 0),
+  primary key (day, user_id)
+);
+
 create table if not exists activity (
   id bigserial primary key,
   kind text not null,
@@ -371,6 +379,7 @@ create index if not exists payments_from_idx on payments (group_id, from_member)
 create index if not exists payments_to_idx on payments (group_id, to_member);
 create index if not exists splitwise_rows_expense_idx on splitwise_rows (group_id, expense_id);
 create index if not exists splitwise_rows_payment_idx on splitwise_rows (group_id, payment_id);
+create index if not exists scans_user_idx on scans (user_id);
 create index if not exists push_subscriptions_user_idx on push_subscriptions (user_id, created_at);
 create index if not exists reminders_to_idx on reminders (group_id, to_member);
 create index if not exists activity_group_idx on activity (group_id, created_at desc, id desc);
@@ -395,12 +404,13 @@ alter table payments enable row level security;
 alter table splitwise_rows enable row level security;
 alter table reminders enable row level security;
 alter table push_subscriptions enable row level security;
+alter table scans enable row level security;
 alter table activity enable row level security;
 
 -- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
-revoke all on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, pick_links, picks, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity from anon, authenticated;
+revoke all on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, pick_links, picks, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, scans, activity from anon, authenticated;
 revoke all on sequence activity_id_seq from anon, authenticated;
-grant select, insert, update, delete on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, pick_links, picks, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity to service_role;
+grant select, insert, update, delete on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, pick_links, picks, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, scans, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
 
 -- Where the files are. Private and without policies, so only the server (service role) can get at them.
@@ -1428,6 +1438,26 @@ begin
 end;
 $$;
 
+-- Count a photo before it's sent, if the account and everyone together have some left today. Returns 'ok', or which of the two limits is reached:
+-- 'account' or 'total'. The app says what they are.
+create or replace function claim_scan(p_user_id uuid, p_per_account int, p_in_total int)
+returns text
+language plpgsql
+as $$
+declare
+  v_today date := (now() at time zone 'UTC')::date;
+begin
+  -- One at a time, so that several at once can't all take the last one.
+  perform pg_advisory_xact_lock(hashtextextended('scans', 0));
+  if (select count from scans where day = v_today and user_id = p_user_id) >= p_per_account then return 'account'; end if;
+  if (select sum(count) from scans where day = v_today) >= p_in_total then return 'total'; end if;
+  delete from scans where day < v_today;
+  insert into scans as s (day, user_id, count) values (v_today, p_user_id, 1)
+  on conflict (day, user_id) do update set count = s.count + 1;
+  return 'ok';
+end;
+$$;
+
 -- Links for picking what someone had. Everything here takes its locks in this order, and what changes an expense or a person already does: the expense, the
 -- person, the link, the picks. So an expense can't change while picks are being saved, and these don't end up waiting for each other.
 
@@ -1796,6 +1826,8 @@ grant execute on function is_live_session(uuid, uuid) to service_role;
 grant execute on function save_push_subscription(uuid, uuid, text, text, text, boolean, text) to service_role;
 grant execute on function push_targets(uuid, uuid[]) to service_role;
 grant execute on function claim_reminder(uuid, uuid, uuid) to service_role;
+revoke execute on function claim_scan(uuid, int, int) from public, anon, authenticated;
+grant execute on function claim_scan(uuid, int, int) to service_role;
 revoke execute on function expense_bill(uuid, uuid) from public, anon, authenticated;
 grant execute on function expense_bill(uuid, uuid) to service_role;
 revoke execute on function lock_pickers(uuid, uuid) from public, anon, authenticated;

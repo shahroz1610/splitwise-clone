@@ -13,12 +13,13 @@ import { ApiError } from "@/lib/request";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
 import { isVisible } from "@/lib/text";
-import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
+import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Scan, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { readBill, unclearBill, usedItems } from "./BillEditor";
+import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
-import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
+import { ScanPhotos } from "./ScanPhotos";
+import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry, withType } from "./SplitEditor";
 import { type PicksUsed, personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Locked, Modal, Segmented, Select, today } from "./ui";
 
@@ -58,12 +59,15 @@ export function ExpenseForm({
   const [amount, setAmount] = useState(source && !savedBill ? centsToInput(source.amount_cents) : "");
   /** The amount that was taken over from the items when another split was chosen. Nobody typed that one. */
   const [fromItems, setFromItems] = useState<string | null>(null);
+  /** The amount that was taken from a receipt because the items come to something else, and what to call it. */
+  const [fromReceipt, setFromReceipt] = useState<{ amount: string; words: string } | null>(null);
   const [paidBy, setPaidBy] = useState(source?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
   const [several, setSeveral] = useState(source !== null && source.payers.length > 1);
   /** With several payers, what's typed next to each. */
   const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
   const [category, setCategory] = useState(source?.category ?? GENERAL);
-  const [date, setDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [firstDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [date, setDate] = useState(firstDate);
   const [repeat, setRepeat] = useState<Frequency | typeof ONCE>(schedule?.frequency ?? ONCE);
   const repeats = repeat !== ONCE;
   const [endDate, setEndDate] = useState(schedule?.end_date ?? "");
@@ -89,6 +93,8 @@ export function ExpenseForm({
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  /** The id of the photo that's being read. */
+  const [scanning, setScanning] = useState<string | null>(null);
 
   // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
@@ -133,9 +139,10 @@ export function ExpenseForm({
   function differenceTo(entered: number) {
     if (Number.isNaN(entered)) return `“${amount.trim()}”, which you entered as the amount, can't be read.`;
     if (Number.isNaN(amountCents) || entered === amountCents) return null;
+    const what = `${fmt(entered)} ${amount === fromReceipt?.amount ? fromReceipt.words : "you entered"}`;
     return entered > amountCents
-      ? `${fmt(entered - amountCents)} of the ${fmt(entered)} you entered isn't in the items yet.`
-      : `The items come to ${fmt(amountCents - entered)} more than the ${fmt(entered)} you entered.`;
+      ? `${fmt(entered - amountCents)} of the ${what} isn't in the items yet.`
+      : `The items come to ${fmt(amountCents - entered)} more than the ${what}.`;
   }
 
   function changeType(type: SplitType) {
@@ -144,6 +151,42 @@ export function ExpenseForm({
       setAmount(centsToInput(amountCents));
       setFromItems(centsToInput(amountCents));
     }
+  }
+
+  /**
+   * Fill in what was read from a receipt. Nothing that was typed is replaced, except what's on the bill if that was chosen. Returns what to say about it:
+   * what was filled in, and what to check.
+   */
+  function fillIn(scan: Scan, how: "replace" | "add"): string[] {
+    const add = how === "add";
+    const next = fillBill(split.bill, scan, add);
+    setSplit((d) => ({ ...withType(d, "itemized", people), bill: fillBill(d.bill, scan, add) }));
+
+    const total = (draft: typeof next) => billTotal(readBill(draft));
+    const alone = total(fillBill(split.bill, scan, false));
+    const wasOnReceipt = amount !== "" && amount === fromReceipt?.amount;
+    const says: string[] = [];
+    if (!amount.trim() || amount === fromItems || wasOnReceipt) {
+      const before = !add ? 0 : wasOnReceipt ? typed.cents : total(split.bill);
+      const expected = before + (scan.total_cents ?? alone);
+      const differs = !Number.isNaN(expected) && expected !== total(next);
+      setAmount(differs ? centsToInput(expected) : "");
+      setFromReceipt(differs ? { amount: centsToInput(expected), words: add ? "it should come to with the receipt" : "on the receipt" } : null);
+    } else if (!add && scan.total_cents !== null && scan.total_cents !== typed.cents) {
+      says.push(`The receipt says ${fmt(scan.total_cents)}. The amount you entered stays as it is.`);
+    }
+    if (scan.total_cents !== null && alone === scan.total_cents) says.push(`Together that's ${fmt(alone)}, as it says on the receipt.`);
+
+    const filledIn = listed(fillBill(split.bill, scan, false));
+    if (!source && !description.trim() && scan.description) {
+      setDescription(scan.description);
+      filledIn.push("the description");
+    }
+    if (!source && date === firstDate && scan.date) {
+      setDate(scan.date);
+      filledIn.push(`the date (${formatDate(scan.date)})`);
+    }
+    return [`Filled in from the receipt: ${joinNames(filledIn)}. Nothing is saved yet. Check it, and tap who had what.`, ...says, ...scan.notes];
   }
 
   async function submit(e: React.FormEvent) {
@@ -252,6 +295,36 @@ export function ExpenseForm({
     );
   }
 
+  const canScan = state!.viewer.scan;
+  const removePhoto = saving ? undefined : (photo: NewPhoto) => setPhotos((list) => list.filter((p) => p !== photo));
+  // Next to the split if a receipt can fill that in.
+  const photoSection = repeats ? (
+    !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+  ) : (
+    <div className="space-y-3">
+      <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+      {canScan && !income ? (
+        <ScanPhotos
+          photos={photos}
+          expenseId={expense?.id}
+          onRemove={removePhoto}
+          scanning={scanning}
+          onScanning={setScanning}
+          onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
+          onFill={fillIn}
+        />
+      ) : (
+        <PendingPhotos photos={photos} onRemove={removePhoto} />
+      )}
+      <AddPhotos
+        room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+        onAdd={(more) => setPhotos((list) => [...list, ...more])}
+        onPreparing={setPreparing}
+        disabled={saving}
+      />
+    </div>
+  );
+
   return (
     <Modal
       open
@@ -263,7 +336,7 @@ export function ExpenseForm({
           <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing}>
+          <Button type="submit" form="expense-form" variant="primary" disabled={saving || preparing || scanning !== null}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </>
@@ -385,6 +458,8 @@ export function ExpenseForm({
             </div>
           )}
 
+          {canScan && photoSection}
+
           <SplitEditor
             people={people}
             draft={split}
@@ -419,20 +494,7 @@ export function ExpenseForm({
             />
           </Field>
 
-          {repeats ? (
-            !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-              <PendingPhotos photos={photos} onRemove={saving ? undefined : (photo) => setPhotos((list) => list.filter((p) => p !== photo))} />
-              <AddPhotos
-                room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-                onAdd={(more) => setPhotos((list) => [...list, ...more])}
-                onPreparing={setPreparing}
-                disabled={saving}
-              />
-            </div>
-          )}
+          {!canScan && photoSection}
 
           <ErrorText>{error}</ErrorText>
         </form>
@@ -440,6 +502,9 @@ export function ExpenseForm({
     </Modal>
   );
 }
+
+/** What's on a bill, for a list: "1 item", "tip". */
+const listed = (bill: BillDraft) => onBill(bill).map((what) => (what === "item" ? "1 item" : what));
 
 /** To compare what's in the form: what's blank is the same as what isn't there, and the order people were chosen in doesn't matter. */
 const asText = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Set ? [...v].sort() : typeof v === "string" ? v.trim() || undefined : v));
