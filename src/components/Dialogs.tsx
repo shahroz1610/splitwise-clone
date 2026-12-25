@@ -45,6 +45,9 @@ export function Dialogs() {
 
 const NONE: ReadonlySet<string> = new Set();
 
+/** Have a notice be seen when it appears, wherever someone had scrolled to before they went to pay. */
+const scrollTo = (notice: HTMLElement | null) => notice?.scrollIntoView({ block: "nearest" });
+
 /** Payments recorded from this page. The next form may be open before the group has been loaded again with them. */
 const recordedHere = new Set<string>();
 
@@ -81,7 +84,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 
   // Suggested amount for the currently selected pair, if they have an outstanding debt. Not when editing: that debt is
   // what's left after this payment, not what the payment should have been.
-  const suggested = payment ? undefined : debts.find((d) => d.from === from && d.to === to)?.amount;
+  const debt = (from: string, to: string) => debts.find((d) => d.from === from && d.to === to)?.amount ?? 0;
+  const suggested = payment ? 0 : debt(from, to);
 
   // This payment itself left out, so that what it's for now can be chosen again.
   const between = useCallback(
@@ -100,11 +104,8 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   const ticked = ticks[pair] ?? NONE;
   const chosen = open.filter((o) => ticked.has(o.expense.id));
   const sum = (list: typeof open) => list.reduce((a, o) => a + o.open, 0);
-  /** What's open now on the ones that are ticked, or in all if none is. */
-  const due = (from: string, to: string, ticked: ReadonlySet<string>) => {
-    const { open, owed } = between(from, to);
-    return ticked.size ? sum(open.filter((o) => ticked.has(o.expense.id))) : owed.cents;
-  };
+  /** What's open now on the ones that are ticked, or if none is, what Balances says is owed. */
+  const due = (from: string, to: string, ticked: ReadonlySet<string>) => (ticked.size ? sum(between(from, to).open.filter((o) => ticked.has(o.expense.id))) : debt(from, to));
   /** The same when someone last chose people or expenses here. */
   const [basis, setBasis] = useState(() => draft?.basis ?? due(from, to, ticked));
   // It only changes when they change something here: the group is loaded again when they come back from paying, and what they paid is what it was.
@@ -132,7 +133,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   const recorded =
     !payment && !saving && state!.payments.some((p) => p.created_at > since && p.from_member === from && p.to_member === to && p.amount_cents === cents && !recordedHere.has(p.id));
 
-  const dueNow = ticked.size ? sum(chosen) : owed.cents;
+  const dueNow = due(from, to, ticked);
   /** Whether someone else changed what's owed since the amount was chosen, and it isn't about that amount. */
   const dueChanged = !payment && !saving && !recorded && cents > 0 && dueNow !== basis && dueNow !== cents;
 
@@ -255,6 +256,36 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
             readOnly={saving}
           />
         </Field>
+        {dueChanged && (
+          <div ref={scrollTo} role="status" className="flex items-center gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <p className="flex-1">
+              {dueNow > 0
+                ? `${ticked.size ? "What's open on what you ticked" : `What ${payer} ${from === meId ? "owe" : "owes"} ${payee}`} changed from ${fmt(basis)} to ${fmt(dueNow)} after you opened this.`
+                : ticked.size
+                  ? "Nothing is open any more on what you ticked."
+                  : `Balances no longer says that ${payer} ${from === meId ? "owe" : "owes"} ${payee} anything.`}{" "}
+              The amount is still {fmt(cents)}.
+            </p>
+            {dueNow > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  setTyped(centsToInput(dueNow));
+                  setBasis(dueNow);
+                }}
+              >
+                Use {fmt(dueNow)}
+              </Button>
+            )}
+          </div>
+        )}
+        {recorded && (
+          <p ref={scrollTo} role="status" className="rounded-lg bg-subtle px-3 py-2 text-sm">
+            {fmt(cents)} from {payer} to {payee} was recorded after you opened this. Only record it again if it was paid twice.
+          </p>
+        )}
         <ExpensePicker
           key={pair}
           open={open}
@@ -276,32 +307,6 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
           </Field>
         </div>
         {payeeWithUpi && <PayWithUpi key={to} to={payeeWithUpi} cents={cents} note={note} onLeaving={() => setLeaving(true)} />}
-        {dueChanged && (
-          <div role="status" className="flex items-center gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
-            <p className="flex-1">
-              {ticked.size ? "What's open on what you ticked" : `What ${payer} ${from === meId ? "owe" : "owes"} ${payee}`} changed from {fmt(basis)} to {fmt(dueNow)} after you
-              opened this. The amount is still {fmt(cents)}.
-            </p>
-            {dueNow > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                className="shrink-0"
-                onClick={() => {
-                  setTyped(centsToInput(dueNow));
-                  setBasis(dueNow);
-                }}
-              >
-                Use {fmt(dueNow)}
-              </Button>
-            )}
-          </div>
-        )}
-        {recorded && (
-          <p role="status" className="rounded-lg bg-subtle px-3 py-2 text-sm">
-            {fmt(cents)} from {payer} to {payee} was recorded after you opened this. Only record it again if it was paid twice.
-          </p>
-        )}
         <ErrorText>{error}</ErrorText>
       </form>
     </Modal>

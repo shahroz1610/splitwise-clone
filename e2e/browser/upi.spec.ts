@@ -251,6 +251,32 @@ test.describe("at a computer", () => {
     await expect(form(page).getByRole("alert")).toContainText("Cleo is no longer in the group, so you can't pay them with UPI from here.");
     await expect(form(page)).not.toContainText("examplebank");
   });
+
+  test("a code that was on the screen counts as used, so the ID in it is named if it changes, but the form isn't kept for that", async ({ page }) => {
+    const { ben, group } = await trip(page);
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: "Settle up" }).click();
+    await form(page).getByLabel("Paid to").selectOption(group.people.Ben);
+    await amount(page).fill("5");
+    await expect(code(page)).toBeVisible();
+    expect(await kept(page)).toBe("");
+    await setId(ben, "ben.right@examplebank");
+    await comeBack(page);
+    const alert = form(page).getByRole("alert");
+    await expect(alert).toHaveText("Ben changed their UPI ID after you opened this. The UPI ID you had from here was ben@examplebank.");
+    // In one piece.
+    expect(await alert.locator("b").evaluate((b) => b.getClientRects().length)).toBe(1);
+    // One that's too long for a line is broken, and stays inside.
+    const long = `${"ben.the.longest.id-".repeat(4)}x@examplebank`;
+    await setId(ben, long);
+    await comeBack(page);
+    await expect(upi(page)).toContainText(long);
+    await setId(ben, null);
+    await comeBack(page);
+    await expect(alert).toHaveText(`Ben removed their UPI ID after you opened this. The UPI ID you had from here is ${long}. If you haven't paid yet, ask them first.`);
+    expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await kept(page)).toBe("");
+  });
 });
 
 test("only for whoever pays, to someone with an ID, in Indian rupees", async ({ page }) => {
@@ -338,14 +364,14 @@ test("the ID is looked up again on coming back, and it says so if it was changed
   await expect(form(page).getByRole("alert")).toHaveCount(0);
   await setId(ben, "ben.right@examplebank");
   await comeBack(page);
-  await expect(upi(page).getByRole("alert")).toHaveText("Ben changed their UPI ID after you opened this. The one you had from here was ben@examplebank.");
+  await expect(upi(page).getByRole("alert")).toHaveText("Ben changed their UPI ID after you opened this. The UPI ID you had from here was ben@examplebank.");
   await expect(link(page)).toHaveAttribute("href", /pa=ben\.right@examplebank&/);
   await expect(upi(page).getByText("Copied")).toHaveCount(0);
   // This one they haven't used, so it isn't shown any more.
   await setId(ben, null);
   await comeBack(page);
   await expect(form(page).getByRole("alert")).toHaveText(
-    "Ben removed their UPI ID after you opened this. The one you had from here is ben@examplebank. If you haven't paid yet, ask them first.",
+    "Ben removed their UPI ID after you opened this. The UPI ID you had from here is ben@examplebank. If you haven't paid yet, ask them first.",
   );
   await expect(upi(page)).toHaveCount(0);
   await expect(link(page)).toHaveCount(0);
@@ -369,7 +395,7 @@ test("someone who's removed from the group meanwhile is said to be gone, not the
   await back(true);
   await comeBack(page);
   await expect(form(page).getByRole("alert")).toHaveText(
-    `Ben is no longer in the group, so you can't pay them with UPI from here. The one you had from here is ${ID}. If you haven't paid yet, ask them first.`,
+    `Ben is no longer in the group, so you can't pay them with UPI from here. The UPI ID you had from here is ${ID}. If you haven't paid yet, ask them first.`,
   );
   await expect(link(page)).toHaveCount(0);
 });
@@ -438,6 +464,8 @@ test.describe("the amount stays what it was, though nobody typed it, when what's
     await comeBack(page);
     for (const again of [false, true]) {
       if (again) await page.reload();
+      // Wherever they had scrolled to.
+      await expect(recorded(page)).toBeInViewport({ ratio: 1 });
       await expect(recorded(page)).toHaveText("₹500.00 from you to Ben was recorded after you opened this. Only record it again if it was paid twice.");
       await expect(amount(page)).toHaveValue("500.00");
       await expect(link(page)).toHaveAttribute("href", /am=500\.00&/);

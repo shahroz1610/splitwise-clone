@@ -38,8 +38,8 @@ export function PayWithUpi({
   /** The ID that was here until they changed or removed it. */
   const [before, setBefore] = useState<string | null>(null);
   const latest = useRef<string | null>(null);
-  /** The ID they copied, or had in a code or link they opened. */
-  const [used, setUsed] = useState<string | null>(null);
+  /** The IDs they copied, or had in a code they saw or a link they opened. The latest one last. */
+  const [used, setUsed] = useState<string[]>([]);
 
   const start = useLatest();
   const load = useCallback(async () => {
@@ -67,9 +67,22 @@ export function PayWithUpi({
 
   const upiId = canHaveOne ? payee?.upi_id : null;
   const last = before ?? payee?.upi_id;
-  const usedBefore = used && used !== upiId ? <b className="break-all">{used}</b> : null;
+  const other = used.findLast((id) => id !== upiId);
+  // Goes to the next line in one piece, unless it's too long for that.
+  const usedBefore = other && (
+    <span className="inline-block max-w-full wrap-anywhere">
+      <b>{other}</b>.
+    </span>
+  );
   const link = useMemo(() => (upiId ? upiLink({ upiId, name: to.name, cents, note }) : null), [upiId, to.name, cents, note]);
   const code = useMemo(() => link && qrCode(link), [link]);
+
+  const use = useCallback((id: string) => setUsed((ids) => [...ids.filter((x) => x !== id), id]), []);
+  const hasCode = code !== null;
+  useEffect(() => {
+    // Nothing tells whether they scan it. At a computer it's always there.
+    if (upiId && hasCode && (showCode || !window.matchMedia("(pointer: coarse)").matches)) use(upiId);
+  }, [upiId, hasCode, showCode, use]);
 
   if (error) {
     return (
@@ -86,7 +99,7 @@ export function PayWithUpi({
     return (
       <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
         {to.archived ? `${to.name} is no longer in the group, so you can't pay them with UPI from here.` : `${to.name} removed their UPI ID after you opened this.`}{" "}
-        {usedBefore && <>The one you had from here is {usedBefore}. </>}
+        {usedBefore && <>The UPI ID you had from here is {usedBefore} </>}
         If you haven&apos;t paid yet, ask them first.
       </p>
     );
@@ -94,7 +107,7 @@ export function PayWithUpi({
   if (!upiId) return <p className="text-xs text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own under Settings.</p>;
 
   function leave() {
-    setUsed(upiId!);
+    use(upiId!);
     onLeaving();
   }
 
@@ -135,7 +148,7 @@ export function PayWithUpi({
       </div>
       {before && before !== upiId && (
         <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
-          {to.name} changed their UPI ID after you opened this.{usedBefore && <> The one you had from here was {usedBefore}.</>}
+          {to.name} changed their UPI ID after you opened this.{usedBefore && <> The UPI ID you had from here was {usedBefore}</>}
         </p>
       )}
       {payee?.recent && (
