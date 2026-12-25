@@ -2,8 +2,9 @@
 
 import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { signed } from "@/lib/balances";
+import { findDraft } from "@/lib/payment-draft";
 import { AuthScreen, CenteredCard } from "./AuthScreen";
 import { Dialogs } from "./Dialogs";
 import { usePushOwner } from "./Notifications";
@@ -74,8 +75,22 @@ function useLinkedExpense() {
   }, [state, setDialog]);
 }
 
+/** Opens the form of a payment again that someone was making in another app when the page was dropped. */
+function useUnfinishedPayment() {
+  const { groupId, meId, setDialog } = useGroup();
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!meId || looked.current) return;
+    looked.current = true;
+    const draft = findDraft(groupId, meId);
+    if (draft) setDialog({ kind: "settle", prefill: { from: draft.from, to: draft.to, draft } });
+  }, [groupId, meId, setDialog]);
+}
+
 function Shell() {
   const { state, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
+  useUnfinishedPayment();
+  // After that one, so if there are both, this is what opens.
   useLinkedExpense();
   usePushOwner(state?.viewer.email);
   const [tab, setTab] = useHashTab();

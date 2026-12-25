@@ -165,6 +165,14 @@ export interface Payment {
   deleted_parts: { description: string; amount_cents: number }[];
 }
 
+/** Where someone in the group gets paid. */
+export interface PayeeUpi {
+  /** Null if they have none, left the group, or it isn't in Indian rupees. */
+  upi_id: string | null;
+  /** Whether they added or changed it in the last 7 days. */
+  recent: boolean;
+}
+
 export interface Activity {
   id: number;
   kind: string;

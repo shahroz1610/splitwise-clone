@@ -11,6 +11,7 @@ import { ImportCard } from "../Import";
 import { NotificationsCard } from "../Notifications";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
+import { UpiCard } from "../Upi";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
 
 export function SettingsTab() {
@@ -81,6 +82,8 @@ export function SettingsTab() {
       </Card>
 
       <InviteCard />
+
+      <UpiCard />
 
       <NotificationsCard />
 

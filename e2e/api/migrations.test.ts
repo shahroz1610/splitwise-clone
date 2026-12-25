@@ -321,6 +321,45 @@ test.serial("018 leaves what's there alone, can't be run twice, and the version 
   });
 });
 
+// By itself, for the same reason.
+test.serial("019 leaves what's there alone, can't be run twice, and keeps one ID for each account", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("019_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const before = await contents(db);
+    await migrate(db, [files[at]]);
+    expect(await contents(db)).toEqual(before);
+
+    const [person]: { id: string; group_id: string; auth_user_id: string }[] = await db`select id, group_id, auth_user_id from members where not archived order by name limit 1`;
+    const save = (id: string) => db`select save_upi_id(${person.auth_user_id}, ${id})`;
+    const seen = async () => (await db`select member_upi_id(${person.group_id}, ${person.id}) as r`)[0].r;
+    await save("old@examplebank");
+    // The group is in euros.
+    expect(await seen()).toBeNull();
+    await db`update groups set currency = 'INR'`;
+    expect(await seen()).toEqual({ upi_id: "old@examplebank", recent: true });
+    await db`update upi_ids set changed_at = now() - interval '8 days'`;
+    await save("old@examplebank");
+    expect(await seen()).toEqual({ upi_id: "old@examplebank", recent: false });
+    await save("new@examplebank");
+    expect(await seen()).toEqual({ upi_id: "new@examplebank", recent: true });
+
+    const filled = [await contents(db), await schemaOf(db)];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db)]).toEqual(filled);
+    expect(await seen()).toEqual({ upi_id: "new@examplebank", recent: true });
+
+    // The version before this one knows nothing about it, and an account that's deleted takes it along.
+    await db`delete from auth.users where id = ${person.auth_user_id}`;
+    expect([...(await db`select count(*)::int as n from upi_ids`)]).toEqual([{ n: 0 }]);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

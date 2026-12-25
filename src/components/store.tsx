@@ -5,6 +5,7 @@ import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { coveredBy, debtsOn, type ExpenseDebt, stillOwed } from "@/lib/payback";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
 import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
@@ -14,6 +15,8 @@ export interface SettlePrefill {
   amount?: number;
   /** An expense it's for. Then the amount is what's open on that. */
   expense?: string;
+  /** What was filled in before the page was loaded again. */
+  draft?: PaymentDraft;
 }
 
 /** Which picks a form was filled in from, and for which version of the expense. */

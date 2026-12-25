@@ -69,6 +69,7 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["rename a person", ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
   ["archive a person", ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
   ["delete a person", ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
+  ["see where someone gets paid", ({ target }) => ["GET", `/members/${target.people.Olivia}/upi`]],
   ["add a category", () => ["POST", "/categories", { label: "Changed" }]],
   ["rename a category", () => ["PATCH", "/categories/food", { label: "Changed" }]],
   ["remove a category", () => ["DELETE", "/categories/food"]],
@@ -163,6 +164,7 @@ describe("someone else's ids, sent through my own group", () => {
     ["remind their person", 404, ({ target }) => ["POST", "/reminders", { member_id: target.people.Oscar }]],
     ["rename their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Oscar}`, { name: "Changed" }]],
     ["archive their person", 404, ({ target }) => ["PATCH", `/members/${target.people.Spare}`, { archived: true }]],
+    ["see where their person gets paid", 404, ({ target }) => ["GET", `/members/${target.people.Olivia}/upi`]],
     ["delete their person", 404, ({ target }) => ["DELETE", `/members/${target.people.Spare}`]],
     [
       "put them in my default split",

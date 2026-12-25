@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { currentSubscription, inTime } from "@/lib/browser-push";
+import { dropDraft } from "@/lib/payment-draft";
 import { request } from "@/lib/request";
 import { ErrorText } from "./ui";
 
@@ -24,6 +25,7 @@ export function useSignOut({ stay = false } = {}) {
       setFailed(true);
       return;
     }
+    dropDraft();
     if (subscription) await inTime(subscription.unsubscribe());
     const path = stay ? window.location.pathname : "/";
     // The sign-in screen shows it, as after a sign-in that failed.
