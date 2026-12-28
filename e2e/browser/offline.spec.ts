@@ -254,14 +254,18 @@ test("one that was saved, deleted and corrected is known by its new id before it
   await add(page, "Taxi", "9");
   await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
   await anna.must("DELETE", group.path(`/expenses/${(await group.state()).expenses.find((e) => e.description === "Taxi")!.id}`));
+  await connection.cut(context);
   await waiting(page).getByRole("button", { name: "Change" }).click();
   await dialog(page).getByLabel("Amount (EUR)").fill("12");
-  connection.happens = () => null;
   await save(page).click();
-  await expect(dialog(page).getByText("Save again to add this as a new one.")).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  connection.happens = () => null;
+  await connection.restore(context);
+  await expect(waiting(page)).toContainText("and has been deleted since.");
 
   // The app is closed while there's no answer yet.
   connection.happens = (method, path) => (isAdding(method, path) ? "silent" : null);
+  await waiting(page).getByRole("button", { name: "Correct" }).click();
   await save(page).click();
   await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
   await page.close();
