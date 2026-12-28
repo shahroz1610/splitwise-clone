@@ -61,7 +61,8 @@ test("a form that was opened from a copy, because the answer took long, says wha
   connection.happens = () => null;
   await save(page);
 
-  await expect(dialog(page)).toContainText("Now it's “Dinner” — €50.00. Save again to replace that");
+  // In sight, because the next tap on Save replaces it.
+  await expect(dialog(page).getByText("Now it's “Dinner” — €50.00. Save again to replace that")).toBeInViewport({ ratio: 0.95 });
   await expect(dialog(page).getByLabel("Notes (optional)")).toHaveValue("With tip");
   expect((await group.state()).expenses).toMatchObject([{ amount_cents: 5000, notes: null }]);
   await save(page);
@@ -89,7 +90,7 @@ test("a payment that someone else changed isn't replaced before saying so", asyn
   await dialog(page).getByLabel("Note (optional)").fill("Cash");
   await ben.must("PATCH", group.path(`/payments/${id}`), payment(Ben, Anna, 300));
   await save(page);
-  await expect(dialog(page)).toContainText("Now it's Ben → Anna €3.00.");
+  await expect(dialog(page).getByText("Now it's Ben → Anna €3.00.")).toBeInViewport({ ratio: 0.95 });
   await expect(dialog(page).getByLabel("Note (optional)")).toHaveValue("Cash");
   expect((await group.state()).payments).toMatchObject([{ amount_cents: 300, note: null }]);
   await save(page);
@@ -107,7 +108,7 @@ test("nor is a repeating expense, also if it was moved to another day", async ({
   await dialog(page).getByLabel("Notes (optional)").fill("Flat");
   await ben.must("PUT", group.path(`/schedules/${id}`), schedule({ paidBy: Anna, among: [Ben], cents: 800, date: "2027-02-20" }));
   await save(page);
-  await expect(dialog(page)).toContainText("Now it's “Rent” — €8.00.");
+  await expect(dialog(page).getByText("Now it's “Rent” — €8.00.")).toBeInViewport({ ratio: 0.95 });
   expect((await group.state()).schedules).toMatchObject([{ amount_cents: 800, next_date: "2027-02-20", notes: null }]);
   await save(page);
   await expect(dialog(page)).toHaveCount(0);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
@@ -114,6 +114,14 @@ export function ExpenseForm({
   /** Null once they turn out to be gone. */
   const [picks, setPicks] = useState(initialPicks ?? null);
   const [error, setError] = useState<string | null>(null);
+  const errorBox = useRef<HTMLDivElement>(null);
+  /** How often it was tried, so that the same error is scrolled to again. */
+  const [tries, setTries] = useState(0);
+  // It's at the end, which on a phone is most likely out of sight: then it would look as if nothing had happened.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useLayoutEffect(() => {
+    if (error) errorBox.current?.scrollIntoView({ block: "nearest" });
+  }, [error, tries]);
   /** What's being sent at the moment. */
   const [sending, setSending] = useState<"expense" | "photos" | null>(null);
   const saving = sending !== null;
@@ -252,6 +260,7 @@ export function ExpenseForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setTries((n) => n + 1);
     if (!description.trim()) return setError("Add a description.");
     if (notForeign) return setError(notForeign);
     if (bill) {
@@ -656,7 +665,11 @@ export function ExpenseForm({
 
           {!canScan && photoSection}
 
-          <ErrorText>{error}</ErrorText>
+          {error && (
+            <div ref={errorBox} className="scroll-mb-4">
+              <ErrorText>{error}</ErrorText>
+            </div>
+          )}
         </form>
       </Locked>
     </Modal>
