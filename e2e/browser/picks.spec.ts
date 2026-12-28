@@ -1,5 +1,5 @@
 import type { Browser, BrowserContextOptions, Page, Response } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, signInAs, test, twoFrames } from "../support/browser";
+import { expect, holdNext, INTERCEPT, newTab, signInAs, test, twoFrames } from "../support/browser";
 import { Client } from "../support/client";
 import { itemized, newGroup, newUser } from "../support/fixtures";
 
@@ -28,7 +28,7 @@ async function dinner() {
 /** A browser that has never been here, on a phone, with nobody signed in. */
 async function visit(browser: Browser, url: string, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
-  const page = await context.newPage();
+  const page = await newTab(context);
   await page.goto(url);
   return page;
 }

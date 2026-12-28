@@ -1,3 +1,5 @@
+import { newId } from "./new-id";
+
 /** How many photos an expense can have. The database enforces the same number. */
 export const MAX_PHOTOS = 5;
 
@@ -17,11 +19,7 @@ export interface NewPhoto {
   blob: Blob;
 }
 
-export function newPhoto(blob: Blob): NewPhoto {
-  // Like crypto.randomUUID, which browsers only have on https and localhost.
-  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return { id: hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-"), blob };
-}
+export const newPhoto = (blob: Blob): NewPhoto => ({ id: newId(), blob });
 
 /** The size a picture gets so that its long side is at most `max`. Small ones stay as they are. */
 export function fitWithin(width: number, height: number, max: number) {

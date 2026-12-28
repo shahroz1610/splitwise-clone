@@ -55,6 +55,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
   expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
+- **Offline** — without a connection the installed app shows your groups as they were last loaded, says when that was, and takes new expenses, which are sent once there's a connection
+  again. [How it works](#offline-use).
 - **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
   have no notifications for the group, it says so instead.
 - **People** — add, rename, delete (if they have no history, such as a comment or something deleted) or archive (once settled up) members.
@@ -185,6 +187,31 @@ This is only there in a group in Indian rupees, for a new payment that you make 
 
 The amount, name and note in the code are what's in the form. Signs other than letters, digits, dots and hyphens are left out of the name and note, because some apps refuse them.
 
+## Offline use
+
+This is for the installed app: on an iPhone or iPad tap Share, then Add to Home Screen, and in other browsers install it. A browser tab keeps nothing, because that may be on a
+computer others use too.
+
+- **Looking things up** — your list of groups and each group you've opened on the device are there as last loaded, with balances, details and insights, and a note says from when. Not kept are
+  photos, comments, the items of an expense that's split by item, invite links and UPI IDs. If the server answers with an error, you see that and not an old copy.
+- **Adding expenses** — they're listed under **Waiting to be sent**, only on this device, and no balance counts them yet, which Balances and Insights say. Until they're sent you can change or discard them. Exchange rates can
+  be typed but not looked up. Photos, scans and repeating expenses need a connection, and so does every other change.
+- **Sending them** — happens by itself when the app is open and there's a connection, not in the background. Each expense has an id from the device, so it's saved once even if an answer
+  got lost and it's sent again. That goes for adding with a connection too.
+- **If one can't be saved** — because someone on it left, its category is gone or the group's currency changed, it stays and says why, and you can correct or discard it. The others are sent anyway.
+- **Changing what someone else changed** — what's open follows the latest data. If someone changed an expense, a payment or a repeating expense after you opened its form, saving says what it is
+  now and keeps what you typed. Saving again replaces it. That goes for all of the app, not only after being offline.
+- **Signing out** deletes all copies from the device and the expenses you still have waiting, also without a connection, and asks first if there are any. Without a connection the session itself
+  can't be ended on the server: this browser forgets it, and the app says so. If a session ends some other way, the copies are deleted as soon as the app notices, and expenses that wait stay hidden
+  until the same account signs in again. If someone else uses the device in the meantime, signing out keeps those: they can't see them. The sign-in screen says how many there are and can delete them.
+- **Being removed from a group** deletes the copy of it the next time the app has a connection. Nobody can take it back from a device that stays offline.
+
+The copies aren't encrypted beyond what the device does itself, so someone who can unlock it and knows how can read them.
+
+**The system can delete it.** Browsers may clear what a site keeps when space gets tight. The app asks them not to once something is waiting, but they decide. Safari deletes the
+data of websites that weren't used for 7 days. An app on the home screen [is exempt from that](https://webkit.org/tracking-prevention/), but removing it from the home screen can delete everything, and it has its own storage,
+apart from Safari's. So don't leave expenses waiting for weeks. If something can't be kept, or the device doesn't say whether it was, the app says so instead of closing the form.
+
 ## Importing from Splitwise
 
 On Splitwise's website, open the group and choose **Export as spreadsheet**. Then choose that file here under **Settings → Import from Splitwise**.
@@ -291,7 +318,7 @@ make stays in the local database until `db:reset`. One of them upgrades a filled
 there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103.
 Stand-ins answer instead of the services for scanning, notifications and exchange rates, so no test reaches a real one. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`,
-with the logs of the last five runs that failed.
+with the logs and traces of the last five runs that failed. The log also says which pages were asked for, and how that was answered.
 
 Check these by hand, because nothing automated covers them: looking up a rate at the real service, signing in with Google (needs a real Google project), installing the app on a
 phone, paying with real UPI apps (the link, scanning the code, and choosing a saved picture), sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
@@ -374,6 +401,10 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 
 16. [`020_other_currencies.sql`](supabase/migrations/020_other_currencies.sql) — expenses in other currencies. No amount changes. The version before this keeps working on it, but doesn't
     know about them: if it saves such an expense, the amount in the group's currency stays, and the original one and the rate are gone.
+17. [`021_sent_once.sql`](supabase/migrations/021_sent_once.sql) — saving an expense only once however often it's sent, for [offline use](#offline-use), and not replacing what someone else
+    changed without saying so. The version before this keeps working on it. If you go back to that one, it ignores the ids: an expense that's sent again then, from an app that's still the newer one,
+    is there twice.
+    Run it before you deploy: without it groups can't be opened.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -483,6 +514,7 @@ src/app/api/cron/daily/      the daily call from Vercel
 src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join
 src/app/api/picks/           open a link for picking, then save what someone had (no account needed)
-public/sw.js                 service worker: offline page, and showing notifications
+public/sw.js                 service worker: the page that's shown offline, and showing notifications
+src/lib/kept.ts              what's on the device for offline use; `send-waiting.ts` next to it sends the expenses that wait
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

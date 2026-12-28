@@ -3,7 +3,9 @@
 import { Share, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isInstalled, isIos } from "@/lib/device";
-import { leaveFor } from "@/lib/leave";
+import { onNews } from "@/lib/kept";
+import { leaveFor, reloadPage } from "@/lib/leave";
+import { stopRequests } from "@/lib/request";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -78,6 +80,21 @@ export function ReloadOnRestore() {
       window.removeEventListener("pageshow", onShow);
     };
   }, []);
+  return null;
+}
+
+/** Someone signed out in another tab or window. Without a connection this one wouldn't find out by itself, and would go on showing their groups. */
+export function ReloadOnSignOut() {
+  useEffect(
+    () =>
+      onNews("signed out", () => {
+        // Picking works without an account.
+        if (window.location.pathname === "/pick") return;
+        stopRequests();
+        reloadPage();
+      }),
+    [],
+  );
   return null;
 }
 

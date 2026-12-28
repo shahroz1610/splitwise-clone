@@ -1,18 +1,52 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { countWaiting, dropAllWaiting, dropCopies } from "@/lib/kept";
 import { dropOldDrafts } from "@/lib/payment-draft";
+import { NoAnswer } from "@/lib/request";
 import { InstallPrompt } from "./Pwa";
 import { Button, Card, cx, ErrorText, Field, Input } from "./ui";
 
 /** Sign-in for whichever page is open. That page (an invite, say) loads again once signed in. */
 export function AuthScreen({ subtitle }: { subtitle?: string }) {
   // Newer ones stay, for whoever's sign-in ended while they were paying. They only open again for the same account.
-  useEffect(dropOldDrafts, []);
+  useEffect(() => {
+    dropOldDrafts();
+    void dropCopies();
+  }, []);
   return (
     <BrandPage subtitle={subtitle}>
       <SignIn />
+      <StillWaiting />
     </BrandPage>
+  );
+}
+
+/** Says that there are expenses here for an account whose sign-in ended. Not whose or which: anyone can be looking at this. */
+function StillWaiting() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    countWaiting().then((n) => setCount(n ?? 0));
+  }, []);
+  if (!count) return null;
+  const what = count === 1 ? "An expense that was added offline is" : `${count} expenses that were added offline are`;
+  return (
+    <Card className="mt-4 flex items-start gap-3 p-4 text-sm">
+      <p className="flex-1 text-muted">
+        {what} still on this device. {count === 1 ? "It's" : "They're"} sent when the account that added {count === 1 ? "it" : "them"} signs in again.
+      </p>
+      <Button
+        size="sm"
+        className="shrink-0"
+        onClick={async () => {
+          if (!window.confirm(`Delete ${count === 1 ? "it" : "them"} from this device? ${count === 1 ? "It's" : "They're"} saved nowhere else.`)) return;
+          await dropAllWaiting();
+          setCount((await countWaiting()) ?? count);
+        }}
+      >
+        Delete
+      </Button>
+    </Card>
   );
 }
 
@@ -85,7 +119,9 @@ function SignIn() {
   }
 
   async function post(path: string, body: Record<string, unknown>) {
-    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {
+      throw new NoAnswer();
+    });
     const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string; status?: string };
     if (!res.ok) throw new AuthFlowError(data.error ?? "Something went wrong.", data.code);
     return data;

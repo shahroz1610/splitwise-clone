@@ -234,13 +234,13 @@ test.describe("when an upload fails", () => {
     await form.getByRole("button", { name: "Save" }).click();
     const failed = page.getByRole("dialog", { name: "Photos not added" });
     await expect(failed.getByText("“Lamp” is saved, but not all of its photos are.")).toBeVisible();
-    await expect(failed.getByText(/^2 photos couldn't be added\./)).toBeVisible();
+    await expect(failed.getByText(/^2 photos may not have been added\. There was no answer\./)).toBeVisible();
     await expect(failed.getByRole("img")).toHaveCount(2);
     expect((await savedPhotos(group)).ids).toHaveLength(1);
 
     await failed.getByRole("button", { name: "Try again" }).click();
     await expect.poll(() => uploads).toBe(5);
-    await expect(failed.getByText(/^2 photos couldn't be added\./)).toBeVisible();
+    await expect(failed.getByText(/^2 photos may not have been added\. There was no answer\./)).toBeVisible();
     await page.unroute("**/photos/*");
     await failed.getByRole("button", { name: "Try again" }).click();
     await expect(failed).toBeHidden();
@@ -257,11 +257,11 @@ test.describe("when an upload fails", () => {
     const photos = page.getByRole("region", { name: "Photos" });
     await page.route("**/photos/*", (route) => route.abort());
     await photos.getByLabel("Choose photos").setInputFiles(screenshot());
-    await expect(photos.getByText(/^1 photo couldn't be added\./)).toBeVisible();
+    await expect(photos.getByText(/^1 photo may not have been added\. There was no answer\./)).toBeVisible();
     await page.unroute("**/photos/*");
     await photos.getByRole("button", { name: "Try again" }).click();
     await expect(photos.getByRole("button", { name: "Open photo 1 of 1" })).toBeVisible();
-    await expect(photos.getByText(/couldn't be added/)).toHaveCount(0);
+    await expect(photos.getByText(/been added/)).toHaveCount(0);
   });
 
   test("one whose answer got lost isn't there twice after trying again", async ({ page }) => {
@@ -275,12 +275,12 @@ test.describe("when an upload fails", () => {
       await route.abort();
     });
     await photos.getByLabel("Choose photos").setInputFiles(screenshot());
-    await expect(photos.getByText(/^1 photo couldn't be added\./)).toBeVisible();
+    await expect(photos.getByText(/^1 photo may not have been added\. There was no answer\./)).toBeVisible();
     expect((await savedPhotos(group)).ids).toHaveLength(1);
     await page.unrouteAll({ behavior: "wait" });
     await photos.getByRole("button", { name: "Try again" }).click();
     await expect(photos.getByRole("button", { name: "Open photo 1 of 1" })).toBeVisible();
-    await expect(photos.getByText(/couldn't be added/)).toHaveCount(0);
+    await expect(photos.getByText(/been added/)).toHaveCount(0);
     expect((await savedPhotos(group)).ids).toHaveLength(1);
   });
 });

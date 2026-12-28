@@ -2,20 +2,27 @@
 
 import { type Ref, useRef, useState } from "react";
 import { describeSplit, usableDefault } from "@/lib/default-split";
+import { ApiError } from "@/lib/request";
 import { computeSplits } from "@/lib/splits";
+import type { DefaultSplit } from "@/lib/types";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
 import { useGroup, usePeople } from "./store";
 import { Button, Card, closeEditor, ErrorText } from "./ui";
 
 export function DefaultSplitCard() {
-  const { state, api, member, activeMembers } = useGroup();
+  const { state, api, reload, member, activeMembers } = useGroup();
   const current = state!.default_split;
   const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** The one that's being replaced: as it was when they started to change it, or as the server said it is by now. And what the card showed then. */
+  const [seen, setSeen] = useState({ split: current, shown: current });
+  const [failed, setFailed] = useState<{ message: string; isRefusal: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const changeButton = useRef<HTMLButtonElement>(null);
   /** The editor, or the buttons while it's closed. */
   const controls = useRef<HTMLElement>(null);
+  /** What the server said it is by now isn't what's on the card, because it was changed once more. Then there's nothing to "clear again". */
+  const isOver = !editing && failed?.isRefusal && seen.shown !== current && JSON.stringify(seen.split) !== JSON.stringify(current);
+  const error = failed && !isOver ? failed.message : null;
   const usable = usableDefault(current, activeMembers);
   // Someone without any history can be deleted altogether, and then has no name any more.
   const gone = current?.entries.filter((e) => !activeMembers.some((m) => m.id === e.member_id)).map((e) => member(e.member_id)?.name ?? "someone");
@@ -27,15 +34,20 @@ export function DefaultSplitCard() {
       () => changeButton.current,
     );
 
-  async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null) {
+  async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null, replaces: DefaultSplit | null) {
     const used = controls.current;
     setBusy(true);
-    setError(null);
+    setFailed(null);
     try {
-      await api("PATCH", "/settings", { default_split: split });
+      await api("PATCH", "/settings", { default_split: split, seen: replaces });
       close(used);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save.");
+      const isRefusal = err instanceof ApiError && err.details.code === "changed_since";
+      if (isRefusal) {
+        setSeen({ split: err.details.seen as DefaultSplit | null, shown: current });
+        await reload();
+      }
+      setFailed({ message: err instanceof Error ? err.message : "Could not save.", isRefusal });
     } finally {
       setBusy(false);
     }
@@ -55,7 +67,16 @@ export function DefaultSplitCard() {
         </ErrorText>
       )}
       {editing ? (
-        <Editor ref={controls} busy={busy} error={error} onSave={save} onCancel={() => close()} />
+        <Editor
+          ref={controls}
+          busy={busy}
+          error={error}
+          onSave={(split) => save(split, seen.split)}
+          onCancel={() => {
+            setFailed(null);
+            close();
+          }}
+        />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
@@ -64,14 +85,16 @@ export function DefaultSplitCard() {
               ref={changeButton}
               size="sm"
               onClick={() => {
-                setError(null);
+                setFailed(null);
+                setSeen({ split: current, shown: current });
                 setEditing(true);
               }}
             >
               {current ? "Change" : "Set a default"}
             </Button>
             {current && (
-              <Button size="sm" variant="ghost" onClick={() => save(null)} disabled={busy}>
+              // What's on the card is what goes, unless the server just said that it's another one by now.
+              <Button size="sm" variant="ghost" onClick={() => save(null, seen.shown === current ? seen.split : current)} disabled={busy}>
                 Clear
               </Button>
             )}

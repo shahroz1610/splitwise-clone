@@ -1,16 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
+import { toCorrect } from "@/lib/correct-waiting";
 import { unitOf, unitToInput } from "@/lib/currency";
 import { usableDefault } from "@/lib/default-split";
+import { isInstalled } from "@/lib/device";
+import { dropWaiting, keepingSince, keepWaiting, type Waiting } from "@/lib/kept";
 import { hasAgreedToLeave } from "@/lib/leave";
 import { joinNames } from "@/lib/names";
+import { newId } from "@/lib/new-id";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
-import { ApiError } from "@/lib/request";
+import { ApiError, NoAnswer, timeLimit } from "@/lib/request";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
+import { sentAs } from "@/lib/send-waiting";
 import { computeSplits, payersError } from "@/lib/splits";
 import { isVisible } from "@/lib/text";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Scan, Schedule, ScheduleInput, SplitType } from "@/lib/types";
@@ -18,7 +23,7 @@ import { AmountInput } from "./AmountInput";
 import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
 import { CurrencySelect, draftRate, ExchangeFields, readExchange } from "./Exchange";
 import { draftPayers, PayersEditor } from "./PayersEditor";
-import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
+import { AddPhotos, PendingPhotos, uploadPhotos } from "./Photos";
 import { ScanPhotos } from "./ScanPhotos";
 import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry, withType } from "./SplitEditor";
 import { type PicksUsed, personName, useGroup, usePeople } from "./store";
@@ -30,28 +35,33 @@ const SEVERAL = "several";
 const ONCE = "once";
 
 /**
- * To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item, as it was
- * entered. If the people on it are the ones who picked it through a link, `picks` says which those are. Saving uses them up.
+ * To add an expense, change one, correct one that's `waiting` to be sent, or change what a repeating one will be like from now on. `bill` is what's on an
+ * expense that's split by item, as it was entered. If the people on it are the ones who picked it through a link, `picks` says which those are. Saving uses
+ * them up.
  */
 export function ExpenseForm({
   expense,
   bill: savedBill,
   picks: initialPicks,
   schedule,
+  waiting,
   onClose,
 }: {
   expense: Expense | null;
   bill?: Bill;
   picks?: PicksUsed;
   schedule?: Schedule;
+  waiting?: Waiting;
   onClose: () => void;
 }) {
-  /** What the form starts out with. */
-  const source = expense ?? schedule ?? null;
-  const { activeMembers, state, category: categoryOf, meId, api } = useGroup();
+  const { groupId, activeMembers, state, asOf, category: categoryOf, meId, api, reload } = useGroup();
   const own = state?.settings.currency ?? "USD";
+  const [unsent] = useState(() => waiting && toCorrect(waiting.input, own));
+  /** What the form starts out with. */
+  const source = expense ?? schedule ?? unsent?.expense ?? null;
+  const oldBill = savedBill ?? unsent?.bill;
   /** What the expense was paid in when it was saved, if that's another currency. */
-  const original = expense?.original;
+  const original = (expense ?? unsent?.expense)?.original;
   const [currency, setCurrency] = useState(original?.currency ?? own);
   const foreign = currency !== own;
   /** What amounts are typed in, except the total in the group's currency. */
@@ -66,13 +76,13 @@ export function ExpenseForm({
     setRate(draftRate());
   }
 
-  const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id).concat(savedBill?.items.flatMap((i) => i.member_ids) ?? []) : []);
+  const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id).concat(oldBill?.items.flatMap((i) => i.member_ids) ?? []) : []);
 
   const [kind, setKind] = useState<ExpenseKind>(source?.kind ?? "expense");
   const income = kind === "income";
   const [description, setDescription] = useState(source?.description ?? "");
   /** What's typed as the amount. A split by item doesn't use it, because there the items say what it is. */
-  const [amount, setAmount] = useState(source && !savedBill ? unitToInput(original?.amount ?? source.amount_cents, unit) : "");
+  const [amount, setAmount] = useState(source && !oldBill ? unitToInput(original?.amount ?? source.amount_cents, unit) : "");
   /** The amount that was taken over from the items when another split was chosen. Nobody typed that one. */
   const [fromItems, setFromItems] = useState<string | null>(null);
   /** The amount that was taken from a receipt because the items come to something else, and what to call it. */
@@ -84,7 +94,7 @@ export function ExpenseForm({
     several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, unitToInput(p.original_amount ?? p.paid_cents, unit)])) : {},
   );
   const [category, setCategory] = useState(source?.category ?? GENERAL);
-  const [firstDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
+  const [firstDate] = useState((expense ?? unsent?.expense)?.expense_date ?? schedule?.next_date ?? today());
   const [date, setDate] = useState(firstDate);
   const [repeat, setRepeat] = useState<Frequency | typeof ONCE>(schedule?.frequency ?? ONCE);
   const repeats = repeat !== ONCE;
@@ -95,7 +105,7 @@ export function ExpenseForm({
       return draftSplit(
         source.split_type,
         source.splits.map((s) => ({ member_id: s.member_id, value: s.original_amount === undefined ? s.input_value : s.original_amount / 10 ** unit.decimals })),
-        savedBill,
+        oldBill,
         unit,
       );
     const usual = usableDefault(state!.default_split, activeMembers);
@@ -104,6 +114,14 @@ export function ExpenseForm({
   /** Null once they turn out to be gone. */
   const [picks, setPicks] = useState(initialPicks ?? null);
   const [error, setError] = useState<string | null>(null);
+  const errorBox = useRef<HTMLParagraphElement>(null);
+  /** How often it was tried, so that the same error is scrolled to again. */
+  const [tries, setTries] = useState(0);
+  // It's at the end, which on a phone is most likely out of sight: then it would look as if nothing had happened.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useLayoutEffect(() => {
+    if (error) errorBox.current?.scrollIntoView({ block: "nearest" });
+  }, [error, tries]);
   /** What's being sent at the moment. */
   const [sending, setSending] = useState<"expense" | "photos" | null>(null);
   const saving = sending !== null;
@@ -111,6 +129,18 @@ export function ExpenseForm({
   const [photos, setPhotos] = useState<NewPhoto[]>([]);
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
+  /** A new expense keeps its id however often it's sent, so that it's only saved once. The account and the currency belong to what's entered here. */
+  const [sentId, setSentId] = useState(() => (waiting?.refused?.saved === null ? newId() : (waiting?.id ?? newId())));
+  /** Which one on this device this is about, if there is one. */
+  const storedId = useRef(waiting?.id);
+  const [account] = useState(state!.viewer.account);
+  /** Read right away, so that saving doesn't wait for the storage, and it isn't kept if someone signed out since. */
+  const [since] = useState(keepingSince);
+  /** The expense that an earlier try to send this made after all, with something else in it. Saving changes that one. */
+  const [madeBefore, setMadeBefore] = useState(waiting?.refused?.saved ?? null);
+  /** Which version of what's being changed was looked at. The server refuses to replace another one, and says which it is then. */
+  const [seen, setSeen] = useState(expense?.updated_at ?? schedule?.updated_at ?? waiting?.refused?.seen);
+  const offline = asOf?.why === "offline" && !expense && !schedule;
   const [preparing, setPreparing] = useState(false);
   /** The id of the photo that's being read. */
   const [scanning, setScanning] = useState<string | null>(null);
@@ -230,6 +260,7 @@ export function ExpenseForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setTries((n) => n + 1);
     if (!description.trim()) return setError("Add a description.");
     if (notForeign) return setError(notForeign);
     if (bill) {
@@ -267,28 +298,34 @@ export function ExpenseForm({
     setSending("expense");
     try {
       if (repeats) {
+        // Someone else may have moved it.
+        const next = seen === schedule?.updated_at ? schedule : state!.schedules.find((s) => s.id === schedule?.id);
         const input: ScheduleInput = {
           ...payload,
           frequency: repeat,
           // Only if it was changed: the next one of what repeats on the 31st may be on the 28th, and that's not where it goes on from.
-          date: date === schedule?.next_date ? null : date,
+          date: date === next?.next_date ? null : date,
           end_date: endDate || null,
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
-        await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
+        await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input, seen });
         return onClose();
       }
-      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", {
+      const input: ExpenseInput = {
         ...payload,
-        ...(exchange && { original: { currency, to: own, amount: amountPaid, rate: exchange.rate, rate_date: exchange.rateDate } }),
+        ...(exchange?.rate && { original: { currency, to: own, amount: amountPaid, rate: exchange.rate, rate_date: exchange.rateDate } }),
         expense_date: date,
-        ...(picks && { picks }),
-      });
+      };
+      const id = expense ? (await api<{ id: string }>("PUT", `/expenses/${expense.id}`, { ...input, seen, ...(picks && { picks }) })).id : await add(input);
+      if (id === null) return onClose();
       await addPhotos(id);
     } catch (err) {
+      if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as string);
+      if (err instanceof ApiError && ["currency_changed", "changed_since", "picks_changed"].includes(String(err.details.code))) await reload();
       if (err instanceof ApiError && err.details.code === "picks_changed") {
         const { picks_version: version, updated_at } = err.details as { picks_version: string | null; updated_at: string };
         setPicks(version ? { version, updated_at } : null);
+        setSeen(updated_at);
       }
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
@@ -296,13 +333,58 @@ export function ExpenseForm({
     }
   }
 
+  /** Save a new one. Returns its id, or null if there's no connection and it's kept on this device to be sent later. */
+  async function add(input: ExpenseInput): Promise<string | null> {
+    // Without any network at all it surely didn't get through. Browsers are only right about that, not about there being a connection.
+    const tried = navigator.onLine || Boolean(waiting?.tried);
+    const keep = async () => {
+      const item = { id: sentId, account, group: groupId, group_name: state!.settings.group_name, currency: own, input, at: waiting?.at ?? Date.now(), tried };
+      const kept = await keepWaiting(await since, { ...item, insisted: Boolean(waiting?.insisted || waiting?.refused), refused: null, problem: null }, storedId.current);
+      if (kept !== false) storedId.current = sentId;
+      return kept;
+    };
+    // It got another id, because the expense that was saved with the one before is deleted. If the app is closed while this is being sent, it has to be known by
+    // the new one.
+    if (storedId.current && storedId.current !== sentId && !madeBefore) await keep();
+    try {
+      const { id } = madeBefore
+        ? await api<{ id: string }>("PUT", `/expenses/${madeBefore}`, { ...input, seen })
+        : await api<{ id: string }>("POST", "/expenses", sentAs({ id: sentId, account, currency: own, waited: false, input }), timeLimit(20_000));
+      if (storedId.current) await dropWaiting(storedId.current);
+      return id;
+    } catch (err) {
+      if (err instanceof ApiError && err.details.code === "already_added") {
+        const saved = err.details.id as string | null;
+        setMadeBefore(saved);
+        setSeen(err.details.seen as string);
+        if (!saved) setSentId(newId());
+        throw new Error(`${err.message} Save again to ${saved ? "change that one to what's here" : "add this as a new one"}.`);
+      }
+      if (err instanceof ApiError && err.status === 404 && madeBefore) {
+        setMadeBefore(null);
+        setSentId(newId());
+        throw new Error("The one that was saved has been deleted. Save again to add this as a new one.");
+      }
+      if (!(err instanceof NoAnswer) || madeBefore) throw err;
+      if (!isInstalled()) throw new Error("There was no answer, so this may be saved or not. Save again once you're online: it won't be there twice.");
+      if (photos.length) throw new Error("There's no connection, and photos can't be kept until there is. Leave them out to keep the expense on this device and send it later.");
+      const kept = await keep();
+      if (kept) return null;
+      if (kept === null)
+        throw new Error(
+          "There's no connection, and this device doesn't say whether it kept the expense. Save again: it won't be there twice. If you close this instead, look under “Waiting to be sent” before you enter it again.",
+        );
+      throw new Error("There's no connection, and this device couldn't keep the expense. Leave this open and save again once you're online: it won't be there twice.");
+    }
+  }
+
   async function addPhotos(id: string) {
     if (photos.length) setSending("photos");
-    const { failed, reason } = await uploadPhotos(api, id, photos);
+    const { failed, error } = await uploadPhotos(api, id, photos);
     if (!failed.length) return onClose();
     setPhotos(failed);
     setSavedId(id);
-    setError(uploadError(failed, reason));
+    setError(error);
   }
 
   async function retry(id: string) {
@@ -338,43 +420,48 @@ export function ExpenseForm({
     );
   }
 
-  const canScan = state!.viewer.scan;
+  const canScan = state!.viewer.scan && !(offline && !photos.length);
   const removePhoto = saving ? undefined : (photo: NewPhoto) => setPhotos((list) => list.filter((p) => p !== photo));
   // Next to the split if a receipt can fill that in.
-  const photoSection = repeats ? (
-    !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
-  ) : (
-    <div className="space-y-3">
-      <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
-      {canScan && !income ? (
-        <ScanPhotos
-          photos={photos}
-          expenseId={expense?.id}
-          onRemove={removePhoto}
-          scanning={scanning}
-          onScanning={setScanning}
-          currency={currency}
-          onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
-          onFill={fillIn}
+  const photoSection =
+    offline && !photos.length ? (
+      <p className="text-xs text-muted">Photos, scans and exchange rates need a connection. Photos can be added once the expense is sent.</p>
+    ) : repeats ? (
+      !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+    ) : (
+      <div className="space-y-3">
+        <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+        {canScan && !income ? (
+          <ScanPhotos
+            photos={photos}
+            expenseId={expense?.id}
+            onRemove={removePhoto}
+            scanning={scanning}
+            onScanning={setScanning}
+            currency={currency}
+            onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
+            onFill={fillIn}
+          />
+        ) : (
+          <PendingPhotos photos={photos} onRemove={removePhoto} />
+        )}
+        <AddPhotos
+          room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+          onAdd={(more) => setPhotos((list) => [...list, ...more])}
+          onPreparing={setPreparing}
+          disabled={saving}
         />
-      ) : (
-        <PendingPhotos photos={photos} onRemove={removePhoto} />
-      )}
-      <AddPhotos
-        room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-        onAdd={(more) => setPhotos((list) => [...list, ...more])}
-        onPreparing={setPreparing}
-        disabled={saving}
-      />
-    </div>
-  );
+      </div>
+    );
 
   return (
     <Modal
       open
       wide
       onClose={close}
-      title={schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : "Add an expense"}
+      title={
+        schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : waiting ? "Expense to be sent" : "Add an expense"
+      }
       footer={
         <>
           <Button type="button" variant="ghost" onClick={close}>
@@ -388,6 +475,7 @@ export function ExpenseForm({
     >
       <Locked value={saving}>
         <form id="expense-form" onSubmit={submit} className="space-y-4">
+          {waiting?.refused && <ErrorText>Not saved: {waiting.refused.message}</ErrorText>}
           {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
           <div>
             <Segmented
@@ -453,7 +541,7 @@ export function ExpenseForm({
                 key={`${currency} ${own}`}
                 currency={currency}
                 date={date}
-                storedFor={original ? `${original.currency} ${firstDate}` : null}
+                storedFor={original?.rate ? `${original.currency} ${firstDate}` : null}
                 amount={amountPaid}
                 draft={rate}
                 onChange={setRate}
@@ -500,7 +588,7 @@ export function ExpenseForm({
             </div>
           </div>
 
-          {!expense && (
+          {!expense && !waiting && (!offline || repeats) && (
             <div>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Repeat">
@@ -577,7 +665,7 @@ export function ExpenseForm({
 
           {!canScan && photoSection}
 
-          <ErrorText>{error}</ErrorText>
+          <ErrorText ref={errorBox}>{error}</ErrorText>
         </form>
       </Locked>
     </Modal>

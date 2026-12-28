@@ -4,3 +4,6 @@ export function isDate(v: unknown): v is string {
   const time = Date.parse(v);
   return !Number.isNaN(time) && new Date(time).toISOString().startsWith(v);
 }
+
+/** A day in the texts that the server writes, like "Jan 31, 2026". */
+export const formatDay = (day: string) => new Date(day).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });

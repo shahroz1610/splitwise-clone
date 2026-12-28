@@ -158,6 +158,7 @@ export interface Schedule extends Pick<Expense, "id" | "kind" | "description" | 
   end_date: string | null;
   /** That day is over. */
   ended: boolean;
+  updated_at: string;
   /** Why it's paused, like "Ben is no longer in the group". */
   problem: string | null;
 }
@@ -185,6 +186,7 @@ export interface Payment {
   payment_date: string;
   note: string | null;
   created_at: string;
+  updated_at: string;
   /** What it's for, if anyone said so. Together at most the amount, and on no expense more than what's owed. */
   parts: PaymentPart[];
   /** The same for expenses that are deleted. They don't count, unless those are restored. */
@@ -292,7 +294,8 @@ export interface GroupSummary {
 }
 
 export interface GroupList {
-  viewer: Account;
+  /** `account` is as in GroupState. */
+  viewer: Account & { account: string };
   groups: GroupSummary[];
   /** What the viewer needs to create a group: nothing, the passcode, or it's switched off for them. */
   create: "open" | "passcode" | "disabled";
@@ -301,8 +304,8 @@ export interface GroupList {
 /** What an invite link leads to, once signed in. */
 export type InviteDetails =
   | { status: "member"; group_id: string }
-  | { status: "removed"; group_name: string; viewer: Account }
-  | { status: "open"; group_name: string; viewer: Account; members: Pick<Member, "id" | "name" | "color">[] };
+  | { status: "removed"; group_name: string; viewer: Account & { account: string } }
+  | { status: "open"; group_name: string; viewer: Account & { account: string }; members: Pick<Member, "id" | "name" | "color">[] };
 
 /**
  * Payload the client sends to create/update an expense. Shares are computed on the server. With an `original`, what everyone paid, an exact split and the
@@ -323,6 +326,18 @@ export interface ExpenseInput {
   entries: { member_id: string; value: number }[];
   /** For "itemized", null for anything else. */
   bill: Bill | null;
+}
+
+/** Goes along with a new expense, so that it's only saved once, however often it's sent. */
+export interface SentAs {
+  /** Made on the device when it was entered. */
+  id: string;
+  /** Who entered it, see `viewer.account`. It's never saved for anyone else. */
+  account: string;
+  /** What the group counted in. */
+  currency: string;
+  /** Whether it was kept on the device and is sent by itself now. Then it's only saved if everyone on it and its category are still there. */
+  waited: boolean;
 }
 
 /** The same for one that repeats. */

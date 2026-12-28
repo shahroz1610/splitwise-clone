@@ -141,7 +141,8 @@ test("the payer of an expense, even one who joined after the form was opened", a
   expect(saved.splits.map((s) => s.member_id)).toEqual([Anna]);
 });
 
-test("someone deleted before the form is opened, even though the expense on screen still has them", async ({ page }) => {
+// A form that does open with someone deleted is in offline.spec.ts: an expense that was waiting on the device can still have them.
+test("someone deleted while the details of an expense are open isn't in the form that's opened from there", async ({ page }) => {
   const { anna, group } = await flat(page);
   const { Anna, Ben, Dan } = group.people;
   const id = await group.addExpense({ paidBy: Dan, among: [Anna, Dan], description: "Lamp" });
@@ -154,12 +155,10 @@ test("someone deleted before the form is opened, even though the expense on scre
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Edit expense" });
 
-  await expectShown(form.getByLabel("Paid by"), "Deleted person (former member)");
-  await expect(form.getByRole("button", { name: "Deleted person", pressed: true })).toBeVisible();
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(form.getByText("One of the selected people no longer exists.")).toBeVisible();
+  await expectShown(form.getByLabel("Paid by"), "Anna (you)");
+  await expect(form.getByRole("button", { name: "Anna", pressed: true })).toBeVisible();
+  await expect(form.getByRole("button", { name: /Deleted person|Dan/ })).toHaveCount(0);
   await form.getByLabel("Paid by").selectOption(Ben);
-  await form.getByRole("button", { name: "Deleted person" }).click();
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
   const [saved] = (await group.state()).expenses;

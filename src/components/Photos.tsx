@@ -4,6 +4,7 @@ import { Camera, ChevronLeft, ChevronRight, ImagePlus, Trash2, X } from "lucide-
 import { type ChangeEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_PHOTOS, type NewPhoto, newPhoto } from "@/lib/photos";
+import { NoAnswer } from "@/lib/request";
 import { scalePhoto } from "@/lib/scale-photo";
 import { useGroup } from "./store";
 import { Button, cx, ErrorText } from "./ui";
@@ -13,23 +14,30 @@ type Api = ReturnType<typeof useGroup>["api"];
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
 const count = (n: number) => (n === 1 ? "1 photo" : `${n} photos`);
 
-/** Upload photos one after the other. Returns the ones that didn't make it, and why. */
-export async function uploadPhotos(api: Api, expenseId: string, photos: NewPhoto[]) {
+/** The photos that didn't make it, or may not have, and what to say about it. */
+interface Uploaded {
+  failed: NewPhoto[];
+  error: string | null;
+}
+const NOTHING_FAILED: Uploaded = { failed: [], error: null };
+
+/** Upload photos one after the other. */
+export async function uploadPhotos(api: Api, expenseId: string, photos: NewPhoto[]): Promise<Uploaded> {
   const failed: NewPhoto[] = [];
   let reason = "";
+  let isUnsure = false;
   for (const photo of photos) {
     try {
       await api("PUT", `/expenses/${expenseId}/photos/${photo.id}`, photo.blob);
     } catch (err) {
       failed.push(photo);
-      reason = message(err);
+      const isLost = err instanceof NoAnswer && err.isUnsure;
+      reason = isLost ? "There was no answer. Try again once you're online: nothing will be there twice." : message(err);
+      isUnsure ||= isLost;
     }
   }
-  return { failed, reason };
+  return { failed, error: failed.length ? `${count(failed.length)} ${isUnsure ? "may not have been" : "couldn't be"} added. ${reason}` : null };
 }
-
-/** Says what didn't upload, or nothing. */
-export const uploadError = (failed: NewPhoto[], reason: string) => (failed.length ? `${count(failed.length)} couldn't be added. ${reason}` : null);
 
 /**
  * Buttons to take or choose photos. `onAdd` gets them made smaller, ready to upload, and at most `room` of them. What couldn't be added is
@@ -143,14 +151,14 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
   const { groupId, state, api } = useGroup();
   const ids = state!.photos[expenseId] ?? [];
   const [uploading, setUploading] = useState(0);
-  const [result, setResult] = useState<{ failed: NewPhoto[]; reason: string }>({ failed: [], reason: "" });
+  const [result, setResult] = useState(NOTHING_FAILED);
   const [open, setOpen] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
-  const { failed, reason } = result;
+  const { failed, error } = result;
 
   async function upload(photos: NewPhoto[]) {
     setUploading(photos.length);
-    setResult({ failed: [], reason: "" });
+    setResult(NOTHING_FAILED);
     setResult(await uploadPhotos(api, expenseId, photos));
     setUploading(0);
   }
@@ -191,12 +199,12 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
       {failed.length > 0 && (
         <div className="space-y-2">
           <PendingPhotos photos={failed} />
-          <ErrorText>{uploadError(failed, reason)}</ErrorText>
+          <ErrorText>{error}</ErrorText>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => upload(failed)}>
               Try again
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setResult({ failed: [], reason: "" })}>
+            <Button size="sm" variant="ghost" onClick={() => setResult(NOTHING_FAILED)}>
               Leave out
             </Button>
           </div>

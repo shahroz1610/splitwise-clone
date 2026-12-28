@@ -27,7 +27,7 @@ type PaymentRow = Omit<Payment, "parts" | "deleted_parts"> & {
 const EXPENSE_COLUMNS =
   "id, kind, description, amount_cents, category, split_type, expense_date, notes, created_at, updated_at, schedule_id, original_currency, original_amount, rate::text, rate_date, expense_payers(member_id, paid_cents, original_amount), expense_splits(member_id, share_cents, input_value, original_amount)";
 const PAYMENT_COLUMNS =
-  "id, from_member, to_member, amount_cents, payment_date, note, created_at, payment_parts(expense_id, amount_cents, expenses(description, expense_date, created_at, deleted_at))";
+  "id, from_member, to_member, amount_cents, payment_date, note, created_at, updated_at, payment_parts(expense_id, amount_cents, expenses(description, expense_date, created_at, deleted_at))";
 
 /** Only there for an expense in another currency. */
 const entered = ({ original_amount }: Parts) => (original_amount == null ? {} : { original_amount: Number(original_amount) });

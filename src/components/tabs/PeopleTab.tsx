@@ -6,7 +6,7 @@ import { useGroup } from "../store";
 import { Avatar, Button, Card, cx, Empty, ErrorText, Input } from "../ui";
 
 export function PeopleTab({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const { state, stats, fmt, api, meId } = useGroup();
+  const { state, stats, fmt, api, tryApi, meId } = useGroup();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +74,7 @@ export function PeopleTab({ onOpenSettings }: { onOpenSettings: () => void }) {
               <div key={m.id} className="flex items-center gap-3 px-4 py-2.5">
                 <Avatar member={m} size={26} />
                 <span className="flex-1 text-sm text-muted">{m.name}</span>
-                <Button size="sm" variant="ghost" onClick={() => api("PATCH", `/members/${m.id}`, { archived: false }).catch(() => {})}>
+                <Button size="sm" variant="ghost" onClick={() => tryApi("PATCH", `/members/${m.id}`, { archived: false })}>
                   <RotateCcw size={14} /> Restore
                 </Button>
               </div>

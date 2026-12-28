@@ -27,6 +27,7 @@ const payment = (p: Partial<Payment>): Payment => ({
   payment_date: "2026-01-01",
   note: null,
   created_at: "2026-01-01T11:00:00Z",
+  updated_at: "2026-01-01T11:00:00Z",
   parts: [],
   deleted_parts: [],
   ...p,

@@ -8,6 +8,7 @@ import { date, HttpError } from "./http";
 import { timed } from "./http-timing";
 import { expensesRepeated } from "./notify";
 import { isUuid } from "./rows";
+import { changedSince, howItIs, readSeen, unseen } from "./seen";
 import { db } from "./supabase";
 
 interface Due {
@@ -114,7 +115,8 @@ export async function saveSchedule(id: string | null, body: Record<string, unkno
   if (start && end && end < start) throw new HttpError(400, "The end date is before the first one.");
   if (id === null && Date.parse(start!) < Date.now() - (MAX_DAYS_BACK + 1) * 86_400_000) throw new HttpError(400, "The first one can be at most a year ago.");
 
-  const what = `${describeExpense({ kind, description, amount_cents: amount }, group.settings.currency)}, ${frequencyLabel(frequency).toLowerCase()}`;
+  const described = describeExpense({ kind, description, amount_cents: amount }, group.settings.currency);
+  const what = `${described}, ${frequencyLabel(frequency).toLowerCase()}`;
   const values = {
     p_group_id: group.id,
     p_id: id,
@@ -132,11 +134,14 @@ export async function saveSchedule(id: string | null, body: Record<string, unkno
     p_time_zone: id === null ? readTimeZone(body.time_zone) : knownTimeZone(body.time_zone),
     p_actor_name: member.name,
     p_activity_message: `${id ? "Changed" : "Added"} the repeating ${what}`,
+    p_seen: id && readSeen(body),
   };
   const save = () => db().rpc("save_schedule", values);
   // What's due by now is still made the way it was.
   const result = id === null ? await save() : await afterDue(viewer, save);
   if (result.error?.message.includes("not recognized")) throw new HttpError(400, "Your browser's time zone isn't known here.");
+  const now = unseen<Pick<Schedule, "kind" | "description" | "amount_cents">>(result.error);
+  if (now) throw changedSince(howItIs(describeExpense(now, group.settings.currency), described, "who paid, the split, the day or the notes"), now.updated_at);
   const saved = check(result) as string | null;
   if (!saved) throw new HttpError(404, "Repeating expense not found.");
   // The first one may be today, or earlier.

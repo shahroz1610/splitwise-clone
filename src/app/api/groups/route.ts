@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { pickColor } from "@/lib/categories";
 import { CURRENCIES } from "@/lib/money";
-import { publicAccount } from "@/lib/server/auth";
+import { accountKey, publicAccount } from "@/lib/server/auth";
 import { check, errorResponse, HttpError, json, readBody, requireUser, str } from "@/lib/server/http";
 import { timed } from "@/lib/server/http-timing";
 import { createDueExpenses } from "@/lib/server/schedule";
@@ -25,7 +25,7 @@ export async function GET() {
       groups = await load();
     }
     const list: GroupList = {
-      viewer: publicAccount(user),
+      viewer: { account: accountKey(user), ...publicAccount(user) },
       groups: groups.map(({ has_due, ...g }) => ({ ...g, member_count: Number(g.member_count), net_cents: Number(g.net_cents) })),
       create: groups.length ? "open" : process.env.GROUP_PASSCODE ? "passcode" : "disabled",
     };

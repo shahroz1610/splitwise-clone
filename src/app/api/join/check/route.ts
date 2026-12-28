@@ -1,4 +1,4 @@
-import { publicAccount } from "@/lib/server/auth";
+import { accountKey, publicAccount } from "@/lib/server/auth";
 import { errorResponse, json, readBody, requireUser } from "@/lib/server/http";
 import { openInvite } from "@/lib/server/join";
 import type { InviteDetails } from "@/lib/types";
@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   try {
     const user = await requireUser();
     const { group, members, own } = await openInvite((await readBody(req)).code, user);
-    const viewer = publicAccount(user);
+    const viewer = { ...publicAccount(user), account: accountKey(user) };
     const details: InviteDetails = !own
       ? {
           status: "open",

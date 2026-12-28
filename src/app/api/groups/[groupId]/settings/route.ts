@@ -1,8 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { describeSplit } from "@/lib/default-split";
 import { CURRENCIES } from "@/lib/money";
 import { readDefaultSplit } from "@/lib/server/default-split";
 import { check, HttpError, logActivity, mutation, str } from "@/lib/server/http";
+import { changedSince } from "@/lib/server/seen";
 import { db } from "@/lib/server/supabase";
+import type { DefaultSplit } from "@/lib/types";
 
 export const PATCH = mutation(async (body, _ctx, { group, member }) => {
   const update: Record<string, unknown> = {};
@@ -22,13 +25,20 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
     update.simplify_debts = body.simplify_debts;
     changes.push(`turned ${body.simplify_debts ? "on" : "off"} simplify debts`);
   }
-  if (body.default_split === null) {
+  const split = (s: DefaultSplit) => describeSplit(s, (id) => group.members.get(id)?.name ?? "someone");
+  /** Someone wants to clear what's cleared already, maybe by someone else. That's fine, and there's nothing to do. */
+  const isCleared = body.default_split === null && group.defaultSplit === null;
+  if (body.default_split !== undefined && body.seen !== undefined && !isCleared && !isDeepStrictEqual(body.seen, group.defaultSplit)) {
+    const next = body.default_split === null ? "Clear it again to do that anyway." : undefined;
+    throw changedSince(`Now it's ${group.defaultSplit ? split(group.defaultSplit) : "equally between everyone"}.`, group.defaultSplit, next);
+  }
+  if (body.default_split === null && !isCleared) {
     update.default_split = null;
     changes.push("cleared the default split");
-  } else if (body.default_split !== undefined) {
-    const split = readDefaultSplit(body.default_split, group.members);
-    update.default_split = split;
-    changes.push(`set the default split to ${describeSplit(split, (id) => group.members.get(id)!.name)}`);
+  } else if (body.default_split !== undefined && !isCleared) {
+    const usual = readDefaultSplit(body.default_split, group.members);
+    update.default_split = usual;
+    changes.push(`set the default split to ${split(usual)}`);
   }
   if (changes.length === 0) return { ok: true };
 

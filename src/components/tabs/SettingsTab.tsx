@@ -15,8 +15,8 @@ import { UpiCard } from "../Upi";
 import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
 
 export function SettingsTab() {
-  const { groupId, state, api, me } = useGroup();
-  const { signOut, signOutEverywhere, signOutError } = useSignOut();
+  const { groupId, state, asOf, api, tryApi, me } = useGroup();
+  const { signOut, signOutEverywhere, signOutError } = useSignOut(state!.viewer.account);
   // Values the server has accepted but the group on screen doesn't show yet. They stand in for the old ones until the
   // next refresh, which may be the one after a save or, if that failed, a later one. `over` is the state they cover.
   const [accepted, setAccepted] = useState<{ values: Partial<Settings>; over?: GroupState } | null>(null);
@@ -101,7 +101,7 @@ export function SettingsTab() {
           <p className="text-sm font-medium">Simplify debts</p>
           <p className="text-xs text-muted">Minimise the number of payments needed to settle the group.</p>
         </div>
-        <Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => api("PATCH", "/settings", { simplify_debts: v }).catch(() => {})} />
+        <Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => tryApi("PATCH", "/settings", { simplify_debts: v })} />
       </Card>
 
       <DefaultSplitCard />
@@ -113,9 +113,13 @@ export function SettingsTab() {
           <p className="text-sm font-medium">Export</p>
           <p className="text-xs text-muted">All expenses and payments as a CSV file, for Excel, Google Sheets or Numbers.</p>
         </div>
-        <a href={`/api/groups/${groupId}/export`} download className={buttonClass()}>
-          <Download size={15} /> Download
-        </a>
+        {asOf?.why === "offline" ? (
+          <p className="text-sm text-muted">Needs a connection</p>
+        ) : (
+          <a href={`/api/groups/${groupId}/export`} download className={buttonClass()}>
+            <Download size={15} /> Download
+          </a>
+        )}
       </Card>
 
       <ImportCard />

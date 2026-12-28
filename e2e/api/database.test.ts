@@ -423,6 +423,7 @@ describe("only the server's role gets in", () => {
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
       "add_comment",
       "add_default_categories",
+      "add_expense",
       "add_receipt_photo",
       "check_original",
       "check_part",
@@ -477,6 +478,7 @@ describe("only the server's role gets in", () => {
       "remove_pick_link",
       "remove_receipt_photo",
       "require_created",
+      "require_seen",
       "save_expense",
       "save_payment",
       "save_picked_expense",

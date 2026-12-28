@@ -1,19 +1,23 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { billTotal, splitBill } from "../bill";
 import { GENERAL } from "../categories";
 import { amountToInput, convert, convertBill, convertParts, decimalsOf, formatOriginal, originalError } from "../currency";
+import { formatDay } from "../dates";
 import { formatMoney } from "../money";
 import { joinNames } from "../names";
 import { computeSplits, payersError } from "../splits";
 import { oneLine } from "../text";
 import type { Bill, Expense, ExpenseKind, ExpensePayer, ExpenseSplit, Member, Original, SavedBill, SplitType } from "../types";
-import type { Viewer } from "./auth";
+import { accountKey, type Viewer } from "./auth";
 import { isCategoryId } from "./category";
 import { cents, check, date, HttpError, str } from "./http";
 import { timed } from "./http-timing";
 import { expenseSaved, peopleOnExpense } from "./notify";
 import { canBeFrom } from "./rates";
 import { isUuid } from "./rows";
+import { changedSince, howItIs, readSeen, unseen } from "./seen";
+import { loadCategories } from "./state";
 import { db } from "./supabase";
 
 const SPLIT_TYPES: SplitType[] = ["equal", "exact", "percent", "shares", "itemized"];
@@ -74,6 +78,9 @@ function readOriginal(value: unknown, own: string): Original | null {
 
 const currencyChanged = (now?: string) =>
   new HttpError(409, `The group's currency was changed${now ? ` to ${now}` : ""} since you opened this, so the exchange rate no longer fits. Open it again.`);
+
+const amountsChanged = (now?: string) =>
+  new HttpError(409, `The group's currency was changed${now ? ` to ${now}` : ""} since you entered this. Check the amounts, then save it again.`, { code: "currency_changed" });
 
 /** What describeExpense needs of what an expense was paid in, as it's in the database. */
 export type OriginalColumns = { original_currency: string | null; original_amount: number | null };
@@ -158,18 +165,89 @@ function readPicksUsed(v: unknown) {
   return { version, updated_at };
 }
 
-/** Validate an expense payload, save it atomically and log the activity. */
+/** What says that an expense was entered on a device, so that it's only saved once, however often it's sent. */
+interface Sent {
+  id: string;
+  /** Who sent it and what's in it, as a hash. */
+  contents: string;
+  /** What the group counted in when it was entered. */
+  currency: string;
+  /** Whether it's sent by itself, some time after it was entered. */
+  waited: boolean;
+}
+
+/** With the keys in order, so that the same is always the same text. */
+const inOrder = (value: unknown): string =>
+  JSON.stringify(value, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+/** Null for what's sent by an app version from before there was this. */
+function readSent({ sent, ...expense }: Record<string, unknown>, { user }: Viewer): Sent | null {
+  if (sent == null) return null;
+  const { id, account, currency, waited } = sent as Record<string, unknown>;
+  if (!isUuid(id) || typeof currency !== "string") throw new HttpError(400, "Reload the page, then add this again.");
+  // Someone else signed in, in another tab. This isn't theirs.
+  if (account !== accountKey(user)) throw new HttpError(409, "Someone else is signed in now. Sign in again with the account you added this with.", { code: "other_account" });
+  return {
+    id,
+    contents: createHash("sha256")
+      .update(inOrder([user.id, expense]))
+      .digest("hex"),
+    currency,
+    waited: waited === true,
+  };
+}
+
+type Added = { id: string; added: true } | { id: string; added: false; same: boolean; deleted: boolean; updated_at: string };
+
+/** The answer for one that the group has already. It's the same as the first time, unless something else was in it. */
+function answerAgain({ id, same, deleted, updated_at }: Extract<Added, { added: false }>) {
+  if (same) return { id };
+  throw new HttpError(
+    409,
+    deleted
+      ? "An earlier try to send this was saved, with something else in it, and has been deleted since."
+      : "An earlier try to send this was saved after all, but with something else in it.",
+    { code: "already_added", id: deleted ? null : id, seen: updated_at },
+  );
+}
+
+/** Nobody looked at the group again since this was entered, so it's only saved if it still fits. */
+async function checkStillFits(body: Record<string, unknown>, { payers, shares, category }: ReturnType<typeof readExpense>, { group }: Viewer) {
+  const gone = [...group.members.values()].filter((m) => m.archived && [...payers, ...shares].some((x) => x.member_id === m.id)).map((m) => m.name);
+  if (gone.length) throw new HttpError(409, `${joinNames(gone)} ${gone.length === 1 ? "is" : "are"} no longer in the group.`);
+  if (category !== body.category || !(await loadCategories(group.id)).some((c) => c.id === category)) throw new HttpError(409, "The category was removed. Choose another one.");
+}
+
+/** Validate an expense payload, save it atomically and log the activity. One that comes a second time, as told by `sent`, is answered like the first. */
 export async function saveExpense(id: string | null, body: Record<string, unknown>, viewer: Viewer) {
+  const sent = id === null ? readSent(body, viewer) : null;
+  try {
+    return await save(id, body, viewer, sent);
+  } catch (err) {
+    // What stands in its way now may be newer than the first time it came.
+    if (!sent || !(err instanceof HttpError) || err.details.code === "already_added") throw err;
+    const query = db().from("expenses").select("id, sent_contents, deleted_at, updated_at").eq("group_id", viewer.group.id).eq("sent_id", sent.id);
+    const found = check(await query.maybeSingle()) as { id: string; sent_contents: string; deleted_at: string | null; updated_at: string } | null;
+    if (!found) throw err;
+    return answerAgain({ id: found.id, added: false, same: found.sent_contents === sent.contents, deleted: found.deleted_at !== null, updated_at: found.updated_at });
+  }
+}
+
+async function save(id: string | null, body: Record<string, unknown>, viewer: Viewer, sent: Sent | null) {
   const { group, member } = viewer;
   if (id !== null && !isUuid(id)) throw new HttpError(404, "Expense not found.");
   const { members, settings } = group;
-  const { kind, description, amount, payers, category, splitType, notes, shares, bill, original } = readExpense(body, members, settings.currency);
+  if (sent && sent.currency !== settings.currency) throw amountsChanged(settings.currency);
+  const expense = readExpense(body, members, settings.currency);
+  const { kind, description, amount, payers, category, splitType, notes, shares, bill, original } = expense;
   const expenseDate = date(body.expense_date, "Date");
+  if (sent?.waited) await checkStillFits(body, expense, viewer);
   const before = id === null ? null : await peopleOnExpense(group.id, id);
 
+  // It comes later than it was entered, so the day of the entry says nothing about it.
+  const dated = sent?.waited ? `, for ${formatDay(expenseDate)}` : "";
   const args = {
     p_group_id: group.id,
-    p_id: id,
     p_kind: kind,
     p_description: description,
     p_amount_cents: amount,
@@ -180,7 +258,7 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
     p_notes: notes,
     p_splits: shares,
     p_activity_kind: id ? "expense_updated" : "expense_added",
-    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount, original }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}`,
+    p_activity_message: `${id ? "Updated" : "Added"} ${describeExpense({ kind, description, amount_cents: amount, original }, settings.currency)} ${kind === "income" ? "received" : "paid"} by ${joinNames(payers.map((p) => members.get(p.member_id)!.name))}${dated}`,
     p_actor_name: member.name,
     p_activity_amount_cents: amount,
     p_bill: bill,
@@ -190,22 +268,37 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   const picks = id === null || body.picks == null ? null : readPicksUsed(body.picks);
   const result = await timed(
     "save_expense rpc",
-    picks ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, ...args }) : db().rpc("save_expense", args),
+    sent
+      ? db().rpc("add_expense", { p_sent_id: sent.id, p_sent_contents: sent.contents, p_currency: sent.currency, ...args })
+      : picks
+        ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, p_id: id, ...args })
+        : db().rpc("save_expense", { p_id: id, p_seen: id && readSeen(body), ...args }),
   );
   // See lock_currency in the database.
-  if (result.error?.code === "RATE1") throw currencyChanged();
+  if (result.error?.code === "RATE1") throw sent ? amountsChanged() : currencyChanged();
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
-  const answer = check(result) as string | { id: string } | { picks_version: string | null; updated_at: string };
+  const now = unseen<Pick<Expense, "kind" | "description" | "amount_cents">>(result.error);
+  type Described = Pick<Expense, "kind" | "description" | "amount_cents">;
+  const how = (now: Described) =>
+    howItIs(describeExpense(now, settings.currency), describeExpense({ kind, description, amount_cents: amount }, settings.currency), "who paid, the split, the date or the notes");
+  if (now) throw changedSince(how(now), now.updated_at);
+  const answer = check(result) as string | { id: string } | Added | { picks_version: string | null; updated_at: string };
   if (typeof answer === "object" && "picks_version" in answer) {
-    const why = !answer.picks_version
-      ? "The link was turned off or its picks were used since you opened this."
-      : answer.updated_at !== picks?.updated_at
-        ? "Someone changed this expense since you opened it."
-        : "Someone changed what they picked since you opened this.";
-    throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
+    const why: string[] = [];
+    if (answer.updated_at !== picks?.updated_at) {
+      // It can be newer than what the answer is about. Then the next try is refused again.
+      const query = db().from("expenses").select("kind, description, amount_cents").eq("group_id", group.id).eq("id", id).is("deleted_at", null);
+      const other = check(await query.maybeSingle()) as Described | null;
+      if (!other) throw new HttpError(404, "Expense not found.");
+      why.push(`This expense was changed since you opened it. ${how(other)}`);
+    }
+    if (!answer.picks_version) why.push("The link was turned off or its picks were used since you opened this.");
+    else if (answer.picks_version !== picks?.version) why.push("Someone changed what they picked since you opened this.");
+    throw new HttpError(409, `${why.join(" ")} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
   }
+  if (typeof answer === "object" && "added" in answer && !answer.added) return answerAgain(answer);
   const saved = typeof answer === "object" ? answer.id : answer;
-  expenseSaved(viewer, saved, { kind, description, amount_cents: amount, original, payers, splits: shares }, before);
+  expenseSaved(viewer, saved, { kind, description, amount_cents: amount, original, payers, splits: shares }, before, dated);
   return { id: saved };
 }
 

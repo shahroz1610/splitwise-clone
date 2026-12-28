@@ -19,7 +19,7 @@ test("download the group as a spreadsheet, without leaving a copy in the browser
   expect([...file.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   expect(file.toString()).toContain("Beach house");
 
-  // The address opened by itself is a page load, which the service worker does keep copies of elsewhere.
+  // The address opened by itself is a page load, which the service worker does answer elsewhere.
   const again = page.waitForEvent("download");
   await page.evaluate((path) => window.location.assign(path), group.path("/export"));
   await again;

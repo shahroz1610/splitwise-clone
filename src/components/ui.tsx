@@ -1,8 +1,10 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ComponentProps, createContext, type ReactNode, type SelectHTMLAttributes, useContext, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type ComponentProps, createContext, type ReactNode, type Ref, type SelectHTMLAttributes, useContext, useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { isInstalled } from "@/lib/device";
+import { NoAnswer } from "@/lib/request";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -252,24 +254,44 @@ export function Loading() {
   );
 }
 
-/** Full-screen error with a way to retry. */
-export function LoadFailed({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+/** Full-screen error with a way to retry. `notKept` is for the installed app without a connection, which shows a copy if it has one. */
+export function LoadFailed({ title, message, notKept, onRetry, children }: { title: string; message: string; notKept?: string; onRetry: () => void; children?: ReactNode }) {
+  const offline = notKept !== undefined && message === new NoAnswer().message;
   return (
     <div className="flex min-h-dvh items-center justify-center p-6">
       <Card className="max-w-md p-6 text-center">
         <p className="font-medium">{title}</p>
         <p className="mt-1 text-sm text-muted">{message}</p>
+        {offline && <p className="mt-1 text-sm text-muted">{isInstalled() ? notKept : "Only the installed app keeps a copy to look at without one."}</p>}
         <Button className="mt-4" onClick={onRetry}>
           Try again
         </Button>
+        {children}
       </Card>
     </div>
   );
 }
 
-export function ErrorText({ children }: { children: ReactNode }) {
+export function ErrorText({ children, ref }: { children: ReactNode; ref?: Ref<HTMLParagraphElement> }) {
   if (!children) return null;
-  return <p className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">{children}</p>;
+  return (
+    <p ref={ref} className="scroll-mb-4 rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+      {children}
+    </p>
+  );
+}
+
+/** What went wrong with something that has no place of its own to say so. It's above the page until it's tapped. */
+export function FailedAlert({ message, onClose }: { message: string | null; onClose: () => void }) {
+  if (!message) return null;
+  return createPortal(
+    <div role="alert" className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-sm rounded-lg shadow-lg">
+      <button type="button" onClick={onClose} className="block w-full text-left">
+        <ErrorText>{message}</ErrorText>
+      </button>
+    </div>,
+    document.body,
+  );
 }
 
 export const today = () => isoDate(new Date());

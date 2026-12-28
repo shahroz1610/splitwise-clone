@@ -9,7 +9,7 @@ import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { openExpenses, owedAtMost, spread } from "@/lib/payback";
 import { dropDraft, dropDraftsTo, keepDraft, onDraftDropped } from "@/lib/payment-draft";
-import { ApiError, request, useLatest } from "@/lib/request";
+import { ApiError, NoAnswer, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -31,6 +31,8 @@ export function Dialogs() {
   switch (dialog.kind) {
     case "expense":
       return <ExpenseForm key={dialogId} expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
+    case "waiting":
+      return <ExpenseForm key={dialogId} expense={null} waiting={dialog.waiting} onClose={close} />;
     case "schedule":
       return <ExpenseForm key={dialogId} expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
@@ -139,8 +141,10 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   const suggestion = (ticked.size && basis) || prefill.amount;
   const amount = typed ?? (suggestion ? centsToInput(suggestion) : "");
   const { cents, error: unclear } = readAmount(amount);
+  /** Which version of it was looked at. The server refuses to replace another one, and says which it is then. */
+  const [seen, setSeen] = useState(payment?.updated_at);
   /** Nothing that decides what it's for has been changed. Then that stays exactly as it was saved. */
-  const asSaved = payment !== null && !toggled && cents === payment.amount_cents && from === payment.from_member && to === payment.to_member;
+  const asSaved = payment !== null && seen === payment.updated_at && !toggled && cents === payment.amount_cents && from === payment.from_member && to === payment.to_member;
   const parts = asSaved ? payment.parts : spread(cents, chosen);
 
   const payer = from === meId ? "you" : people.find((m) => m.id === from)?.name;
@@ -234,13 +238,16 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
         payment_date: date,
         note: note.trim() || null,
         ...(!asSaved && { parts }),
+        seen,
       });
       if (!payment) recordedHere.add(id);
       if (!payment && from === meId) dropDraftsTo(groupId, to);
       close();
     } catch (err) {
+      const code = err instanceof ApiError && err.details.code;
+      if (code === "changed_since") setSeen((err as ApiError).details.seen as string);
       // So that the message is about what's there to see. Without an answer, it may have been recorded.
-      if (!(err instanceof ApiError) || err.details.code === "parts_changed") await reload();
+      if (!(err instanceof ApiError) || code === "parts_changed" || code === "changed_since") await reload();
       setError({ text: err instanceof Error ? err.message : "Could not save the payment." });
     } finally {
       setHeld(null);
@@ -377,10 +384,11 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 
 const DELETED = "This was deleted in the meantime.";
 const NOT_LOADED = "Couldn't load the items.";
+const NEEDS_CONNECTION = `${NOT_LOADED} There's no connection.`;
 
 /** The bill of an expense that's split by item, once it's loaded, in the currency it was paid in. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
-  const { groupId, state, loadError, reload, dialogId, changeDialog } = useGroup();
+  const { groupId, state, loadError, reload } = useGroup();
   const [bill, setBill] = useState<SavedBill | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
@@ -405,21 +413,19 @@ function useBill(expense: Expense) {
       if (isLatest()) setChanged(true);
     } catch (err) {
       if (!isLatest()) return;
-      setError(err instanceof ApiError && err.status === 404 ? DELETED : NOT_LOADED);
+      setError(err instanceof ApiError && err.status === 404 ? DELETED : err instanceof NoAnswer ? NEEDS_CONNECTION : NOT_LOADED);
     }
   }, [groupId, id, itemized, updated_at, reload, start]);
   useEffect(() => {
     load();
   }, [load]);
 
+  // The latest version comes with that, and then its bill is loaded.
   const latest = state!.expenses.find((e) => e.id === id);
-  useEffect(() => {
-    if (changed && latest && latest.updated_at !== updated_at) changeDialog(dialogId, { kind: "expense-detail", expense: latest });
-  }, [changed, latest, updated_at, dialogId, changeDialog]);
-
   // Another reload can take over from the one above, so this goes by how the last one went.
   const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);
-  return { bill: bill && (bill.original ?? bill), error: error ?? (notReloaded || null), load };
+  // While a newer version is loading, the items here are still the old ones.
+  return { bill: bill?.updated_at === updated_at ? (bill.original ?? bill) : null, error: error ?? (notReloaded || null), load };
 }
 
 /** What's on a bill and who had it. */
@@ -455,11 +461,13 @@ function BillItems({ bill, fmt }: { bill: Bill; fmt: (amount: number) => string 
   );
 }
 
-function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
-  const { state, member, category, fmt, meId, api, setDialog } = useGroup();
+function ExpenseDetail({ expense: opened, onClose }: { expense: Expense; onClose: () => void }) {
+  const { state, asOf, member, category, fmt, meId, api, setDialog } = useGroup();
+  const current = state!.expenses.find((e) => e.id === opened.id);
+  /** As it is now: what was opened may be from before someone changed it. */
+  const expense = current ?? opened;
+  const deleted = !current && !asOf;
   const schedule = state!.schedules.find((s) => s.id === expense.schedule_id);
-  /** As it is now, for what depends on the payments, which may be newer than these details. */
-  const current = state!.expenses.find((e) => e.id === expense.id);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const income = expense.kind === "income";
@@ -490,7 +498,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
       onClose={onClose}
       title={income ? "Money back" : "Expense details"}
       footer={
-        confirming ? (
+        confirming && !deleted ? (
           <>
             <span className="mr-auto self-center text-sm text-muted">Delete this {income ? "entry" : "expense"}? You can restore it from Activity.</span>
             <Button variant="ghost" onClick={() => setConfirming(false)}>
@@ -502,16 +510,21 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           </>
         ) : (
           <>
-            <Button variant="danger" onClick={() => setConfirming(true)}>
+            <Button variant="danger" onClick={() => setConfirming(true)} disabled={deleted}>
               <Trash2 size={15} /> Delete
             </Button>
-            <Button variant="primary" onClick={() => setDialog({ kind: "expense", expense, bill: bill ?? undefined })} disabled={itemized && !bill}>
+            <Button variant="primary" onClick={() => setDialog({ kind: "expense", expense, bill: bill ?? undefined })} disabled={deleted || (itemized && !bill)}>
               <Pencil size={15} /> Edit
             </Button>
           </>
         )
       }
     >
+      {deleted && !billError && (
+        <div className="mb-4">
+          <ErrorText>{DELETED}</ErrorText>
+        </div>
+      )}
       <div className="flex items-start gap-3">
         <span className="rounded-xl p-2.5" style={{ background: `${cat.color}1f`, color: cat.color }}>
           <Icon size={22} />
@@ -565,9 +578,11 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           {bill ? (
             <>
               <BillItems bill={bill} fmt={original ? (amount) => formatOriginal({ ...original, amount }) : fmt} />
-              <div className="mt-4">
-                <PickLink expense={expense} bill={bill} onOutdated={loadBill} />
-              </div>
+              {!deleted && (
+                <div className="mt-4">
+                  <PickLink expense={expense} bill={bill} onOutdated={loadBill} />
+                </div>
+              )}
             </>
           ) : billError ? (
             <div className="mt-3 space-y-2">
