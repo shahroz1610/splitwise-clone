@@ -2,6 +2,7 @@
 
 import { Share, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isInstalled, isIos } from "@/lib/device";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -15,6 +16,44 @@ export function ServiceWorkerRegister() {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
+  return null;
+}
+
+/** Whether something was typed here that isn't saved yet, or a dialog with a form is open: not all of those are only about typing. */
+function hasUnsaved(typed: Set<HTMLInputElement | HTMLTextAreaElement>) {
+  // Next.js keeps pages someone left in the document, hidden.
+  const visible = (el: Element) => el.isConnected && el.getClientRects().length > 0;
+  return [...typed].some((el) => el.form && visible(el) && el.value.trim()) || [...document.querySelectorAll("[role=dialog] form[id], [role=dialog] fieldset")].some(visible);
+}
+
+/**
+ * Open what a notification is about, for public/sw.js, which can't know whether that would lose something. If it would, ask first. This
+ * works in an installed app too, which has only one window.
+ */
+export function OpenFromNotification() {
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
+    const onInput = ({ target }: Event) => {
+      if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== "file")) typed.add(target);
+    };
+    const onMessage = async ({ data, ports }: MessageEvent) => {
+      if (typeof data?.open !== "string") return;
+      const takes = !document.hidden || data.focused === true;
+      ports[0]?.postMessage(takes);
+      if (!takes) return;
+      // It can only ask once it's shown.
+      if (document.hidden) await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+      if (hasUnsaved(typed) && !window.confirm("Open what the notification is about? What you haven't saved here will be lost.")) return;
+      window.location.assign(data.open);
+    };
+    document.addEventListener("input", onInput);
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      document.removeEventListener("input", onInput);
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
   }, []);
   return null;
 }
@@ -47,9 +86,7 @@ export function InstallPrompt({ className }: { className?: string }) {
 
   useEffect(() => {
     if (localStorage.getItem(DISMISS_KEY)) return;
-    const standalone =
-      window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
-    if (standalone) return;
+    if (isInstalled()) return;
 
     const onPrompt = (event: Event) => {
       event.preventDefault();
@@ -57,10 +94,9 @@ export function InstallPrompt({ className }: { className?: string }) {
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
 
-    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const safari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
     // Depends on the browser, so it can only be decided after mounting.
-    if (ios && safari) setIosHint(true);
+    if (isIos() && safari) setIosHint(true);
 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);

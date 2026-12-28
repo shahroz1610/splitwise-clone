@@ -1,12 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type Ref, useRef, useState } from "react";
 import { describeSplit, usableDefault } from "@/lib/default-split";
 import { computeSplits } from "@/lib/splits";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
 import { useGroup, usePeople } from "./store";
-import { Button, Card, ErrorText } from "./ui";
+import { Button, Card, closeEditor, ErrorText } from "./ui";
 
 export function DefaultSplitCard() {
   const { state, api, member, activeMembers } = useGroup();
@@ -15,22 +14,26 @@ export function DefaultSplitCard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const changeButton = useRef<HTMLButtonElement>(null);
+  /** The editor, or the buttons while it's closed. */
+  const controls = useRef<HTMLElement>(null);
   const usable = usableDefault(current, activeMembers);
   // Someone without any history can be deleted altogether, and then has no name any more.
   const gone = current?.entries.filter((e) => !activeMembers.some((m) => m.id === e.member_id)).map((e) => member(e.member_id)?.name ?? "someone");
 
-  /** Closing the editor takes the focused button away, so put the keyboard back at what opened it. */
-  function close() {
-    flushSync(() => setEditing(false));
-    changeButton.current?.focus();
-  }
+  const close = (saved = controls.current) =>
+    closeEditor(
+      saved,
+      () => setEditing(false),
+      () => changeButton.current,
+    );
 
   async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null) {
+    const used = controls.current;
     setBusy(true);
     setError(null);
     try {
       await api("PATCH", "/settings", { default_split: split });
-      close();
+      close(used);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save.");
     } finally {
@@ -52,11 +55,11 @@ export function DefaultSplitCard() {
         </ErrorText>
       )}
       {editing ? (
-        <Editor busy={busy} error={error} onSave={save} onCancel={close} />
+        <Editor ref={controls} busy={busy} error={error} onSave={save} onCancel={() => close()} />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
-          <div className="flex gap-2">
+          <div ref={controls as Ref<HTMLDivElement>} className="flex gap-2">
             <Button
               ref={changeButton}
               size="sm"
@@ -80,11 +83,13 @@ export function DefaultSplitCard() {
 }
 
 function Editor({
+  ref,
   busy,
   error: refused,
   onSave,
   onCancel,
 }: {
+  ref: Ref<HTMLElement>;
   busy: boolean;
   error: string | null;
   onSave: (split: { split_type: string; entries: { member_id: string; value: number }[] }) => void;
@@ -107,7 +112,7 @@ function Editor({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form ref={ref as Ref<HTMLFormElement>} onSubmit={submit} className="space-y-3">
       <SplitEditor people={people} draft={draft} onChange={setDraft} />
       <p className="text-xs text-muted">People who join later aren&apos;t included until you add them here.</p>
       <ErrorText>{problem ?? refused}</ErrorText>

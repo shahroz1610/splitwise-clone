@@ -40,18 +40,54 @@ export interface ExpenseSplit {
   input_value: number | null;
 }
 
+/** Money spent, or money that came back, such as a refund. Amounts are positive for both; `signed` says which way they count. */
+export type ExpenseKind = "expense" | "income";
+
+/** Someone who paid for an expense (or received an income), or part of it. The parts add up to the total. */
+export interface ExpensePayer {
+  member_id: string;
+  paid_cents: number;
+}
+
 export interface Expense {
   id: string;
+  kind: ExpenseKind;
   description: string;
   amount_cents: number;
-  paid_by: string;
+  /** Who paid, or who received it if it's income. At least one, whoever had most of it first. */
+  payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
   expense_date: string;
   notes: string | null;
   created_at: string;
   updated_at: string;
+  /** The schedule that made it, which may have been stopped since. Null if someone added it. */
+  schedule_id: string | null;
   splits: ExpenseSplit[];
+}
+
+export type Frequency = "weekly" | "fortnightly" | "monthly" | "yearly";
+
+/** An expense that repeats: what each new one will be like. */
+export interface Schedule extends Pick<Expense, "id" | "kind" | "description" | "amount_cents" | "payers" | "category" | "split_type" | "notes" | "splits"> {
+  frequency: Frequency;
+  next_date: string;
+  /** The last day there can be one. */
+  end_date: string | null;
+  /** That day is over. */
+  ended: boolean;
+  /** Why it's paused, like "Ben is no longer in the group". */
+  problem: string | null;
+}
+
+/** Loaded when an expense is opened. The group only comes with how many there are. */
+export interface Comment {
+  id: string;
+  /** Who wrote it. */
+  member_id: string;
+  body: string;
+  created_at: string;
 }
 
 export interface Payment {
@@ -71,18 +107,42 @@ export interface Activity {
   actor_name: string | null;
   amount_cents: number | null;
   created_at: string;
+  /** It's about the latest deletion of something that's still deleted, and that can be brought back. */
+  can_restore: boolean;
+}
+
+/** One page of what can be restored. */
+export interface DeletedItems {
+  /** The entries about the deletions, the latest first. */
+  items: Activity[];
+  /** Where the next page starts, or null if this is the last one. */
+  next: number | null;
 }
 
 export interface GroupState {
   settings: Settings;
   default_split: DefaultSplit | null;
   members: Member[];
+  /** Ids of everyone on an expense or payment, deleted ones included, or on one that repeats, or who has commented. They can be archived, but not deleted. */
+  with_history: string[];
   categories: Category[];
+  /** Expenses that repeat, the next one first. Without the ones that were stopped. */
+  schedules: Schedule[];
   expenses: Expense[];
   payments: Payment[];
+  /** How many comments there are, by expense id. Expenses without any aren't in it. */
+  comment_counts: Record<string, number>;
+  /** Ids of the photos of receipts, by expense id, oldest first. Expenses without any aren't in it. */
+  photos: Record<string, string[]>;
   activity: Activity[];
   /** The signed-in user, always linked to a member by the time state is returned. */
-  viewer: Account & { member_id: string };
+  viewer: Account & {
+    member_id: string;
+    /** Whether they want notifications about this group, on devices where they're on. */
+    notifications: boolean;
+    /** Whether the app can send any at all. */
+    push: boolean;
+  };
 }
 
 /** The signed-in account, as shown in the UI. */
@@ -117,9 +177,10 @@ export type InviteDetails =
 
 /** Payload the client sends to create/update an expense. Shares are computed on the server. */
 export interface ExpenseInput {
+  kind: ExpenseKind;
   description: string;
   amount_cents: number;
-  paid_by: string;
+  payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
   expense_date: string;
@@ -128,10 +189,68 @@ export interface ExpenseInput {
   entries: { member_id: string; value: number }[];
 }
 
+/** The same for one that repeats. */
+export interface ScheduleInput extends Omit<ExpenseInput, "expense_date"> {
+  frequency: Frequency;
+  /** The first one, or the next one when changing it. Null to leave the dates as they are. */
+  date: string | null;
+  end_date: string | null;
+  /** Where a day starts when it does for whoever added it, like "Europe/Berlin". */
+  time_zone: string;
+}
+
 export interface PaymentInput {
   from_member: string;
   to_member: string;
   amount_cents: number;
   payment_date: string;
   note: string | null;
+}
+
+/** A row of an imported file that's left out, and why. */
+export interface LeftOutRow {
+  line: number;
+  date: string;
+  description: string;
+  cost: string;
+  reason: string;
+}
+
+/** What importing a file from Splitwise would do. */
+export interface ImportPreview {
+  /** One for each column. */
+  people: {
+    name: string;
+    /** Who it probably is. */
+    member_id: string | null;
+  }[];
+  /** What's new. */
+  rows: {
+    line: number;
+    date: string;
+    description: string;
+    cents: number;
+    type: ExpenseKind | "payment";
+    category: string;
+    /** Who paid how much had to be assumed. */
+    assumed: boolean;
+    /** The group has something like it, which wasn't imported from the same row. */
+    similar: boolean;
+    /** What it changes for each person, by their number in `people`. */
+    net: { column: number; cents: number }[];
+  }[];
+  /** How many rows were imported before, and how many of those have been deleted since. */
+  already: number;
+  already_deleted: number;
+  /** What was imported before, is still there, and has no row in this file: how many, and the newest few. */
+  missing: { count: number; examples: { date: string; description: string; cents: number }[] };
+  skipped: LeftOutRow[];
+  problems: LeftOutRow[];
+  /** People whose total at the end of the file isn't what its rows add up to. */
+  totals_differ: string[];
+}
+
+export interface ImportResult {
+  expenses: number;
+  payments: number;
 }

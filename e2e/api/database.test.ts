@@ -4,7 +4,25 @@ import { newGroup, newUser, PASSWORD, stack } from "../support/fixtures";
 
 /** What the database itself enforces, whatever the app does. */
 
-const TABLES = ["settings", "groups", "members", "categories", "expenses", "expense_splits", "payments", "activity"];
+const TABLES = [
+  "settings",
+  "groups",
+  "members",
+  "categories",
+  "expenses",
+  "expense_payers",
+  "expense_splits",
+  "comments",
+  "receipt_photos",
+  "schedules",
+  "schedule_payers",
+  "schedule_splits",
+  "payments",
+  "splitwise_rows",
+  "reminders",
+  "push_subscriptions",
+  "activity",
+];
 const ROLES = ["anon", "authenticated"];
 
 async function twoGroups() {
@@ -25,17 +43,25 @@ async function refusal(statement: PromiseLike<unknown>): Promise<string> {
 
 describe("rows that mix two groups are refused", () => {
   const save = (groupId: string | null, id: string | null, paidBy: string, sharedBy: string[]) => {
+    const payers = JSON.stringify([{ member_id: paidBy, paid_cents: 1000 }]);
     const splits = JSON.stringify(sharedBy.map((member_id) => ({ member_id, share_cents: 1000 / sharedBy.length })));
-    return sql`select save_expense(${groupId}, ${id}, 'x', 1000, ${paidBy}, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+    return sql`select save_expense(${groupId}, ${id}, 'expense', 'x', 1000, ${payers}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
   };
 
   test("an expense paid by someone in another group", async () => {
     const { a, b } = await twoGroups();
+    const own = await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] });
     const before = await groupRows(a.id);
-    expect(await refusal(save(a.id, null, b.people.Ben, [a.people.Anna]))).toContain("expenses_payer_fkey");
-    expect(await refusal(sql`insert into expenses (group_id, description, amount_cents, paid_by, split_type) values (${a.id}, 'x', 1, ${b.people.Ben}, 'equal')`)).toContain(
-      "expenses_payer_fkey",
-    );
+    expect(await refusal(save(a.id, null, b.people.Ben, [a.people.Anna]))).toContain("expense_payers_member_fkey");
+    expect(await refusal(save(a.id, own, b.people.Ben, [a.people.Anna]))).toContain("expense_payers_member_fkey");
+    // Whichever group the row says it's in.
+    for (const [group, key] of [
+      [a.id, "expense_payers_member_fkey"],
+      [b.id, "expense_payers_expense_fkey"],
+    ]) {
+      const paying = sql`insert into expense_payers (group_id, expense_id, member_id, paid_cents) values (${group}, ${own}, ${b.people.Ben}, 1)`;
+      expect(await refusal(paying)).toContain(key);
+    }
     expect(await groupRows(a.id)).toEqual(before);
   });
 
@@ -57,7 +83,7 @@ describe("rows that mix two groups are refused", () => {
   test("moving an expense to another group", async () => {
     const { a, b } = await twoGroups();
     const id = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
-    expect(await refusal(sql`update expenses set group_id = ${a.id} where id = ${id}`)).toContain("expenses_payer_fkey");
+    expect(await refusal(sql`update expenses set group_id = ${a.id} where id = ${id}`)).toContain("expense_payers_expense_fkey");
   });
 
   test("a payment from or to someone in another group", async () => {
@@ -74,6 +100,60 @@ describe("rows that mix two groups are refused", () => {
     expect(await refusal(sql`update expenses set category = ${id} where id = ${expense}`)).toContain("expenses_category_fkey");
   });
 
+  test("an activity entry about something in another group, or about two things", async () => {
+    const { a, b } = await twoGroups();
+    const e = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
+    const p = await b.addPayment(b.people.Ben, b.people.Bea, 1);
+    const log = (group: string, expense: string | null, payment: string | null) =>
+      sql`insert into activity (group_id, kind, message, expense_id, payment_id) values (${group}, 'x', 'x', ${expense}, ${payment})`;
+    expect(await refusal(log(a.id, e, null))).toContain("activity_expense_fkey");
+    expect(await refusal(log(a.id, null, p))).toContain("activity_payment_fkey");
+    expect(await refusal(log(b.id, e, p))).toContain("activity_one_item_check");
+  });
+
+  test("a comment on or by something in another group", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const insert = (group: string, expense: string, member: string) =>
+      sql`insert into comments (group_id, expense_id, member_id, body) values (${group}, ${expense}, ${member}, 'x')`;
+    expect(await refusal(insert(a.id, theirs, a.people.Anna))).toContain("comments_expense_fkey");
+    expect(await refusal(insert(a.id, mine, b.people.Ben))).toContain("comments_member_fkey");
+    expect(await refusal(insert(b.id, theirs, a.people.Anna))).toContain("comments_member_fkey");
+    expect(await refusal(sql`select add_comment(${a.id}, ${mine}, ${b.people.Ben}, 'x', 'x')`)).toContain("comments_member_fkey");
+    expect([...(await sql`select add_comment(${a.id}, ${theirs}, ${a.people.Anna}, 'x', 'x') as id`)]).toEqual([{ id: null }]);
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+  });
+
+  test("a photo on an expense in another group", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
+    const id = crypto.randomUUID();
+    await sql`select add_receipt_photo(${b.id}, ${theirs}, ${id}, gen_random_uuid(), 'image/png', 'x')`;
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const insert = sql`insert into receipt_photos (id, group_id, expense_id, slot, file, content_type) values (gen_random_uuid(), ${a.id}, ${theirs}, 2, gen_random_uuid(), 'image/png')`;
+    expect(await refusal(insert)).toContain("receipt_photos_expense_fkey");
+    expect([...(await sql`select add_receipt_photo(${a.id}, ${theirs}, gen_random_uuid(), gen_random_uuid(), 'image/png', 'x') as done`)]).toEqual([{ done: null }]);
+    for (const expense of [mine, theirs]) {
+      expect([...(await sql`select remove_receipt_photo(${a.id}, ${expense}, ${id}, 'x') as done`)]).toEqual([{ done: null }]);
+    }
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+  });
+
+  test("deleting or restoring something in another group", async () => {
+    const { a, b } = await twoGroups();
+    const e = await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] });
+    const p = await b.addPayment(b.people.Ben, b.people.Bea, 1);
+    const set = async (group: string, expense: string | null, payment: string | null, deleted: boolean) =>
+      (await sql`select set_deleted(${group}, ${expense}, ${payment}, ${deleted}, 'x', 'x') as done`)[0].done;
+    for (const deleted of [true, false]) {
+      const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+      expect([await set(a.id, e, null, deleted), await set(a.id, null, p, deleted), await set(a.id, null, null, deleted)]).toEqual([false, false, false]);
+      expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+      expect([await set(b.id, e, null, deleted), await set(b.id, null, p, deleted)]).toEqual([true, true]);
+    }
+  });
+
   test("anything without a group", async () => {
     const { a } = await twoGroups();
     expect(await refusal(save(null, null, a.people.Anna, [a.people.Anna]))).toContain("group_id");
@@ -81,16 +161,36 @@ describe("rows that mix two groups are refused", () => {
   });
 });
 
-test("shares that don't add up to the total are refused", async () => {
+test("shares or payers that don't add up to the total are refused", async () => {
   const { a } = await twoGroups();
-  const splits = JSON.stringify([{ member_id: a.people.Anna, share_cents: 999 }]);
-  const saving = sql`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
-  expect(await refusal(saving)).toContain("do not add up");
+  const save = (payers: number[], shares: number[]) => {
+    const people = [a.people.Anna, a.people.Ann];
+    const paid = JSON.stringify(payers.map((paid_cents, i) => ({ member_id: people[i], paid_cents })));
+    const splits = JSON.stringify(shares.map((share_cents, i) => ({ member_id: people[i], share_cents })));
+    return sql`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${paid}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${splits}::text::jsonb)`;
+  };
+  await save([999, 1], [1, 999]);
+  const before = await groupRows(a.id);
+  expect(await refusal(save([1000], [999]))).toContain("Splits (999) do not add up");
+  expect(await refusal(save([600, 399], [1000]))).toContain("Payers (999) do not add up");
+  expect(await refusal(save([600, 401], [1000]))).toContain("Payers (1001) do not add up");
+  expect(await refusal(save([], [1000]))).toContain("Payers (0) do not add up");
+  expect(await refusal(save([1000, 0], [1000]))).toContain("expense_payers_paid_cents_check");
+  expect(await groupRows(a.id)).toEqual(before);
+});
+
+test("an expense is either an expense or income, and its amount is positive", async () => {
+  const { a } = await twoGroups();
+  const id = await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] });
+  expect(await refusal(sql`update expenses set kind = 'refund' where id = ${id}`)).toContain("expenses_kind_check");
+  expect(await refusal(sql`update expenses set kind = null where id = ${id}`)).toContain("kind");
+  expect(await refusal(sql`update expenses set kind = 'income', amount_cents = -1000 where id = ${id}`)).toContain("expenses_amount_cents_check");
 });
 
 describe("categories", () => {
   const filedUnder = async (id: string) => (await sql`select category from expenses where id = ${id}`)[0].category;
-  const splits = (memberId: string) => JSON.stringify([{ member_id: memberId, share_cents: 1000 }]);
+  /** One person who both paid all of it and has the whole share. */
+  const alone = (memberId: string) => JSON.stringify([{ member_id: memberId, share_cents: 1000, paid_cents: 1000 }]);
 
   test("names are unique in a group, whatever the case, and have 1 to 40 characters", async () => {
     const { a } = await twoGroups();
@@ -121,7 +221,8 @@ describe("categories", () => {
     const saving = await sql.begin(async (tx) => {
       await tx`select remove_category(${a.id}, 'food', 'Anna')`;
       // Has to wait for the removal. Wrapped, so that returning it doesn't wait for it in here.
-      const save = sql`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`.execute();
+      const save =
+        sql`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`.execute();
       await untilWaitingFor(tx);
       return { save };
     });
@@ -132,7 +233,8 @@ describe("categories", () => {
   test("removing a category waits for an expense that's being saved with it, and moves that too", async () => {
     const { a } = await twoGroups();
     const { id, removal } = await sql.begin(async (tx) => {
-      const [saved] = await tx`select save_expense(${a.id}, null, 'x', 1000, ${a.people.Anna}, 'food', 'equal', '2026-01-01', null, ${splits(a.people.Anna)}::text::jsonb) as id`;
+      const [saved] =
+        await tx`select save_expense(${a.id}, null, 'expense', 'x', 1000, ${alone(a.people.Anna)}::text::jsonb, 'food', 'equal', '2026-01-01', null, ${alone(a.people.Anna)}::text::jsonb) as id`;
       const removal = sql`select remove_category(${a.id}, 'food', 'Anna') as moved`.execute();
       await untilWaitingFor(tx);
       return { id: saved.id, removal: { done: removal } };
@@ -175,13 +277,44 @@ describe("only the server's role gets in", () => {
       select p.proname as name, has_function_privilege(${role}, p.oid, 'execute') as allowed
         from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1`;
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
+      "add_comment",
       "add_default_categories",
+      "add_receipt_photo",
+      "claim_reminder",
+      "comment_counts",
+      "create_due_expenses",
       "create_group",
+      "deleted_items",
+      "expense_sign",
       "group_by_invite",
+      "groups_with_due_expenses",
+      "has_due_expenses",
+      "import_splitwise",
+      "imported_rows",
+      "is_live_session",
+      "list_schedules",
+      "local_date",
+      "member_net",
+      "members_with_history",
+      "missing_occurrences",
       "my_groups",
+      "next_occurrence",
+      "occurrence_date",
+      "push_targets",
+      "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",
+      "remove_receipt_photo",
+      "require_created",
       "save_expense",
+      "save_push_subscription",
+      "save_schedule",
+      "schedule_is_due",
+      "schedule_problem",
+      "set_archived",
+      "set_deleted",
+      "stop_schedule",
+      "unused_receipt_files",
     ]);
     expect(rows.filter((r: { allowed: boolean }) => r.allowed)).toEqual([]);
   });

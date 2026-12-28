@@ -1,4 +1,4 @@
-import { expect, openTab, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 test("set a default split, use it for a new expense, and clear it", async ({ page }) => {
@@ -101,4 +101,34 @@ test("a default with someone who has left isn't used, and Settings says so", asy
   await anna.must("DELETE", group.path(`/members/${Ben}`));
   await page.reload();
   await expect(page.getByText("Not in use, because someone is no longer in the group.")).toBeVisible();
+});
+
+test.describe("a slow save", () => {
+  test.use(INTERCEPT);
+
+  test("closes only the editor it came from, and leaves the focus where it is by then", async ({ page }) => {
+    const anna = await newUser("Anna");
+    const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}#settings`);
+    const save = page.getByRole("button", { name: "Save default" });
+    let release = await holdNext(page, "PATCH", "/settings");
+    await page.getByRole("button", { name: "Set a default" }).click();
+    await save.click();
+    await page.getByLabel("Group name").focus();
+    await release();
+    await expect(save).toBeHidden();
+    await expect(page.getByLabel("Group name")).toBeFocused();
+
+    // Cancelled and opened again before the first save is done.
+    release = await holdNext(page, "PATCH", "/settings");
+    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await save.click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await page.getByRole("button", { name: "Shares" }).click();
+    await release();
+    await expect(save).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Shares" })).toBeFocused();
+  });
 });

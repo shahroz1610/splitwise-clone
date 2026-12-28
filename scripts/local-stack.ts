@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { LOOPBACK } from "../src/lib/loopback";
 
 /** Connection details of the local Supabase stack. Only `parseStack` makes one, so holding one means it's local. */
 export interface LocalStack {
@@ -13,6 +14,8 @@ export interface LocalStack {
 
 /** Passcode for creating a first group, locally. */
 export const LOCAL_PASSCODE = "letmein";
+/** For calling /api/cron/daily, locally. */
+export const LOCAL_CRON_SECRET = "local-cron-secret";
 
 export const ROOT = join(__dirname, "..");
 export const SUPABASE_BIN = join(ROOT, "node_modules/.bin/supabase");
@@ -22,8 +25,6 @@ export const STACK_ENV = "SPLITWISELY_LOCAL_STACK";
 
 /** Something the developer can fix, shown without a stack trace. */
 export class SetupError extends Error {}
-
-const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
 
 /**
  * The one check that keeps the seed, the reset and the tests away from a hosted project.
@@ -91,6 +92,7 @@ export function appEnv(stack: LocalStack) {
     SUPABASE_ANON_KEY: stack.anonKey,
     SUPABASE_SERVICE_ROLE_KEY: stack.serviceRoleKey,
     GROUP_PASSCODE: LOCAL_PASSCODE,
+    CRON_SECRET: LOCAL_CRON_SECRET,
     NEXT_TELEMETRY_DISABLED: "1",
   };
 }

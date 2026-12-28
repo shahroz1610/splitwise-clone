@@ -1,5 +1,6 @@
 import "server-only";
 import { connection } from "next/server";
+import { isDate } from "../dates";
 import { type AuthUser, getUser, getViewer, type Viewer } from "./auth";
 import { check } from "./check";
 import { HttpError } from "./errors";
@@ -12,7 +13,7 @@ export function json(data: unknown, status = 200) {
 
 /** Turn anything a handler threw into a JSON error response. */
 export function errorResponse(err: unknown) {
-  if (err instanceof HttpError) return json({ error: err.message }, err.status);
+  if (err instanceof HttpError) return json({ ...err.details, error: err.message }, err.status);
   console.error(err);
   return json({ error: err instanceof Error ? err.message : "Something went wrong." }, 500);
 }
@@ -36,16 +37,31 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
+/** Read a body that isn't JSON. Stops as soon as it's more than `max` bytes. */
+export async function readBytes(req: Request, max: number, tooBig: string): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // It was JSON after all.
+  if (req.bodyUsed) return new Uint8Array();
+  if (Number(req.headers.get("content-length")) > max) throw new HttpError(413, tooBig);
+  for await (const chunk of (req.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, tooBig);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 type GroupCtx = { params: Promise<{ groupId: string }> };
 
 /** Wrap a route handler that reads group data: require an active member of the group in the URL. Sends JSON, unless it returns a Response. */
-export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) => Promise<unknown>) {
-  return async (_req: Request, ctx: Ctx) => {
+export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx, req: Request) => Promise<unknown>) {
+  return async (req: Request, ctx: Ctx) => {
     // Always run at request time; never prerender group data at build.
     // Must stay outside the try so the prerender bail-out isn't swallowed.
     await connection();
     try {
-      const result = await handler(await requireMember((await ctx.params).groupId), ctx);
+      const result = await handler(await requireMember((await ctx.params).groupId), ctx, req);
       return result instanceof Response ? result : json(result);
     } catch (err) {
       return errorResponse(err);
@@ -55,15 +71,15 @@ export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) 
 
 /**
  * Wrap a mutating route handler: require an active member of the group in the URL, parse JSON, and map
- * errors to responses. Handlers must take the group and the actor from `viewer`, never from the body.
+ * errors to responses. A body that isn't JSON is left for the handler to read from the request. Handlers must take the group and the actor from `viewer`, never from the body.
  */
-export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: Viewer) => Promise<unknown>) {
+export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, unknown>, ctx: Ctx, viewer: Viewer, req: Request) => Promise<unknown>) {
   return async (req: Request, ctx: Ctx) => {
     try {
       const started = performance.now();
       const viewer = await timed("auth+member", requireMember((await ctx.params).groupId));
       const body = await readBody(req);
-      const result = await timed("handler", handler(body, ctx, viewer));
+      const result = await timed("handler", handler(body, ctx, viewer, req));
       console.log(`[timing] ${req.method} ${new URL(req.url).pathname} total ${(performance.now() - started).toFixed(0)}ms`);
       return json(result ?? { ok: true });
     } catch (err) {
@@ -72,12 +88,12 @@ export function mutation<Ctx extends GroupCtx>(handler: (body: Record<string, un
   };
 }
 
-export async function logActivity(groupId: string, actorName: string, entry: { kind: string; message: string; amount_cents?: number | null }) {
+export async function logActivity(groupId: string, actorName: string, entry: { kind: string; message: string; amount_cents?: number; payment_id?: string }) {
   const { error } = await timed(
     "activity insert",
     db()
       .from("activity")
-      .insert({ group_id: groupId, kind: entry.kind, message: entry.message, actor_name: actorName, amount_cents: entry.amount_cents ?? null }),
+      .insert({ ...entry, group_id: groupId, actor_name: actorName }),
   );
   if (error) console.error("activity log failed", error);
 }
@@ -101,9 +117,7 @@ export function cents(v: unknown, field: string): number {
 }
 
 export function date(v: unknown, field: string): string {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) {
-    throw new HttpError(400, `${field} must be a valid date.`);
-  }
+  if (!isDate(v)) throw new HttpError(400, `${field} must be a valid date.`);
   return v;
 }
 

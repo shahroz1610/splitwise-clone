@@ -3,8 +3,10 @@
 import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { signed } from "@/lib/balances";
 import { AuthScreen, CenteredCard } from "./AuthScreen";
 import { Dialogs } from "./Dialogs";
+import { usePushOwner } from "./Notifications";
 import { InstallPrompt } from "./Pwa";
 import { useSignOut } from "./SignOut";
 import { GroupProvider, useGroup } from "./store";
@@ -56,8 +58,26 @@ function useHashTab(): [TabId, (t: TabId) => void] {
   return [tab, select];
 }
 
+/** Opens the expense a notification was about, once the group is there, and takes it out of the address again. */
+function useLinkedExpense() {
+  const { state, setDialog } = useGroup();
+  useEffect(() => {
+    if (!state) return;
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("expense");
+    if (!id) return;
+    url.searchParams.delete("expense");
+    window.history.replaceState(null, "", url);
+    // Someone may have deleted it since. Then the group is as close as it gets.
+    const expense = state.expenses.find((e) => e.id === id);
+    if (expense) setDialog({ kind: "expense-detail", expense });
+  }, [state, setDialog]);
+}
+
 function Shell() {
   const { state, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
+  useLinkedExpense();
+  usePushOwner(state?.viewer.email);
   const [tab, setTab] = useHashTab();
 
   if (blocked === "signed_out") return <AuthScreen />;
@@ -217,7 +237,7 @@ function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }
 function Summary() {
   const { state, me, stats, debts, fmt } = useGroup();
   const s = state!;
-  const total = s.expenses.reduce((a, e) => a + e.amount_cents, 0);
+  const total = s.expenses.reduce((a, e) => a + signed(e, e.amount_cents), 0);
 
   if (me) {
     const net = stats.get(me.id)?.net ?? 0;

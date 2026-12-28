@@ -1,7 +1,15 @@
 import { expect, fillSignIn, INTERCEPT, signInAs, test } from "../support/browser";
-import { createAccount, newGroup, newUser, PASSWORD } from "../support/fixtures";
+import { createAccount, newGroup, newUser, PASSWORD, User } from "../support/fixtures";
+import { readSession, refresh } from "../support/session";
 
 const signOutButton = { name: "Sign out", exact: true };
+
+/** The same account on another device. */
+async function createSession(email: string) {
+  const user = new User("Other", email);
+  await user.signIn();
+  return user;
+}
 
 async function secretHouse() {
   const anna = await newUser("Anna");
@@ -61,8 +69,28 @@ test("the next person to sign in sees nothing of the last one", async ({ page })
   expect(await page.content()).not.toContain("Secret");
 });
 
+test("on all devices, from Settings", async ({ page }) => {
+  const { anna, group } = await secretHouse();
+  await signInAs(page, anna);
+  const other = await createSession(anna.email);
+  await page.goto(`/groups/${group.id}#settings`);
+  await page.getByRole("button", { name: "Sign out on all devices" }).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  expect((await refresh(readSession(other).data)).status).toBe(400);
+});
+
 test.describe("without a connection", () => {
   test.use(INTERCEPT);
+
+  test("one that leaves the session open on the server says so on the sign-in screen", async ({ page }) => {
+    const { anna, group } = await secretHouse();
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}#settings`);
+    await page.route("**/auth/signout", async (route) => route.fulfill({ response: await route.fetch(), json: { ok: false, warning: "Not quite signed out." } }));
+    await page.getByRole("button", { name: "Sign out on all devices" }).click();
+    await expect(page.getByText("Not quite signed out.")).toBeVisible();
+    await expect(page.getByLabel("Email")).toBeVisible();
+  });
 
   test("a sign-out that fails says so", async ({ page }) => {
     const { anna, group } = await secretHouse();

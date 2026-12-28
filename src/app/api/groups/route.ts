@@ -1,9 +1,11 @@
 import { connection } from "next/server";
 import { pickColor } from "@/lib/categories";
 import { CURRENCIES } from "@/lib/money";
-import { passcodeMatches, publicAccount } from "@/lib/server/auth";
+import { publicAccount } from "@/lib/server/auth";
 import { check, errorResponse, HttpError, json, readBody, requireUser, str } from "@/lib/server/http";
 import { timed } from "@/lib/server/http-timing";
+import { createDueExpenses } from "@/lib/server/schedule";
+import { secretMatches } from "@/lib/server/secrets";
 import { db } from "@/lib/server/supabase";
 import type { GroupList, GroupSummary } from "@/lib/types";
 
@@ -13,10 +15,18 @@ export async function GET() {
   await connection();
   try {
     const user = await requireUser();
-    const groups = (check(await timed("my_groups rpc", db().rpc("my_groups", { p_auth_user_id: user.id }))) ?? []) as GroupSummary[];
+    const load = async () => check(await timed("my_groups rpc", db().rpc("my_groups", { p_auth_user_id: user.id }))) as (GroupSummary & { has_due: boolean })[];
+    let groups = await load();
+    // Repeating expenses first, so that they count.
+    const due = groups.filter((g) => g.has_due);
+    if (due.length) {
+      const done = await Promise.allSettled(due.map((g) => createDueExpenses(g.id)));
+      for (const d of done) if (d.status === "rejected") console.error("creating repeating expenses failed", d.reason);
+      groups = await load();
+    }
     const list: GroupList = {
       viewer: publicAccount(user),
-      groups: groups.map((g) => ({ ...g, member_count: Number(g.member_count), net_cents: Number(g.net_cents) })),
+      groups: groups.map(({ has_due, ...g }) => ({ ...g, member_count: Number(g.member_count), net_cents: Number(g.net_cents) })),
       create: groups.length ? "open" : process.env.GROUP_PASSCODE ? "passcode" : "disabled",
     };
     return json(list);
@@ -36,7 +46,7 @@ export async function POST(req: Request) {
     const active = check(await db().from("members").select("id").eq("auth_user_id", user.id).eq("archived", false).limit(1)) ?? [];
     if (active.length === 0) {
       if (!process.env.GROUP_PASSCODE) throw new HttpError(403, "Creating groups is switched off: GROUP_PASSCODE isn't configured on the server.");
-      if (typeof body.passcode !== "string" || !passcodeMatches(body.passcode)) {
+      if (typeof body.passcode !== "string" || !secretMatches(body.passcode, process.env.GROUP_PASSCODE)) {
         // Slow down brute-force guessing a little.
         await new Promise((r) => setTimeout(r, 600));
         throw new HttpError(403, "That passcode isn't right.");

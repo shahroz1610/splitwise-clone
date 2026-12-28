@@ -1,4 +1,4 @@
-import type { SplitType } from "./types";
+import type { ExpenseKind, ExpensePayer, SplitType } from "./types";
 
 export type SplitResult = { ok: true; shares: { member_id: string; share_cents: number; input_value: number | null }[] } | { ok: false; error: string };
 
@@ -47,6 +47,25 @@ export function splitRemaining(type: "exact" | "percent", amountCents: number, e
   return { ok: true, left: left / steps, values: new Map(entries.flatMap((e, i) => (weights[i] ? [[e.member_id, (typed[i] + parts[i]) / steps] as const] : []))) };
 }
 
+/** What's wrong when amounts per person don't come to the total, or null if they do. */
+function wrongTotal(sum: number, total: number): string | null {
+  const diff = total - sum;
+  return diff === 0 ? null : `Amounts add up to ${(sum / 100).toFixed(2)}, ${(Math.abs(diff) / 100).toFixed(2)} ${diff > 0 ? "short of" : "over"} the total.`;
+}
+
+/** What's wrong with who paid for an expense, or received an income, or null if nothing is. */
+export function payersError(kind: ExpenseKind, amountCents: number, payers: ExpensePayer[]): string | null {
+  const didWhat = kind === "income" ? "received it" : "paid";
+  if (payers.length === 0) return `Choose who ${didWhat}.`;
+  if (new Set(payers.map((p) => p.member_id)).size !== payers.length) return `A person appears twice in who ${didWhat}.`;
+  if (!payers.every((p) => Number.isInteger(p.paid_cents) && p.paid_cents > 0)) return `Enter an amount greater than zero for everyone who ${didWhat}.`;
+  const wrong = wrongTotal(
+    payers.reduce((a, p) => a + p.paid_cents, 0),
+    amountCents,
+  );
+  return wrong && `Who ${didWhat}: ${wrong[0].toLowerCase()}${wrong.slice(1)}`;
+}
+
 /** Turn the form's per-person inputs into exact cent shares for an expense. */
 export function computeSplits(amountCents: number, type: SplitType, entries: { member_id: string; value: number }[]): SplitResult {
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
@@ -74,14 +93,11 @@ export function computeSplits(amountCents: number, type: SplitType, entries: { m
     case "exact": {
       const cents = entries.map((e) => Math.round(e.value * 100));
       if (cents.some((c) => c < 0)) return { ok: false, error: "Amounts can't be negative." };
-      const sum = cents.reduce((a, b) => a + b, 0);
-      if (sum !== amountCents) {
-        const diff = amountCents - sum;
-        return {
-          ok: false,
-          error: `Amounts add up to ${(sum / 100).toFixed(2)}, ${(Math.abs(diff) / 100).toFixed(2)} ${diff > 0 ? "short of" : "over"} the total.`,
-        };
-      }
+      const wrong = wrongTotal(
+        cents.reduce((a, b) => a + b, 0),
+        amountCents,
+      );
+      if (wrong) return { ok: false, error: wrong };
       return {
         ok: true,
         shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: cents[i], input_value: cents[i] / 100 })),

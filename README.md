@@ -3,30 +3,54 @@
 Track shared expenses in as many groups as you like: add people, log expenses with four split methods,
 see who owes whom (with **simplify debts**), record settle-up payments, and browse activity and spending charts.
 
-Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
+Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres and Storage).
 
 ## Features
 
 - **Groups** — the home screen lists your groups with your balance in each and an overall total per currency
   (different currencies are never added together). Each group has its own people, currency and settings.
 - **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
-- **Expenses** — description, amount, payer, date, category, notes. Split **equally**, by **exact amounts**,
+- **Expenses** — description, amount, who paid (one person, or several who each paid part), date, category, notes. Split **equally**, by **exact amounts**,
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
   or as a sum like `12.50 + 8 * 2`. Edit and delete. Search and filter by category/person.
+- **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
+  and it's taken off what the group spent.
+- **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** when adding an expense, and it's added every week, every 2 weeks, every
+  month or every year, on the right day where you are. Something from the 31st is on the last day of shorter months. The list above the expenses
+  shows what's next, and is where to change or stop one. That's only ever about the ones still to come: expenses that are already there stay
+  as they are, and can be changed or deleted one by one. If someone in it leaves the group, it's paused and says so until you choose who's in it
+  now; the ones missed meanwhile aren't added later. What's due by now is always added before one is changed or stopped, or someone is removed.
+  If that keeps failing, you can still stop it: it then asks first, and Activity says what's missing.
+- **Comments** — talk about an expense where it is: open it to read and add comments. You can delete your own, for good.
+- **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
+  taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
+  The server takes files of up to 4 MB, 25 megapixels and 8,000 pixels on the longest side, which is more than the app sends.
 - **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
-- **Default split** — choose in Settings how new expenses start out: equally between some people, or by percentages or shares.
+- **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
 - **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
-- **People** — add, rename, delete (if they have no history) or archive (once settled up) members.
+- **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
+  expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
+  On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
+- **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
+  have no notifications for the group, it says so instead.
+- **People** — add, rename, delete (if they have no history, such as a comment or something deleted) or archive (once settled up) members.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
-- **Activity feed** — every change is logged with who made it.
-- **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share.
-- **Export** — every expense and payment as a CSV file, with a column for each person's share. If Excel shows it all in
-  one column, it's set to a region that separates with semicolons: import the file with **Data → From Text/CSV** instead.
-- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, account / sign out.
+- **Activity feed** — every change is logged with who made it. Deleted expenses and payments can be **restored** from here, exactly as they
+  were, except that one from a category removed since goes to General. They're kept indefinitely, so nothing is ever erased by deleting it.
+  The list shows the latest 200 changes; **Deleted items** next to it has everything that can be restored, however old.
+- **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share. Money back is
+  taken off its category and month.
+- **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
+  says how much each: `Anna 30.00 + Ben 20.00`. Money back has the type `Income` and positive amounts: "Paid by" is who received it,
+  and the shares are what each person gets, so take these rows off when adding up. If Excel shows it all in one column, it's set to a region that separates with
+  semicolons: import the file with **Data → From Text/CSV** instead.
+- **Import from Splitwise** — bring in a group's expenses and payments from the spreadsheet Splitwise exports. You see what's in it and say who
+  is who before anything is saved, and importing a newer export later only adds what's new. [How it works](#importing-from-splitwise).
+- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, and signing out, here or on all devices.
 
 ## Access: sign-in, groups and invites
 
@@ -51,16 +75,59 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
   Sessions live in httpOnly cookies (refreshed by `src/proxy.ts`), and all data goes through
   the route handlers in `src/app/api/`, which use the **service role key**. RLS is on with no policies,
   so the anon key can't read or write any table.
+- **Photos are only for the group.** They're in a private Storage bucket that has no policies, so only the server gets at them. It checks that
+  you're an active member each time it sends one, and tells the browser not to keep it. It only takes real JPEG, PNG and WebP files
+  of up to 4 MB, and strips their metadata itself, whatever the browser did.
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
+- **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
+  server only sends to those, because the address comes from the browser. Each belongs to one sign-in and stops when that ends. When someone else signs in
+  where an account was left signed in, that account's are turned off there.
+- **Signing out** is about the device you're on. **Sign out on all devices** in Settings is for a lost phone: it ends every sign-in of the account and
+  all of its notifications, and a new password does the same for the other devices. What a device already has on its screen stays there, and it can
+  still load data for up to an hour, until its access token expires.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
   `save_expense` Postgres function, which also checks that shares add up to the total.
+
+## Importing from Splitwise
+
+On Splitwise's website, open the group and choose **Export as spreadsheet**. Then choose that file here under **Settings → Import from Splitwise**.
+
+**What's in the file.** Splitwise doesn't document it. This is based on exports people have published and on open-source projects that read them: the columns
+`Date, Description, Category, Cost, Currency` in the language of the account, then one for each person, and a "Total balance" row for each
+currency at the end. A person's column says what the row changed for them: what they paid minus their share. A payment is a row in the category
+Payment. Files saved again by Excel, with semicolons, decimal commas or other dates, work too. There can be up to 5,000 rows, 50 people and 2 MB.
+
+**What you get**
+
+- Everyone's balance changes by exactly what the file says, to the cent.
+- The file doesn't say who paid what, only the difference. If one person gets money back, they paid all of it. If several do, they're taken to
+  have shared equally what the others don't owe, and each to have paid their own part and what they get back. That's what happened if the
+  expense was split equally. The preview marks these rows.
+- Nothing is guessed or adjusted. A date like `4/7/2026` or an amount like `1.234` that could mean two things, and rows that don't add up, are listed as problems and left out.
+  A date only counts as clear if others in the file show whether the day or the month comes first.
+- Rows in another currency than the group's are left out, and so are the ones where nobody owes anything, because the file doesn't say who paid them.
+- Categories go to the group's one with the same name or the obvious one, such as Dining out to Food & drink, otherwise to General. Splitwise's own names are only known
+  in English. Comments, notes and photos aren't in the file.
+
+**Importing again.** Each row is remembered by its date, description, cost and what it changed for each name in the file. So the same row is never imported
+twice, even if you match people differently or deleted the expense here in the meantime, and two rows that are exactly alike both count. The description
+of a payment doesn't count, because it's in the language of the account.
+
+If the account's language was changed to one whose word for payments isn't [known here](src/lib/splitwise.ts), payments imported before come back as
+new expenses with the same effect. The preview points them out as rows that may be in the group already: leave them out.
+
+If something is changed on Splitwise after an import, or someone is renamed there, it's a new row. The preview says how many of the rows imported before
+are no longer in the file, and points out new ones that look like something the group already has: the same amount and people, or the same date, amount and
+description. You can leave those out. If you import a changed one, delete the old one here.
 
 ## Setup
 
 1. **Create a Supabase project**, open the SQL editor, and run [`supabase/schema.sql`](supabase/schema.sql).
    (Already have an older version running? See [Upgrading](#upgrading) instead.)
+   This also creates the private bucket `receipts` for photos; don't make it public or add policies to it. A free Supabase project
+   has 1 GB of file storage. Photos are at most about 1.5 MB, so that's enough for around 700 of them, and usually many more.
 2. **Create Google OAuth credentials** — Google Cloud Console → APIs & Services → Credentials →
    _Create OAuth client ID_ (type: Web application). Add this **Authorized redirect URI**:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
@@ -73,7 +140,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres).
    before the group relies on it.
 5. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
    `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to _Redirect URLs_.
-6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in all four values.
+6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app, and the `VAPID_` ones are for
+   [notifications](#notifications), which work in the built app (`bun run build`, then `bun run start`) but not with `bun run dev`.
 7. **Run locally**:
 
    ```bash
@@ -99,7 +167,7 @@ address and keys come from the local Supabase stack each time, and every command
 
 ```bash
 bun install
-bun run db:start     # Postgres, Auth and a test mailbox in Docker, with the migrations applied
+bun run db:start     # Postgres, Auth, Storage and a test mailbox in Docker, with the migrations applied
 bun run db:seed      # demo users and groups; safe to run again
 bun run dev:local    # the app on http://localhost:3000, using the local database
 ```
@@ -111,7 +179,7 @@ bun run dev:local    # the app on http://localhost:3000, using the local databas
 | `carla@example.com` | `splitwisely-local` | Goa trip                         |
 
 These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
-at http://127.0.0.1:54324. `bun run db:reset` deletes everything local and seeds it again; `bun run db:stop` stops Docker and keeps the data.
+at http://127.0.0.1:54324. `bun run db:reset` deletes everything local, stored photos included, and seeds it again; `bun run db:stop` stops Docker and keeps the data.
 
 **Tests**
 
@@ -124,21 +192,40 @@ bun run test:browser                              # phone-sized Chromium, with P
 ```
 
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
-make stays in the local database until `db:reset`. They run the app on port 3100. To run a few of them:
+make stays in the local database until `db:reset`. One of them upgrades a filled database from the single-group version with every migration
+there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, Safari, and the deployed site.
+phone, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Notifications are tested with a stand-in for the push services, so also check on a real
+phone, on Android and on an iPhone from the installed app:
+
+- Turn them on, have someone else add an expense with you, and tap the notification while the app is closed and while it's open: it opens that expense.
+- **Hide details**, and what the lock screen shows then.
+- Tap one while you're halfway through adding an expense: it asks before leaving that.
+- Sign out: the next change doesn't arrive. **Sign out on all devices** on a computer: it doesn't arrive on the phone either.
+- An app that was installed before this version still opens, also without a connection, and can turn them on.
 
 ## Deploy to Vercel
 
 [`vercel.json`](vercel.json) runs the app on Bun and installs packages exactly as `bun.lock` says.
 
 1. Push this folder to a Git repo and import it in Vercel (framework preset: Next.js — no extra config needed).
-2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `GROUP_PASSCODE` under
-   **Project → Settings → Environment Variables**.
+2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GROUP_PASSCODE` and `CRON_SECRET` (make one up with
+   `openssl rand -hex 32`) under **Project → Settings → Environment Variables**. After changing one, deploy again.
 3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
    your group and share its invite link.
+
+<a id="notifications"></a>
+**Notifications** are off until you add three more variables: run `bunx web-push generate-vapid-keys` once, put the two keys in `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to `mailto:` and an address where you can be reached, or your site's `https:` address. Push services see that one, and
+Apple's refuses made-up ones. Keep the keys: with new ones, everyone has to turn notifications on again. Never put the private key in Git.
+
+**About the daily call.** Repeating expenses are created when someone opens the group or the list of groups. For groups nobody opens,
+Vercel calls `/api/cron/daily` once a day, between 5 and 6 in the morning UTC, with `CRON_SECRET` to show that it's Vercel. Without that
+variable every call is refused, and the only difference is that those groups wait until someone opens them. It's a Cron Job in `vercel.json`, which the
+free plan includes and which only runs in production. Vercel is replacing those with Schedules, still in beta when this was written and
+also active in preview deployments. The route works with either. **Project → Settings → Cron Jobs** shows the job and lets you run it.
 
 **About the Bun runtime.** On Vercel it's in beta, and has no automatic source maps (server errors point at built code) or bytecode caching
 (cold starts can be slower). To go back to Node, remove `bunVersion` and `buildCommand` from `vercel.json`, and `--bun` from the scripts in `package.json`.
@@ -153,11 +240,35 @@ When you update `packageManager` in `package.json`, update both commands too.
 ### From a version with multiple groups
 
 Take a backup (step 3 below), run the migrations you haven't run yet in the SQL editor, one file at a time and in this order, and
-then deploy the new version. It needs them; the version you have running keeps working after them, so there's no rush in between.
+then deploy the new version straight away: it needs them, and from 007 on the version you have running can't show or save anything.
 
 1. [`005_custom_categories.sql`](supabase/migrations/005_custom_categories.sql) — categories per group. Every group gets the 11 there
    were. An expense with any other category, which the app has always shown as General, is moved to General.
 2. [`006_default_split.sql`](supabase/migrations/006_default_split.sql) — a default split per group.
+3. [`007_multiple_payers.sql`](supabase/migrations/007_multiple_payers.sql) — several people can pay one expense. Balances stay the same.
+4. [`008_income.sql`](supabase/migrations/008_income.sql) — money back.
+5. [`009_restore_deleted.sql`](supabase/migrations/009_restore_deleted.sql) — restoring deleted expenses and payments. What was
+   deleted before this can't be restored.
+6. [`010_comments.sql`](supabase/migrations/010_comments.sql) — comments on expenses.
+7. [`011_receipt_photos.sql`](supabase/migrations/011_receipt_photos.sql) — photos of receipts, and the private bucket `receipts` for them.
+   If you already have a bucket with that name, this fails without changing anything.
+8. [`012_recurring_expenses.sql`](supabase/migrations/012_recurring_expenses.sql) — repeating expenses. Add `CRON_SECRET` in Vercel before you
+   deploy, see [Deploy to Vercel](#deploy-to-vercel).
+9. [`013_splitwise_import.sql`](supabase/migrations/013_splitwise_import.sql) — importing from Splitwise.
+10. [`014_push_notifications.sql`](supabase/migrations/014_push_notifications.sql) — notifications and reminders. They stay off until you add the
+    `VAPID_` variables, see [Notifications](#notifications).
+
+**Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
+
+```sql
+select has_table_privilege('postgres', 'auth.sessions', 'SELECT');
+select rolbypassrls from pg_roles where rolname = 'postgres';
+```
+
+Both have to be `true`, as they are on the local stack. If one isn't, 014 still runs, but its function `is_live_session` can't see any sign-ins. Then notifications can't be
+turned on or sent, so leave out the `VAPID_` variables, and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
+
+A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
 ### From the single-group version
 
@@ -221,9 +332,16 @@ supabase/migrations/         the same, step by step, for existing installs
 src/lib/splits.ts            split maths (largest-remainder rounding)
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
+src/lib/names.ts             lists of names
+src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts
 src/lib/calculator.ts        sums typed into amount fields
 src/lib/csv.ts               the exported spreadsheet
+src/lib/schedules.ts         how often expenses can repeat (when exactly is up to `occurrence_date` in the database)
+src/lib/splitwise.ts         reads Splitwise's spreadsheet
+src/lib/browser-push.ts      turns notifications on and off in the browser
+src/lib/scale-photo.ts       makes photos smaller in the browser
+src/lib/image-file.ts        checks photos on the server and strips their metadata
 src/lib/*.test.ts            unit tests (bun test)
 scripts/                     local database: start, reset, seed, and the check that keeps them off hosted projects
 e2e/                         API, database and browser tests, and the script that runs them
@@ -234,7 +352,10 @@ src/app/page.tsx             my groups
 src/app/groups/[groupId]/    one group
 src/app/join/[code]/         invite links
 src/app/api/groups/          list and create groups
-src/app/api/groups/[groupId] state, expenses, payments, members, categories, settings, invite, export (active members only)
+src/app/api/groups/[groupId] state, expenses (with their comments and photos), schedules, payments, members, categories, activity, settings, invite, export, import, notifications, reminders (active members only)
+src/app/api/cron/daily/      the daily call from Vercel
+src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join
+public/sw.js                 service worker: offline page, and showing notifications
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

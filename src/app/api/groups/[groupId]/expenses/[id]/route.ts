@@ -1,4 +1,5 @@
-import { deleteExpense, saveExpense } from "@/lib/server/expense";
+import { deleteExpense } from "@/lib/server/deleted";
+import { saveExpense } from "@/lib/server/expense";
 import { mutation } from "@/lib/server/http";
 
 type Ctx = RouteContext<"/api/groups/[groupId]/expenses/[id]">;
