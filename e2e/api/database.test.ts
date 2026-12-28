@@ -27,6 +27,7 @@ const TABLES = [
   "reminders",
   "push_subscriptions",
   "scans",
+  "upi_ids",
   "activity",
 ];
 const ROLES = ["anon", "authenticated"];
@@ -451,10 +452,12 @@ describe("only the server's role gets in", () => {
       "lock_pickers_first",
       "make_pick_link",
       "member_net",
+      "member_upi_id",
       "members_with_history",
       "missing_occurrences",
       "my_groups",
       "next_occurrence",
+      "note_link",
       "occurrence_date",
       "open_pick_link",
       "part_room",
@@ -473,6 +476,7 @@ describe("only the server's role gets in", () => {
       "save_picks",
       "save_push_subscription",
       "save_schedule",
+      "save_upi_id",
       "schedule_is_due",
       "schedule_problem",
       "set_archived",

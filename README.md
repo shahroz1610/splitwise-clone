@@ -44,9 +44,12 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
-- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted.
+- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted. If someone else changes what's owed while you're
+  paying, the form says so and keeps the amount, because that's what you paid. It also says if the same payment was recorded meanwhile.
 - **Pay off specific expenses** — tick what a payment is for, or tap **Settle this** in an expense's details. The expense then shows who has marked it as paid, and how much is
   still open. It's optional, and never changes a balance. [How it works](#paying-off-specific-expenses).
+- **Pay with UPI** — in groups in Indian rupees, add your own UPI ID under **Settings** if you like. Whoever settles up with you then sees it, with a button to copy it and a QR code
+  with the amount filled in. The app doesn't handle the money: they pay in their own UPI app and record the payment here. [How it works](#paying-with-upi).
 - **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
   expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
@@ -109,6 +112,10 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - Every query filters by the group in the URL, and the database itself refuses payers, splits and payments that name
   someone from another group.
 - Activity is attributed to the signed-in member on the server; the client can't spoof it.
+- **Only you can set, change or remove your UPI ID**, and setting it takes a sign-in that hasn't ended. A page that still shows another account, because someone else signed in in
+  another tab, can't change it. Nobody can add one for someone else, not even for a person without an account, because
+  that's where the money would go. The server only gives it to active members of a group in Indian rupees that you're active in, and the app only asks for it when they're about to pay you.
+  It isn't in exports, activity, notifications, invites or links for picking. Someone who has seen it may of course have written it down.
 - **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
   server only sends to those, because the address comes from the browser. Each belongs to one sign-in and stops when that ends. When someone else signs in
   where an account was left signed in, that account's are turned off there.
@@ -133,6 +140,23 @@ A payment can say which expenses it's for, and how much of it goes to each. That
 - **When something changes afterwards**, a payment never covers more than what's owed, or more than it is. If an expense gets smaller or is paid by someone else, what payments cover is lowered, the
   newest payment first, and Activity says so. The same goes for a payment that's lowered without saying what it's for, and for something restored after others took its place. A payment between other people
   starts without any. If someone takes expenses off a payment, Activity names them, or from three on the first one and how many others. What was for a deleted expense, or by a deleted payment, doesn't count until that's restored.
+
+## Paying with UPI
+
+This is only there in a group in Indian rupees, for a new payment that you make yourself, to someone who has added their UPI ID.
+
+- **Copy the ID and enter it in your UPI app**, or **scan the QR code** if you have the app open on another screen. These work for any amount your bank allows.
+- **On one phone** you can save the QR code and choose the picture in the UPI app. Between people, UPI apps only take up to ₹2,000 that way, so above that it isn't offered.
+- **The payment link comes last, because it often doesn't work.** NPCI, which runs UPI, has told apps since April 2024 to refuse payments between people that start from a link
+  (its circulars OC-76A and OC-76C). An app may open with everything filled in and then decline. On an iPhone with several UPI apps, the phone decides which one opens. If there's none, nothing happens.
+- **Check the name your UPI app shows** before you pay. It comes from the bank, and the one here is only what the group calls that person. If an ID was added or changed in the last 7 days,
+  the form says so: someone who got into an account could have put in their own. It also does if an account claimed that person in the last 7 days, because whoever has the invite link can
+  choose anyone who hasn't joined yet. Joining as someone new doesn't count. The ID is looked up again when you come back to the form, which says so if it was changed or removed.
+- **The app never knows whether you paid**, so it records nothing by itself. What you filled in is kept on the device while you're in the other app, for a day at most, even if the phone drops the page or
+  your sign-in ends. It opens again for the same account only. Closing the form, recording a payment to that person or signing out deletes it. If the same payment is recorded meanwhile, by
+  the other person for example, the form says so before you record it again.
+
+The amount, name and note in the code are what's in the form. Signs other than letters, digits, dots and hyphens are left out of the name and note, because some apps refuse them.
 
 ## Importing from Splitwise
 
@@ -222,7 +246,7 @@ bun run dev:local    # the app on http://localhost:3000, using the local databas
 | `ben@example.com`   | `splitwisely-local` | Flat 12                          |
 | `carla@example.com` | `splitwisely-local` | Goa trip                         |
 
-These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
+Carla has a made-up UPI ID, to see how Anna would pay her in Goa trip. These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
 at http://127.0.0.1:54324. `bun run db:reset` deletes everything local, stored photos included, and seeds it again; `bun run db:stop` stops Docker and keeps the data.
 
 **Tests**
@@ -242,7 +266,7 @@ there is, and compares it with a new install; it works in databases of its own a
 with the logs of the last five runs that failed.
 
 Check these by hand, because nothing automated covers them: signing in with Google (needs a real Google project), installing the app on a
-phone, sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
+phone, paying with real UPI apps (the link, scanning the code, and choosing a saved picture), sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
 receipts are read isn't: use `bun run try-scan`. Notifications are tested with a stand-in for the push services, so also check on a real
 phone, on Android and on an iPhone from the installed app:
 
@@ -318,6 +342,7 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 13. [`017_receipt_scans.sql`](supabase/migrations/017_receipt_scans.sql) — the limits for scanning receipts. The version before this keeps working on it. Scanning stays off
     until you add `OPENROUTER_API_KEY`, see [Scanning receipts](#scanning-receipts).
 14. [`018_payment_parts.sql`](supabase/migrations/018_payment_parts.sql) — what payments are for. The version before this keeps working on it.
+15. [`019_upi_ids.sql`](supabase/migrations/019_upi_ids.sql) — UPI IDs, and when an account claimed someone. The version before this keeps working on it.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -327,7 +352,7 @@ select rolbypassrls from pg_roles where rolname = 'postgres';
 ```
 
 Both have to be `true`, as they are on the local stack. If one isn't, 014 still runs, but its function `is_live_session` can't see any sign-ins. Then notifications can't be
-turned on or sent, so leave out the `VAPID_` variables, and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
+turned on or sent, so leave out the `VAPID_` variables, nobody can save a UPI ID (removing one works), and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
@@ -397,6 +422,9 @@ src/lib/text.ts              cleans up what people type before it's saved
 src/lib/default-split.ts     how new expenses start out
 src/lib/balances.ts          net balances, pairwise debts, simplify debts, totals per currency
 src/lib/payback.ts           what payments are for, and what's still open on an expense
+src/lib/upi.ts               what a UPI ID looks like, and the payment link
+src/lib/qr.ts                QR codes, made in the browser with the package `uqr`
+src/lib/payment-draft.ts     keeps a payment that's being made in another app
 src/lib/names.ts             lists of names
 src/lib/insights.ts          what the charts show
 src/lib/money.ts             parsing and formatting amounts

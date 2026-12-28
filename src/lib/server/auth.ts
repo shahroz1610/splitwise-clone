@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Account, DefaultSplit, Member, Settings } from "../types";
@@ -65,6 +66,9 @@ export async function isLiveSession({ id, session_id }: AuthUser): Promise<boole
 export function publicAccount({ email, name, avatar_url }: AuthUser): Account {
   return { email, name, avatar_url };
 }
+
+/** Tells accounts apart in the browser without giving it an id. */
+export const accountKey = ({ id }: AuthUser) => createHash("sha256").update(`account ${id}`).digest("base64url").slice(0, 22);
 
 export interface GroupContext {
   id: string;

@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, Fragment, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { coveredBy, debtsOn, type ExpenseDebt, stillOwed } from "@/lib/payback";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
 import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
@@ -14,6 +15,8 @@ export interface SettlePrefill {
   amount?: number;
   /** An expense it's for. Then the amount is what's open on that. */
   expense?: string;
+  /** What was filled in before the page was loaded again. */
+  draft?: PaymentDraft;
 }
 
 /** Which picks a form was filled in from, and for which version of the expense. */
@@ -73,12 +76,16 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const changeDialog = useCallback((id: number, dialog: Dialog) => setOpened((o) => (o.dialog && o.dialogId === id ? { ...o, dialog } : o)), []);
 
   const start = useLatest();
+  const account = useRef<string>(undefined);
 
   const reload = useCallback(async (): Promise<GroupState | null> => {
     const isLatest = start();
     try {
       const next = await request<GroupState>("GET", `/api/groups/${groupId}/state`);
       if (!isLatest()) return null;
+      // Someone else signed in, in another tab. Nothing that was open here is theirs.
+      if (account.current !== undefined && account.current !== next.viewer.email) setDialog(null);
+      account.current = next.viewer.email;
       setState(next);
       setBlocked(null);
       setLoadError(null);
@@ -157,7 +164,12 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     };
   }, [groupId, state, blocked, loadError, reload, api, dialog, dialogId, setDialog, changeDialog]);
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  // The key makes everything start afresh for another account, so that nothing on the page is from one and saved for the other.
+  return (
+    <Ctx.Provider value={value}>
+      <Fragment key={state?.viewer.email}>{children}</Fragment>
+    </Ctx.Provider>
+  );
 }
 
 export function useGroup(): Store {

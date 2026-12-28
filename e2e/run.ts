@@ -40,7 +40,7 @@ async function checkSchema(stack: LocalStack) {
   const ask = (path: string, method = "GET") =>
     fetch(`${stack.apiUrl}/rest/v1/${path}`, { method, headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` } }).catch(() => null);
   // The table that came last, and the one with the scans.
-  if (!(await ask("payment_parts?limit=1"))?.ok || !(await ask("scans?count=gt.0", "DELETE"))?.ok)
+  if (!(await ask("upi_ids?limit=1"))?.ok || !(await ask("scans?count=gt.0", "DELETE"))?.ok)
     throw new SetupError(
       "The local database isn't ready or doesn't have the current schema. Try `bun run db:stop`, `bun run db:start`, then `bun run db:reset` (this deletes local data).",
     );

@@ -14,7 +14,8 @@ export const PASSWORD = "splitwisely-local";
 export const USERS = [
   { name: "Anna", email: "anna@example.com" },
   { name: "Ben", email: "ben@example.com" },
-  { name: "Carla", email: "carla@example.com" },
+  // Made up, like everything here: there's no such bank. For trying out how Anna pays her with UPI.
+  { name: "Carla", email: "carla@example.com", upiId: "carla@examplebank" },
 ];
 
 interface SeedGroup {
@@ -150,6 +151,9 @@ export async function seed(stack: LocalStack): Promise<string[]> {
     }
     const accounts: { id: string; email: string }[] = await sql`select id, email from auth.users where email in ${sql(USERS.map((u) => u.email))}`;
     const accountId = new Map(accounts.map((a) => [a.email, a.id]));
+    for (const { email, upiId } of USERS) {
+      if (upiId && added.includes(email)) await sql`insert into upi_ids (user_id, upi_id) values (${accountId.get(email)!}, ${upiId})`;
+    }
 
     for (const group of GROUPS) {
       // All or nothing, so an interrupted run can simply be repeated.

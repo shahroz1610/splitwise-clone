@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { dropOldDrafts } from "@/lib/payment-draft";
 import { InstallPrompt } from "./Pwa";
 import { Button, Card, cx, ErrorText, Field, Input } from "./ui";
 
 /** Sign-in for whichever page is open. That page (an invite, say) loads again once signed in. */
 export function AuthScreen({ subtitle }: { subtitle?: string }) {
+  // Newer ones stay, for whoever's sign-in ended while they were paying. They only open again for the same account.
+  useEffect(dropOldDrafts, []);
   return (
     <BrandPage subtitle={subtitle}>
       <SignIn />
