@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SQL } from "bun";
 import { ROOT } from "../../scripts/local-stack";
 import { sql } from "../support/database";
 import { withEmptyProjects } from "../support/throwaway";
+
+// Dropping a database waits for the disk, which can take longer than all of the migrations.
+setDefaultTimeout(120_000);
 
 const MIGRATIONS = join(ROOT, "supabase/migrations");
 const files = readdirSync(MIGRATIONS)
