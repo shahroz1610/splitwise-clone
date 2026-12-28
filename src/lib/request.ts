@@ -13,7 +13,11 @@ export class ApiError extends Error {
 
 /** There was no answer: no connection, one that broke off, or it took too long. What was sent may have arrived all the same. */
 export class NoAnswer extends Error {
-  constructor(message = "There's no connection. Try again once you're online.") {
+  constructor(
+    message = "There's no connection. Try again once you're online.",
+    /** Whether a change may have been saved all the same. */
+    readonly isUnsure = false,
+  ) {
     super(message);
   }
 }
@@ -62,7 +66,7 @@ async function send<T>(method: string, path: string, body: RequestBody | undefin
   const maybe = navigator.onLine !== false && { PUT: "saved", PATCH: "saved", DELETE: "done" }[method];
   const noAnswer = (err: unknown) => {
     if (signal?.aborted && signal.reason?.name !== "TimeoutError") return err;
-    return new NoAnswer(maybe ? `There was no answer, so this may be ${maybe} or not. Try again once you're online.` : undefined);
+    return maybe ? new NoAnswer(`There was no answer, so this may be ${maybe} or not. Try again once you're online.`, true) : new NoAnswer();
   };
   const res = await fetch(path, {
     method,

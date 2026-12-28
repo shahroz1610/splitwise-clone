@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { openTab, signInAs } from "../support/browser";
+import { openTab, signInAs, twoFrames } from "../support/browser";
 import { expect, test, untilKept } from "../support/connection";
 import { expense, newGroup, newUser, payment, schedule } from "../support/fixtures";
 
@@ -185,6 +185,41 @@ test("the default split that's on the card can be cleared, also if someone else 
   await card(page).getByRole("button", { name: "Clear" }).click();
   await expect(card(page).getByText("Equally between everyone")).toBeVisible();
   expect((await group.state()).default_split).toBeNull();
+});
+
+test("what was said about a default split goes once it isn't true any more, or it was cancelled", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  const theirs = (value: number) => ben.must("PATCH", group.path("/settings"), percent(Anna, Ben, value));
+  await page.goto(`/groups/${group.id}#settings`);
+  await setSplit(page, "Set a default", 60);
+  await theirs(20);
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  const again = card(page).getByText("Clear it again to do that anyway.");
+  await expect(again).toBeVisible();
+  // Loading the same once more doesn't take it away.
+  const loaded = page.waitForResponse((r) => r.url().endsWith("/state"));
+  await focus(page);
+  await (await loaded).finished();
+  await twoFrames(page);
+  await expect(again).toBeVisible();
+  await theirs(30);
+  await focus(page);
+  await expect(card(page).getByText("Anna 30%, Ben 70%", { exact: true })).toBeVisible();
+  await expect(again).toHaveCount(0);
+
+  await card(page).getByRole("button", { name: "Change" }).click();
+  await theirs(40);
+  await card(page).getByRole("button", { name: "Save default" }).click();
+  await expect(card(page).getByText("Now it's Anna 40%, Ben 60%. Save again")).toBeVisible();
+  await card(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(card(page).getByText("Anna 40%, Ben 60%", { exact: true })).toBeVisible();
+  await expect(card(page).getByText("Save again")).toHaveCount(0);
+
+  // Someone else did the same, which isn't on the card yet.
+  await ben.must("PATCH", group.path("/settings"), { default_split: null });
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  await expect(card(page).getByText("Equally between everyone", { exact: true })).toBeVisible();
+  await expect(card(page).getByText("Now it's")).toHaveCount(0);
 });
 
 test("a default split that was first shown from a copy is changed and cleared from what's new", async ({ page, connection, context }) => {

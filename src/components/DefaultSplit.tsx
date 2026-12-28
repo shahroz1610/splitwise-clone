@@ -15,11 +15,14 @@ export function DefaultSplitCard() {
   const [editing, setEditing] = useState(false);
   /** The one that's being replaced: as it was when they started to change it, or as the server said it is by now. And what the card showed then. */
   const [seen, setSeen] = useState({ split: current, shown: current });
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ message: string; isRefusal: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const changeButton = useRef<HTMLButtonElement>(null);
   /** The editor, or the buttons while it's closed. */
   const controls = useRef<HTMLElement>(null);
+  /** What the server said it is by now isn't what's on the card, because it was changed once more. Then there's nothing to "clear again". */
+  const isOver = !editing && failed?.isRefusal && seen.shown !== current && JSON.stringify(seen.split) !== JSON.stringify(current);
+  const error = failed && !isOver ? failed.message : null;
   const usable = usableDefault(current, activeMembers);
   // Someone without any history can be deleted altogether, and then has no name any more.
   const gone = current?.entries.filter((e) => !activeMembers.some((m) => m.id === e.member_id)).map((e) => member(e.member_id)?.name ?? "someone");
@@ -34,16 +37,17 @@ export function DefaultSplitCard() {
   async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null, replaces: DefaultSplit | null) {
     const used = controls.current;
     setBusy(true);
-    setError(null);
+    setFailed(null);
     try {
       await api("PATCH", "/settings", { default_split: split, seen: replaces });
       close(used);
     } catch (err) {
-      if (err instanceof ApiError && err.details.code === "changed_since") {
+      const isRefusal = err instanceof ApiError && err.details.code === "changed_since";
+      if (isRefusal) {
         setSeen({ split: err.details.seen as DefaultSplit | null, shown: current });
         await reload();
       }
-      setError(err instanceof Error ? err.message : "Could not save.");
+      setFailed({ message: err instanceof Error ? err.message : "Could not save.", isRefusal });
     } finally {
       setBusy(false);
     }
@@ -63,7 +67,16 @@ export function DefaultSplitCard() {
         </ErrorText>
       )}
       {editing ? (
-        <Editor ref={controls} busy={busy} error={error} onSave={(split) => save(split, seen.split)} onCancel={() => close()} />
+        <Editor
+          ref={controls}
+          busy={busy}
+          error={error}
+          onSave={(split) => save(split, seen.split)}
+          onCancel={() => {
+            setFailed(null);
+            close();
+          }}
+        />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
@@ -72,7 +85,7 @@ export function DefaultSplitCard() {
               ref={changeButton}
               size="sm"
               onClick={() => {
-                setError(null);
+                setFailed(null);
                 setSeen({ split: current, shown: current });
                 setEditing(true);
               }}

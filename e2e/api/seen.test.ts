@@ -120,5 +120,9 @@ test("a default split isn't replaced by someone who saw another one", async () =
   expect((await group.state()).default_split).toEqual(split(60) as never);
   expect((await set(anna, split(70), refused.data.seen)).status).toBe(200);
   expect((await set(ben, null, split(70))).status).toBe(200);
-  expect((await set(ben, null, split(70))).data.error).toContain("Now it's equally between everyone.");
+  // Clearing it once more is fine, whatever they saw, and does nothing.
+  const before = await groupRows(group.id);
+  expect((await set(anna, null, split(60))).status).toBe(200);
+  expect(await groupRows(group.id)).toEqual(before);
+  expect((await set(ben, split(50), split(70))).data.error).toContain("Now it's equally between everyone. Save again");
 });

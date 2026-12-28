@@ -23,7 +23,7 @@ import { AmountInput } from "./AmountInput";
 import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
 import { CurrencySelect, draftRate, ExchangeFields, readExchange } from "./Exchange";
 import { draftPayers, PayersEditor } from "./PayersEditor";
-import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
+import { AddPhotos, PendingPhotos, uploadPhotos } from "./Photos";
 import { ScanPhotos } from "./ScanPhotos";
 import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry, withType } from "./SplitEditor";
 import { type PicksUsed, personName, useGroup, usePeople } from "./store";
@@ -380,11 +380,11 @@ export function ExpenseForm({
 
   async function addPhotos(id: string) {
     if (photos.length) setSending("photos");
-    const { failed, reason } = await uploadPhotos(api, id, photos);
+    const { failed, error } = await uploadPhotos(api, id, photos);
     if (!failed.length) return onClose();
     setPhotos(failed);
     setSavedId(id);
-    setError(uploadError(failed, reason));
+    setError(error);
   }
 
   async function retry(id: string) {
