@@ -573,7 +573,14 @@ describe("using the picks", () => {
     const now = used((await link())!);
     expect([reply.status, reply.data]).toEqual([
       409,
-      { code: "picks_changed", picks_version: now.version, updated_at: now.updated_at, error: expect.stringContaining("Someone changed this expense since you opened it.") },
+      {
+        code: "picks_changed",
+        picks_version: now.version,
+        updated_at: now.updated_at,
+        error: expect.stringMatching(
+          /^This expense was changed since you opened it\. Now it's “Dinner” — €44\.00, the same as here, but other things about it can be different, such as [^.]*the notes\. Save again/,
+        ),
+      },
     ]);
     expect(now.version).toBe(picks.version);
     expect(await groupRows(group.id)).toEqual(before);
@@ -599,6 +606,28 @@ describe("using the picks", () => {
     expect([gone.status, gone.data.picks_version, gone.data.error]).toEqual([409, null, expect.stringContaining("The link was turned off or its picks were used")]);
     await anna.must("DELETE", path);
     expect((await anna.send("PUT", path, { ...all, picks: now })).status).toBe(404);
+  });
+
+  test("says how the expense is now, also if the link is gone or the picks have changed too", async () => {
+    const { anna, group, Anna, Ben, path, pick, link, filled } = await dinner();
+    const all = await filled({ Pasta: [Anna], Pizza: [Anna], Wine: [Anna] });
+    await pick(Ben, ["Pasta"]);
+    const picks = used((await link())!);
+    const changed = "This expense was changed since you opened it. Now it's “Dinner by Ben” — €44.00.";
+    await anna.must("PUT", path, { ...all, description: "Dinner by Ben" });
+    await pick(Ben, ["Wine"]);
+    const both = await anna.send("PUT", path, { ...all, picks });
+    expect([both.status, both.data.error]).toEqual([409, expect.stringContaining(`${changed} Someone changed what they picked since you opened this. Save again`)]);
+    await anna.must("DELETE", `${path}/link`);
+    const before = await groupRows(group.id);
+    const gone = await anna.send("PUT", path, { ...all, picks });
+    expect([gone.status, gone.data.picks_version]).toEqual([409, null]);
+    expect(gone.data.error).toContain(`${changed} The link was turned off or its picks were used since you opened this. Save again`);
+    expect(await groupRows(group.id)).toEqual(before);
+    // And if it's changed once more, that's said again.
+    await anna.must("PUT", path, { ...all, description: "Supper" });
+    const again = await anna.send("PUT", path, { ...all, seen: gone.data.updated_at });
+    expect([again.status, again.data.error]).toEqual([409, expect.stringContaining("Now it's “Supper” — €44.00.")]);
   });
 
   test("twice at once only works once, and picks at the same moment are either in it or refused", async () => {

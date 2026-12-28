@@ -5,7 +5,7 @@ import type { Viewer } from "./auth";
 import { cents, check, date, HttpError, str } from "./http";
 import { paymentTouched, peopleOnPayment } from "./notify";
 import { isUuid } from "./rows";
-import { changedSince, readSeen, unseen } from "./seen";
+import { changedSince, howItIs, readSeen, unseen } from "./seen";
 import { db } from "./supabase";
 
 /** More than anyone ticks, and few enough to always be loaded with the payment. */
@@ -61,7 +61,8 @@ export async function savePayment(id: string | null, body: Record<string, unknow
   const now = unseen<Pick<Payment, "from_member" | "to_member" | "amount_cents">>(result.error);
   if (now) {
     const name = (id: string) => members.get(id)?.name ?? "someone";
-    throw changedSince(`${name(now.from_member)} → ${name(now.to_member)} ${formatMoney(now.amount_cents, settings.currency)}`, now.updated_at);
+    const what = `${name(now.from_member)} → ${name(now.to_member)} ${formatMoney(now.amount_cents, settings.currency)}`;
+    throw changedSince(howItIs(what, `${payer} → ${recipient} ${money}`, "the date, the note or the expenses it's for"), now.updated_at);
   }
   if (result.error?.code === NO_ROOM)
     throw new HttpError(409, "What's open on these expenses has changed in the meantime. Look at what the payment is for now, and save again.", { code: "parts_changed" });

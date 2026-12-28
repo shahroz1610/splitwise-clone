@@ -58,6 +58,9 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("%s", (name) => {
     expect(await groupRows(group.id)).toEqual(before);
     expect((await change(anna, 1200, refused.data.seen)).status).toBe(200);
     expect((await latest()).amount_cents).toBe(1200);
+    // The amount says nothing about what else is different.
+    const same = await change(ben, 1200, updated_at);
+    expect(same).toMatchObject({ status: 409, data: { error: expect.stringMatching(/ €12\.00[^.]*, the same as here, but other things about it can be different, such as /) } });
     // And that one is new to Ben, who saw his own.
     expect((await change(ben, 1, updated_at)).status).toBe(409);
   });

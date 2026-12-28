@@ -321,7 +321,7 @@ export function ExpenseForm({
       await addPhotos(id);
     } catch (err) {
       if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as string);
-      if (err instanceof ApiError && (err.details.code === "currency_changed" || err.details.code === "changed_since")) await reload();
+      if (err instanceof ApiError && ["currency_changed", "changed_since", "picks_changed"].includes(String(err.details.code))) await reload();
       if (err instanceof ApiError && err.details.code === "picks_changed") {
         const { picks_version: version, updated_at } = err.details as { picks_version: string | null; updated_at: string };
         setPicks(version ? { version, updated_at } : null);

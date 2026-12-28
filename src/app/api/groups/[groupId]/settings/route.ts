@@ -28,7 +28,7 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
   const split = (s: DefaultSplit) => describeSplit(s, (id) => group.members.get(id)?.name ?? "someone");
   if (body.default_split !== undefined && body.seen !== undefined && !isDeepStrictEqual(body.seen, group.defaultSplit)) {
     const next = body.default_split === null ? "Clear it again to do that anyway." : undefined;
-    throw changedSince(group.defaultSplit ? split(group.defaultSplit) : "equally between everyone", group.defaultSplit, next);
+    throw changedSince(`Now it's ${group.defaultSplit ? split(group.defaultSplit) : "equally between everyone"}.`, group.defaultSplit, next);
   }
   if (body.default_split === null) {
     update.default_split = null;

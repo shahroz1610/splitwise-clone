@@ -16,7 +16,7 @@ import { timed } from "./http-timing";
 import { expenseSaved, peopleOnExpense } from "./notify";
 import { canBeFrom } from "./rates";
 import { isUuid } from "./rows";
-import { changedSince, readSeen, unseen } from "./seen";
+import { changedSince, howItIs, readSeen, unseen } from "./seen";
 import { loadCategories } from "./state";
 import { db } from "./supabase";
 
@@ -278,15 +278,23 @@ async function save(id: string | null, body: Record<string, unknown>, viewer: Vi
   if (result.error?.code === "RATE1") throw sent ? amountsChanged() : currencyChanged();
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
   const now = unseen<Pick<Expense, "kind" | "description" | "amount_cents">>(result.error);
-  if (now) throw changedSince(describeExpense(now, settings.currency), now.updated_at);
+  type Described = Pick<Expense, "kind" | "description" | "amount_cents">;
+  const how = (now: Described) =>
+    howItIs(describeExpense(now, settings.currency), describeExpense({ kind, description, amount_cents: amount }, settings.currency), "who paid, the split, the date or the notes");
+  if (now) throw changedSince(how(now), now.updated_at);
   const answer = check(result) as string | { id: string } | Added | { picks_version: string | null; updated_at: string };
   if (typeof answer === "object" && "picks_version" in answer) {
-    const why = !answer.picks_version
-      ? "The link was turned off or its picks were used since you opened this."
-      : answer.updated_at !== picks?.updated_at
-        ? "Someone changed this expense since you opened it."
-        : "Someone changed what they picked since you opened this.";
-    throw new HttpError(409, `${why} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
+    const why: string[] = [];
+    if (answer.updated_at !== picks?.updated_at) {
+      // It can be newer than what the answer is about. Then the next try is refused again.
+      const query = db().from("expenses").select("kind, description, amount_cents").eq("group_id", group.id).eq("id", id).is("deleted_at", null);
+      const other = check(await query.maybeSingle()) as Described | null;
+      if (!other) throw new HttpError(404, "Expense not found.");
+      why.push(`This expense was changed since you opened it. ${how(other)}`);
+    }
+    if (!answer.picks_version) why.push("The link was turned off or its picks were used since you opened this.");
+    else if (answer.picks_version !== picks?.version) why.push("Someone changed what they picked since you opened this.");
+    throw new HttpError(409, `${why.join(" ")} Save again to go on with what's here, or close this to start over.`, { code: "picks_changed", ...answer });
   }
   if (typeof answer === "object" && "added" in answer && !answer.added) return answerAgain(answer);
   const saved = typeof answer === "object" ? answer.id : answer;
