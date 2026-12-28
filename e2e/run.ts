@@ -13,8 +13,8 @@ const SERVER_LOG = join(OUTPUT, "server.log");
 /** Where Playwright leaves the traces and screenshots of what failed, see its configuration. */
 const TRACES = join(OUTPUT, "browser");
 const NEXT = join(ROOT, "node_modules/next/dist/bin/next");
-/** Has the app print which pages were asked for, and how it answered. */
-const LOG_PAGES = join(ROOT, "e2e/support/log-pages.ts");
+/** Has the app print what it was asked for, and how it answered. */
+const LOG_REQUESTS = join(ROOT, "e2e/support/log-requests.ts");
 
 /** How many runs that failed to keep something of. The next run would overwrite it. */
 const KEEP_FAILED = 5;
@@ -70,7 +70,7 @@ async function buildApp(env: Record<string, string | undefined>) {
 
 async function startApp(env: Record<string, string | undefined>, port: number, url: string, logFile: string) {
   const log = openSync(logFile, "w");
-  const server = Bun.spawn(["bun", "--bun", "--preload", LOG_PAGES, NEXT, "start", "-p", String(port), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
+  const server = Bun.spawn(["bun", "--bun", "--preload", LOG_REQUESTS, NEXT, "start", "-p", String(port), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
     cwd: ROOT,
     env,
     stdin: "ignore",
