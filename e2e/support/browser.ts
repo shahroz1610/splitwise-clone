@@ -1,19 +1,66 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { type BrowserContext, test as base, expect, type Page } from "@playwright/test";
 import { BASE_URL } from "./app";
 import type { User } from "./fixtures";
+
+/** How long a blank tab gets to answer. With tracing on, Playwright itself waits 3 seconds for it first. */
+const TAB_MS = 6000;
+
+/** Null if it takes longer than that. */
+async function inTime<T>(work: Promise<T>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, TAB_MS, null);
+  });
+  return Promise.race([work.catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A new tab, or null if it doesn't work. Now and then Chrome makes one that never does anything, mostly right after it was started, and a page opened in it
+ * would never load. This only looks at the tab while it's still blank, so it can't hide a page of the app that hangs.
+ */
+async function tryNewTab(context: BrowserContext): Promise<Page | null> {
+  const page = await context.newPage();
+  if (await inTime(page.evaluate(() => true))) return page;
+  const test = base.info();
+  test.setTimeout(test.timeout + 3 * TAB_MS);
+  console.log(`[blank tab] didn't answer: ${test.titlePath.join(" › ")}`);
+  await inTime(page.close());
+  return null;
+}
+
+/** For tests that need another one than their `page`. */
+export async function newTab(context: BrowserContext): Promise<Page> {
+  const page = (await tryNewTab(context)) ?? (await tryNewTab(context));
+  if (!page) throw new Error("The browser doesn't open tabs that work.");
+  return page;
+}
 
 /** Every page starts with the install banner dismissed: Chrome decides for itself when to offer it. */
 export const test = base.extend({
   context: async ({ context, serviceWorkers }, provide) => {
-    // With INTERCEPT, it's on from the start. Turned on while a page is loading, Chrome can lose what's under way, and the page waits for good.
-    if (serviceWorkers === "block")
-      await context.route(
-        () => false,
-        () => {},
-      );
-    await context.addInitScript(() => localStorage.setItem("splitwisely-install-dismissed", "1"));
-    await provide(context);
+    const prepare = async (context: BrowserContext) => {
+      // With INTERCEPT, it's on from the start. Turned on while a page is loading, Chrome can lose what's under way, and the page waits for good.
+      if (serviceWorkers === "block")
+        await context.route(
+          () => false,
+          () => {},
+        );
+      await context.addInitScript(() => localStorage.setItem("splitwisely-install-dismissed", "1"));
+    };
+    await prepare(context);
+    // Already here, because with another browser it's another context as well.
+    if (await tryNewTab(context)) return provide(context);
+    // They get the options of the test and of the configuration, and the trace, like the ones from Playwright.
+    const browser = await context.browser()!.browserType().launch();
+    const other = await browser.newContext();
+    await prepare(other);
+    await newTab(other);
+    await provide(other);
+    await other.close();
+    await browser.close();
   },
+  /** The one that was looked at above. */
+  page: async ({ context }, provide) => provide(context.pages().at(-1)!),
 });
 export { expect };
 

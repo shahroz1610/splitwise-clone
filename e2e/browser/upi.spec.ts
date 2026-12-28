@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { devices, type Page } from "@playwright/test";
-import { expect, fillSignIn, holdNext, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
+import { expect, fillSignIn, holdNext, INTERCEPT, newTab, openTab, signInAs, test, twoFrames } from "../support/browser";
 import { expense, type Group, newGroup, newUser, PASSWORD, payment, type User } from "../support/fixtures";
 import { readQr } from "../support/qr";
 
@@ -553,7 +553,7 @@ test.describe("coming back from the UPI app", () => {
     await expect(upi(page)).toContainText(ID);
     expect(await paymentsOf(anna, group)).toEqual([]);
     // In a new window as well, which is what an installed app may get.
-    const again = await page.context().newPage();
+    const again = await newTab(page.context());
     await again.goto(`/groups/${group.id}`);
     await expect(amount(again)).toHaveValue("200 + 50.50");
     await again.close();
@@ -649,7 +649,7 @@ test.describe("coming back from the UPI app", () => {
     // It loads again when it hears about that. A browser without this, or one that has put the page to sleep, doesn't tell it.
     await page.addInitScript(() => Reflect.deleteProperty(window, "BroadcastChannel"));
     await goAndPay(page);
-    const tab = await page.context().newPage();
+    const tab = await newTab(page.context());
     await tab.goto("/");
     await tab.getByRole("button", { name: "Sign out" }).click();
     await expect(tab.getByLabel("Email")).toBeVisible();
@@ -663,7 +663,7 @@ test.describe("coming back from the UPI app", () => {
   test("nothing of it is left for whoever signs in next in another tab, though the form was still open here", async ({ page }) => {
     const { ben, group } = await goAndPay(page);
     await form(page).getByLabel("Note (optional)").fill("Between you and me");
-    const tab = await page.context().newPage();
+    const tab = await newTab(page.context());
     await tab.goto("/");
     await tab.getByRole("button", { name: "Sign out" }).click();
     await expect(tab.getByLabel("Email")).toBeVisible();
@@ -681,7 +681,7 @@ test.describe("coming back from the UPI app", () => {
     const { anna, ben, group, boat } = await goAndPay(page);
     const other = await newGroup(anna, { name: "Other", currency: "INR", people: ["Ben"] });
     await other.join(ben, "Ben");
-    const tab = await page.context().newPage();
+    const tab = await newTab(page.context());
     await tab.goto(`/groups/${other.id}`);
     await other.addExpense({ paidBy: other.people.Ben, among: [other.people.Anna], cents: 7700 });
     await settle(tab, other);

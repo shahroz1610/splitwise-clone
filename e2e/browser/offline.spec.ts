@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { fillSignIn, openTab, signInAs, stat, twoFrames } from "../support/browser";
+import { fillSignIn, newTab, openTab, signInAs, stat, twoFrames } from "../support/browser";
 import { type Connection, expect, onDevice, test, untilKept } from "../support/connection";
 import { createAccount, type Group, newGroup, newUser, PASSWORD } from "../support/fixtures";
 
@@ -208,7 +208,7 @@ test("closing the app while it's being sent doesn't either", async ({ page, conn
   await reached;
   await page.close();
   connection.happens = () => null;
-  const again = await context.newPage();
+  const again = await newTab(context);
   await again.goto(`/groups/${group.id}`);
   await expect(again.getByRole("main").getByRole("button", { name: /Taxi/ })).toHaveCount(1);
   await expect.poll(async () => (await onDevice(again)).waiting).toEqual([]);
@@ -218,7 +218,7 @@ test("closing the app while it's being sent doesn't either", async ({ page, conn
 test("two windows that come back online together send it once", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   await open(page, group);
-  const other = await context.newPage();
+  const other = await newTab(context);
   await open(other, group);
   await connection.cut(context);
   await add(page, "Taxi");
@@ -270,7 +270,7 @@ test("one that was saved, deleted and corrected is known by its new id before it
   await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
   await page.close();
   connection.happens = () => null;
-  const again = await context.newPage();
+  const again = await newTab(context);
   await again.goto(`/groups/${group.id}`);
   await expect(again.getByRole("main").getByRole("button", { name: /Taxi/ })).toContainText("€12.00");
   await expect.poll(async () => (await onDevice(again)).waiting).toEqual([]);
@@ -445,7 +445,7 @@ test("signing out offline takes everything along, in all windows, after asking a
   await page.goto("/");
   await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
   await open(page, group);
-  const other = await context.newPage();
+  const other = await newTab(context);
   await open(other, group);
   await connection.cut(context);
   await add(page, "Taxi");
@@ -547,7 +547,7 @@ test("signing out keeps what someone else has waiting, and neither asks about it
 test("an answer that comes late, here or in another window, doesn't bring the sign-in back", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   await open(page, group);
-  const other = await context.newPage();
+  const other = await newTab(context);
   await open(other, group);
   const cookies = (await context.cookies()).filter((c) => c.name.startsWith("sb-"));
   expect(cookies.length).toBeGreaterThan(0);
@@ -708,7 +708,7 @@ test("what's waiting is sent soon after, if the device didn't say what that is w
   await connection.restore(context);
   // Not by the page that's open now.
   connection.happens = (method, path) => (isAdding(method, path) ? "breaks" : null);
-  const other = await context.newPage();
+  const other = await newTab(context);
   await other.goto("/sw.js");
   await other.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve) => {
