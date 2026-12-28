@@ -128,6 +128,8 @@ export function ExpenseForm({
   const [since] = useState(keepingSince);
   /** The expense that an earlier try to send this made after all, with something else in it. Saving changes that one. */
   const [madeBefore, setMadeBefore] = useState(waiting?.refused?.saved ?? null);
+  /** Which version of what's being changed was looked at. The server refuses to replace another one, and says which it is then. */
+  const [seen, setSeen] = useState(expense?.updated_at ?? schedule?.updated_at ?? waiting?.refused?.seen);
   const offline = asOf?.why === "offline" && !expense && !schedule;
   const [preparing, setPreparing] = useState(false);
   /** The id of the photo that's being read. */
@@ -285,15 +287,17 @@ export function ExpenseForm({
     setSending("expense");
     try {
       if (repeats) {
+        // Someone else may have moved it.
+        const next = seen === schedule?.updated_at ? schedule : state!.schedules.find((s) => s.id === schedule?.id);
         const input: ScheduleInput = {
           ...payload,
           frequency: repeat,
           // Only if it was changed: the next one of what repeats on the 31st may be on the 28th, and that's not where it goes on from.
-          date: date === schedule?.next_date ? null : date,
+          date: date === next?.next_date ? null : date,
           end_date: endDate || null,
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
-        await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
+        await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input, seen });
         return onClose();
       }
       const input: ExpenseInput = {
@@ -301,14 +305,16 @@ export function ExpenseForm({
         ...(exchange?.rate && { original: { currency, to: own, amount: amountPaid, rate: exchange.rate, rate_date: exchange.rateDate } }),
         expense_date: date,
       };
-      const id = expense ? (await api<{ id: string }>("PUT", `/expenses/${expense.id}`, { ...input, ...(picks && { picks }) })).id : await add(input);
+      const id = expense ? (await api<{ id: string }>("PUT", `/expenses/${expense.id}`, { ...input, seen, ...(picks && { picks }) })).id : await add(input);
       if (id === null) return onClose();
       await addPhotos(id);
     } catch (err) {
-      if (err instanceof ApiError && err.details.code === "currency_changed") await reload();
+      if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as string);
+      if (err instanceof ApiError && (err.details.code === "currency_changed" || err.details.code === "changed_since")) await reload();
       if (err instanceof ApiError && err.details.code === "picks_changed") {
         const { picks_version: version, updated_at } = err.details as { picks_version: string | null; updated_at: string };
         setPicks(version ? { version, updated_at } : null);
+        setSeen(updated_at);
       }
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
@@ -322,7 +328,7 @@ export function ExpenseForm({
     const tried = navigator.onLine || Boolean(waiting?.tried);
     try {
       const { id } = madeBefore
-        ? await api<{ id: string }>("PUT", `/expenses/${madeBefore}`, { ...input })
+        ? await api<{ id: string }>("PUT", `/expenses/${madeBefore}`, { ...input, seen })
         : await api<{ id: string }>("POST", "/expenses", sentAs({ id: sentId, account, currency: own, waited: false, input }), timeLimit(20_000));
       if (waiting) await dropWaiting(waiting.id);
       return id;
@@ -330,6 +336,7 @@ export function ExpenseForm({
       if (err instanceof ApiError && err.details.code === "already_added") {
         const saved = err.details.id as string | null;
         setMadeBefore(saved);
+        setSeen(err.details.seen as string);
         if (!saved) setSentId(newId());
         throw new Error(`${err.message} Save again to ${saved ? "change that one to what's here" : "add this as a new one"}.`);
       }

@@ -478,6 +478,7 @@ describe("only the server's role gets in", () => {
       "remove_pick_link",
       "remove_receipt_photo",
       "require_created",
+      "require_seen",
       "save_expense",
       "save_payment",
       "save_picked_expense",

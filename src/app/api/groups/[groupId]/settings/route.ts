@@ -1,8 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { describeSplit } from "@/lib/default-split";
 import { CURRENCIES } from "@/lib/money";
 import { readDefaultSplit } from "@/lib/server/default-split";
 import { check, HttpError, logActivity, mutation, str } from "@/lib/server/http";
+import { changedSince } from "@/lib/server/seen";
 import { db } from "@/lib/server/supabase";
+import type { DefaultSplit } from "@/lib/types";
 
 export const PATCH = mutation(async (body, _ctx, { group, member }) => {
   const update: Record<string, unknown> = {};
@@ -22,13 +25,16 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
     update.simplify_debts = body.simplify_debts;
     changes.push(`turned ${body.simplify_debts ? "on" : "off"} simplify debts`);
   }
+  const split = (s: DefaultSplit) => describeSplit(s, (id) => group.members.get(id)?.name ?? "someone");
+  if (body.default_split !== undefined && body.seen !== undefined && !isDeepStrictEqual(body.seen, group.defaultSplit))
+    throw changedSince(group.defaultSplit ? split(group.defaultSplit) : "equally between everyone", group.defaultSplit);
   if (body.default_split === null) {
     update.default_split = null;
     changes.push("cleared the default split");
   } else if (body.default_split !== undefined) {
-    const split = readDefaultSplit(body.default_split, group.members);
-    update.default_split = split;
-    changes.push(`set the default split to ${describeSplit(split, (id) => group.members.get(id)!.name)}`);
+    const usual = readDefaultSplit(body.default_split, group.members);
+    update.default_split = usual;
+    changes.push(`set the default split to ${split(usual)}`);
   }
   if (changes.length === 0) return { ok: true };
 

@@ -16,6 +16,7 @@ import { timed } from "./http-timing";
 import { expenseSaved, peopleOnExpense } from "./notify";
 import { canBeFrom } from "./rates";
 import { isUuid } from "./rows";
+import { changedSince, readSeen, unseen } from "./seen";
 import { loadCategories } from "./state";
 import { db } from "./supabase";
 
@@ -196,17 +197,17 @@ function readSent({ sent, ...expense }: Record<string, unknown>, { user }: Viewe
   };
 }
 
-type Added = { id: string; added: true } | { id: string; added: false; same: boolean; deleted: boolean };
+type Added = { id: string; added: true } | { id: string; added: false; same: boolean; deleted: boolean; updated_at: string };
 
 /** The answer for one that the group has already. It's the same as the first time, unless something else was in it. */
-function answerAgain({ id, same, deleted }: Extract<Added, { added: false }>) {
+function answerAgain({ id, same, deleted, updated_at }: Extract<Added, { added: false }>) {
   if (same) return { id };
   throw new HttpError(
     409,
     deleted
       ? "An earlier try to send this was saved, with something else in it, and has been deleted since."
       : "An earlier try to send this was saved after all, but with something else in it.",
-    { code: "already_added", id: deleted ? null : id },
+    { code: "already_added", id: deleted ? null : id, seen: updated_at },
   );
 }
 
@@ -225,10 +226,10 @@ export async function saveExpense(id: string | null, body: Record<string, unknow
   } catch (err) {
     // What stands in its way now may be newer than the first time it came.
     if (!sent || !(err instanceof HttpError) || err.details.code === "already_added") throw err;
-    const query = db().from("expenses").select("id, sent_contents, deleted_at").eq("group_id", viewer.group.id).eq("sent_id", sent.id);
-    const found = check(await query.maybeSingle()) as { id: string; sent_contents: string; deleted_at: string | null } | null;
+    const query = db().from("expenses").select("id, sent_contents, deleted_at, updated_at").eq("group_id", viewer.group.id).eq("sent_id", sent.id);
+    const found = check(await query.maybeSingle()) as { id: string; sent_contents: string; deleted_at: string | null; updated_at: string } | null;
     if (!found) throw err;
-    return answerAgain({ id: found.id, added: false, same: found.sent_contents === sent.contents, deleted: found.deleted_at !== null });
+    return answerAgain({ id: found.id, added: false, same: found.sent_contents === sent.contents, deleted: found.deleted_at !== null, updated_at: found.updated_at });
   }
 }
 
@@ -271,11 +272,13 @@ async function save(id: string | null, body: Record<string, unknown>, viewer: Vi
       ? db().rpc("add_expense", { p_sent_id: sent.id, p_sent_contents: sent.contents, p_currency: sent.currency, ...args })
       : picks
         ? db().rpc("save_picked_expense", { p_picks_version: picks.version, p_updated_at: picks.updated_at, p_id: id, ...args })
-        : db().rpc("save_expense", { p_id: id, ...args }),
+        : db().rpc("save_expense", { p_id: id, p_seen: id && readSeen(body), ...args }),
   );
   // See lock_currency in the database.
   if (result.error?.code === "RATE1") throw sent ? amountsChanged() : currencyChanged();
   if (result.error?.message.includes("not found")) throw new HttpError(404, "Expense not found.");
+  const now = unseen<Pick<Expense, "kind" | "description" | "amount_cents">>(result.error);
+  if (now) throw changedSince(describeExpense(now, settings.currency), now.updated_at);
   const answer = check(result) as string | { id: string } | Added | { picks_version: string | null; updated_at: string };
   if (typeof answer === "object" && "picks_version" in answer) {
     const why = !answer.picks_version

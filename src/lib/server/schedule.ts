@@ -8,6 +8,7 @@ import { date, HttpError } from "./http";
 import { timed } from "./http-timing";
 import { expensesRepeated } from "./notify";
 import { isUuid } from "./rows";
+import { changedSince, readSeen, unseen } from "./seen";
 import { db } from "./supabase";
 
 interface Due {
@@ -132,11 +133,14 @@ export async function saveSchedule(id: string | null, body: Record<string, unkno
     p_time_zone: id === null ? readTimeZone(body.time_zone) : knownTimeZone(body.time_zone),
     p_actor_name: member.name,
     p_activity_message: `${id ? "Changed" : "Added"} the repeating ${what}`,
+    p_seen: id && readSeen(body),
   };
   const save = () => db().rpc("save_schedule", values);
   // What's due by now is still made the way it was.
   const result = id === null ? await save() : await afterDue(viewer, save);
   if (result.error?.message.includes("not recognized")) throw new HttpError(400, "Your browser's time zone isn't known here.");
+  const now = unseen<Pick<Schedule, "kind" | "description" | "amount_cents">>(result.error);
+  if (now) throw changedSince(describeExpense(now, group.settings.currency), now.updated_at);
   const saved = check(result) as string | null;
   if (!saved) throw new HttpError(404, "Repeating expense not found.");
   // The first one may be today, or earlier.

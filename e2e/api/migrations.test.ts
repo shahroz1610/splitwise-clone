@@ -436,7 +436,7 @@ test.serial("020 changes no amount, can't be run twice, and takes the calls of t
 });
 
 // By itself, for the same reason.
-test.serial("021 changes no expense, can't be run twice, and takes the calls of the version before it", async () => {
+test.serial("021 changes no expense or payment, can't be run twice, and takes the calls of the version before it", async () => {
   await withEmptyProjects(async (create) => {
     const db = await create();
     const at = files.findIndex((name) => name.startsWith("021_"));
@@ -474,11 +474,12 @@ test.serial("021 changes no expense, can't be run twice, and takes the calls of 
     await expect(add(id, "x", currency === "CHF" ? "USD" : "CHF")).rejects.toThrow();
     const first = await add(id, "x");
     expect(first).toEqual({ id: expect.any(String), added: true });
-    expect(await add(id, "x")).toEqual({ id: first.id, added: false, same: true, deleted: false });
+    const updated_at = expect.any(String);
+    expect(await add(id, "x")).toEqual({ id: first.id, added: false, same: true, deleted: false, updated_at });
     // The version before this one changes it, which leaves what's known about how it came.
     expect(await save(first.id)).toBe(first.id);
     await db`update expenses set deleted_at = now() where id = ${first.id}`;
-    expect(await add(id, "y")).toEqual({ id: first.id, added: false, same: false, deleted: true });
+    expect(await add(id, "y")).toEqual({ id: first.id, added: false, same: false, deleted: true, updated_at });
     expect([await save(null), await save(null)]).toHaveLength(2);
 
     const filled = [await contents(db), await schemaOf(db)];

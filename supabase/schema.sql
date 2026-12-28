@@ -102,6 +102,8 @@ create table if not exists schedules (
   -- Set when someone stops it. It's kept because its expenses refer to it.
   stopped_at timestamptz,
   created_at timestamptz not null default now(),
+  -- When someone last changed it, see require_seen. That another one was created from it doesn't count.
+  updated_at timestamptz not null default now(),
   constraint schedules_category_fkey foreign key (group_id, category) references categories (group_id, id),
   -- Target for the composite foreign keys.
   unique (group_id, id)
@@ -319,6 +321,8 @@ create table if not exists payments (
   group_id uuid not null references groups (id),
   -- As for expenses.
   deleted_at timestamptz,
+  -- When someone last changed it, see require_seen. That its parts were cut to what's open doesn't count.
+  updated_at timestamptz not null default now(),
   check (from_member <> to_member),
   constraint payments_from_fkey foreign key (group_id, from_member) references members (group_id, id),
   constraint payments_to_fkey foreign key (group_id, to_member) references members (group_id, id),
@@ -696,10 +700,24 @@ as $$
   select '“' || p_names[1] || '”' || case cardinality(p_names) when 1 then '' when 2 then ' and “' || p_names[2] || '”' else ' and ' || cardinality(p_names) - 1 || ' others' end;
 $$;
 
+-- Fail with SEEN1 if what someone changed isn't the version that's there now, so that nobody's change is replaced by one that was made without seeing it.
+-- p_seen is the updated_at of the one they saw, or null for app versions that don't say. p_now is what to tell them, and goes along with the error.
+create or replace function require_seen(p_seen timestamptz, p_updated_at timestamptz, p_now jsonb)
+returns void
+language plpgsql
+immutable
+as $$
+begin
+  if p_seen <> p_updated_at then
+    raise exception 'It was changed in the meantime' using errcode = 'SEEN1', detail = p_now || jsonb_build_object('updated_at', p_updated_at);
+  end if;
+end;
+$$;
+
 -- Add a payment or change it, with what it's for and its activity entry, which also names what it isn't for any more: that may be something that was restored
 -- while the form was open, so that whoever saved it never saw it. p_parts is [{"expense_id": "…", "amount_cents": 1}, …], or null to leave that as it is.
 -- Fails with PAR01 if one of them is more than there's room for, see check_part. Parts on deleted expenses aren't in p_parts, and stay for when those are
--- restored. Returns null if the group doesn't have the payment, or it's deleted.
+-- restored. Returns null if the group doesn't have the payment, or it's deleted. For p_seen see require_seen.
 create or replace function save_payment(
   p_group_id uuid,
   p_id uuid,
@@ -710,11 +728,13 @@ create or replace function save_payment(
   p_note text,
   p_parts jsonb,
   p_actor_name text,
-  p_activity_message text
+  p_activity_message text,
+  p_seen timestamptz default null
 ) returns uuid
 language plpgsql
 as $$
 declare
+  v_payment payments;
   v_id uuid;
   v_for text[];
   v_off text[];
@@ -727,10 +747,13 @@ begin
     values (p_group_id, p_from_member, p_to_member, p_amount_cents, p_payment_date, p_note)
     returning id into v_id;
   else
-    select id into v_id from payments where group_id = p_group_id and id = p_id and deleted_at is null for no key update;
+    select * into v_payment from payments where group_id = p_group_id and id = p_id and deleted_at is null for no key update;
+    v_id := v_payment.id;
     if v_id is null then
       return null;
     end if;
+    perform require_seen(p_seen, v_payment.updated_at,
+                         jsonb_build_object('from_member', v_payment.from_member, 'to_member', v_payment.to_member, 'amount_cents', v_payment.amount_cents));
     -- Before the change, so that nothing is said about the ones someone just took off. If one that's in p_parts is deleted by now, check_part refuses it below.
     with named as (
       select (p ->> 'expense_id')::uuid as id from jsonb_array_elements(p_parts) as p
@@ -740,7 +763,9 @@ begin
       returning e.id, e.description, e.expense_date, e.created_at
     )
     select array_agg(description order by expense_date, created_at, id) into v_off from gone where id not in (select id from named);
-    update payments set from_member = p_from_member, to_member = p_to_member, amount_cents = p_amount_cents, payment_date = p_payment_date, note = p_note where id = v_id;
+    update payments
+       set from_member = p_from_member, to_member = p_to_member, amount_cents = p_amount_cents, payment_date = p_payment_date, note = p_note, updated_at = now()
+     where id = v_id;
   end if;
   insert into payment_parts (group_id, payment_id, expense_id, amount_cents)
   select p_group_id, v_id, (x ->> 'expense_id')::uuid, (x ->> 'amount_cents')::bigint from jsonb_array_elements(p_parts) as x;
@@ -846,6 +871,7 @@ create trigger keep_currency before update of currency on groups
 -- p_bill is for one that's split by item, and has to be there for those: {"items": [{"id": "…", "name": "…", "amount_cents": 1, "member_ids": ["…"]}, …],
 -- "tax_cents": 0, "tip_cents": 0, "discount_cents": 0}. Anything else has no items, also if it had some before. App versions that don't know about
 -- them don't send it, so what they change never keeps items that no longer match.
+-- For p_seen see require_seen.
 create or replace function save_expense(
   p_group_id uuid,
   p_id uuid,
@@ -863,11 +889,13 @@ create or replace function save_expense(
   p_actor_name text default null,
   p_activity_amount_cents bigint default null,
   p_bill jsonb default null,
-  p_original jsonb default null
+  p_original jsonb default null,
+  p_seen timestamptz default null
 ) returns uuid
 language plpgsql
 as $$
 declare
+  v_expense expenses;
   v_id uuid;
   v_total bigint;
   v_tax bigint := coalesce((p_bill ->> 'tax_cents')::bigint, 0);
@@ -899,6 +927,9 @@ begin
             (v_original_bill ->> 'original_tax_amount')::bigint, (v_original_bill ->> 'original_tip_amount')::bigint, (v_original_bill ->> 'original_discount_amount')::bigint)
     returning id into v_id;
   else
+    select * into v_expense from expenses where group_id = p_group_id and id = p_id and deleted_at is null for no key update;
+    perform require_seen(p_seen, v_expense.updated_at,
+                         jsonb_build_object('kind', v_expense.kind, 'description', v_expense.description, 'amount_cents', v_expense.amount_cents));
     update expenses
        set kind = p_kind,
            description = p_description,
@@ -1583,7 +1614,7 @@ $$;
 
 -- Create a schedule, or change it for the occurrences still to come, together with its activity entry. Returns null if the group doesn't
 -- have it, or it's stopped. p_date is the first occurrence, or the next one when changing it; null leaves the dates as they are. When
--- changing it, p_time_zone is only for one whose own isn't known any more.
+-- changing it, p_time_zone is only for one whose own isn't known any more. For p_seen see require_seen.
 create or replace function save_schedule(
   p_group_id uuid,
   p_id uuid,
@@ -1600,7 +1631,8 @@ create or replace function save_schedule(
   p_end_date date,
   p_time_zone text,
   p_actor_name text,
-  p_activity_message text
+  p_activity_message text,
+  p_seen timestamptz default null
 ) returns uuid
 language plpgsql
 as $$
@@ -1624,6 +1656,8 @@ begin
     if v_schedule.id is null then
       return null;
     end if;
+    perform require_seen(p_seen, v_schedule.updated_at,
+                         jsonb_build_object('kind', v_schedule.kind, 'description', v_schedule.description, 'amount_cents', v_schedule.amount_cents));
     perform require_created(v_schedule);
     update schedules
        set kind = p_kind,
@@ -1637,7 +1671,8 @@ begin
            -- Only with another date or frequency does it start anew. Otherwise what's on the 31st would stay on the 28th after February.
            start_date = case when p_date is null and p_frequency = frequency then start_date else coalesce(p_date, next_date) end,
            next_number = case when p_date is null and p_frequency = frequency then next_number else 0 end,
-           frequency = p_frequency
+           frequency = p_frequency,
+           updated_at = now()
      where id = p_id;
     -- It's about what's still to come, also if it had ended a while ago.
     update schedules set next_number = greatest(next_number, next_occurrence(start_date, frequency, local_date(time_zone, now()))) where id = p_id;
@@ -1731,7 +1766,7 @@ stable
 as $$
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', s.id, 'kind', s.kind, 'description', s.description, 'amount_cents', s.amount_cents, 'category', s.category,
-           'split_type', s.split_type, 'notes', s.notes, 'frequency', s.frequency, 'next_date', s.next_date, 'end_date', s.end_date,
+           'split_type', s.split_type, 'notes', s.notes, 'frequency', s.frequency, 'next_date', s.next_date, 'end_date', s.end_date, 'updated_at', s.updated_at,
            'ended', coalesce(s.next_date > s.end_date, false), 'problem', schedule_problem(s.id),
            'payers', (select coalesce(jsonb_agg(jsonb_build_object('member_id', member_id, 'paid_cents', paid_cents) order by paid_cents desc, member_id), '[]')
                         from schedule_payers where schedule_id = s.id),
@@ -2182,7 +2217,8 @@ end;
 $$;
 
 -- Add an expense that has an id from the device it was entered on. If the group has one with that id, nothing is saved, also if that one was changed or deleted
--- since. Returns {"id": "…", "added": true}, or for one that was there "added": false, whether it was sent with the same contents, and whether it's deleted now.
+-- since. Returns {"id": "…", "added": true}, or for one that was there "added": false, whether it was sent with the same contents, whether it's deleted now, and
+-- its updated_at.
 -- p_currency is what the group counted in when it was entered: amounts in another one would mean something else. The other parameters are the ones of
 -- save_expense, which does the saving.
 create or replace function add_expense(
@@ -2214,13 +2250,17 @@ declare
 begin
   -- One after the other if the same one comes twice at once. Nothing else takes this lock, and it goes before all others.
   perform pg_advisory_xact_lock(hashtextextended('sent ' || p_group_id || ' ' || p_sent_id, 0));
-  select jsonb_build_object('id', id, 'added', false, 'same', sent_contents = p_sent_contents, 'deleted', deleted_at is not null) into v_found
+  select jsonb_build_object('id', id, 'added', false, 'same', sent_contents = p_sent_contents, 'deleted', deleted_at is not null, 'updated_at', updated_at) into v_found
     from expenses where group_id = p_group_id and sent_id = p_sent_id;
   if found then
     return v_found;
   end if;
 
-  perform lock_currency(p_group_id, p_currency);
+  -- Without a lock, so that it doesn't have to wait for an import. If the currency is being changed right now, it's as if this had come just before that.
+  -- Only a rate needs it to stay, and save_expense sees to that.
+  if not exists (select 1 from groups where id = p_group_id and currency = p_currency) then
+    raise exception 'The group''s currency is not % any more', p_currency using errcode = 'RATE1';
+  end if;
   v_id := save_expense(p_group_id, null, p_kind, p_description, p_amount_cents, p_payers, p_category, p_split_type, p_expense_date, p_notes, p_splits,
                        p_activity_kind, p_activity_message, p_actor_name, p_activity_amount_cents, p_bill, p_original);
   update expenses set sent_id = p_sent_id, sent_contents = p_sent_contents where group_id = p_group_id and id = v_id;
@@ -2341,13 +2381,13 @@ as $$
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
+revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb, timestamptz) from public, anon, authenticated;
 revoke execute on function expense_sign(text) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function my_groups(uuid) from public, anon, authenticated;
 revoke execute on function group_by_invite(text) from public, anon, authenticated;
 revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
-grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;
+grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb, timestamptz) to service_role;
 grant execute on function expense_sign(text) to service_role;
 grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
 grant execute on function my_groups(uuid) to service_role;
@@ -2381,7 +2421,7 @@ revoke execute on function has_due_expenses(groups) from public, anon, authentic
 revoke execute on function groups_with_due_expenses() from public, anon, authenticated;
 revoke execute on function schedule_problem(uuid) from public, anon, authenticated;
 revoke execute on function create_due_expenses(uuid, timestamptz) from public, anon, authenticated;
-revoke execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text) from public, anon, authenticated;
+revoke execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text, timestamptz) from public, anon, authenticated;
 revoke execute on function local_date(text, timestamptz) from public, anon, authenticated;
 revoke execute on function next_occurrence(date, text, date) from public, anon, authenticated;
 revoke execute on function member_net(uuid, uuid) from public, anon, authenticated;
@@ -2396,7 +2436,7 @@ grant execute on function has_due_expenses(groups) to service_role;
 grant execute on function groups_with_due_expenses() to service_role;
 grant execute on function schedule_problem(uuid) to service_role;
 grant execute on function create_due_expenses(uuid, timestamptz) to service_role;
-grant execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text) to service_role;
+grant execute on function save_schedule(uuid, uuid, text, text, bigint, jsonb, text, text, text, jsonb, text, date, date, text, text, text, timestamptz) to service_role;
 grant execute on function local_date(text, timestamptz) to service_role;
 grant execute on function next_occurrence(date, text, date) to service_role;
 grant execute on function member_net(uuid, uuid) to service_role;
@@ -2455,7 +2495,7 @@ revoke execute on function cut_part(payment_parts, bigint, text) from public, an
 revoke execute on function fit_parts(uuid, uuid, uuid, text) from public, anon, authenticated;
 revoke execute on function quoted_list(text[]) from public, anon, authenticated;
 revoke execute on function fit_changed_payment() from public, anon, authenticated;
-revoke execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text) from public, anon, authenticated;
+revoke execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text, timestamptz) from public, anon, authenticated;
 grant execute on function expense_debts(uuid) to service_role;
 grant execute on function part_room(uuid, uuid, uuid) to service_role;
 grant execute on function lock_expenses(uuid, uuid[]) to service_role;
@@ -2464,7 +2504,7 @@ grant execute on function cut_part(payment_parts, bigint, text) to service_role;
 grant execute on function fit_parts(uuid, uuid, uuid, text) to service_role;
 grant execute on function quoted_list(text[]) to service_role;
 grant execute on function fit_changed_payment() to service_role;
-grant execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text) to service_role;
+grant execute on function save_payment(uuid, uuid, uuid, uuid, bigint, date, text, jsonb, text, text, timestamptz) to service_role;
 revoke execute on function note_link() from public, anon, authenticated;
 revoke execute on function save_upi_id(uuid, uuid, text) from public, anon, authenticated;
 revoke execute on function member_upi_id(uuid, uuid) from public, anon, authenticated;
@@ -2481,5 +2521,7 @@ grant execute on function converted_cents(bigint, text, numeric, text) to servic
 grant execute on function lock_currency(uuid, text) to service_role;
 grant execute on function check_original() to service_role;
 grant execute on function keep_currency() to service_role;
+revoke execute on function require_seen(timestamptz, timestamptz, jsonb) from public, anon, authenticated;
 revoke execute on function add_expense(uuid, text, text, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function require_seen(timestamptz, timestamptz, jsonb) to service_role;
 grant execute on function add_expense(uuid, text, text, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb, jsonb) to service_role;

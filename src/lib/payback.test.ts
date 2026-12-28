@@ -34,6 +34,7 @@ const payment = (from_member: string, to_member: string, amount_cents: number, p
   payment_date: "2026-01-01",
   note: null,
   created_at: "",
+  updated_at: "",
   parts,
   deleted_parts: [],
 });

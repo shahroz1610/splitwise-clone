@@ -1,0 +1,142 @@
+import type { Page } from "@playwright/test";
+import { openTab, signInAs } from "../support/browser";
+import { expect, test, untilKept } from "../support/connection";
+import { expense, newGroup, newUser, payment, schedule } from "../support/fixtures";
+
+// Someone else changes what's open here, also while this only shows a copy: it isn't replaced without saying so, and what was typed stays.
+
+async function flat(page: Page) {
+  const [anna, ben] = await Promise.all([newUser("Anna"), newUser("Ben")]);
+  const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben", "Cleo"] });
+  await group.join(ben, "Ben");
+  await signInAs(page, anna);
+  const { Anna, Ben } = group.people;
+  const id = await group.addExpense({ paidBy: Anna, among: [Anna, Ben], cents: 1000 });
+  return { anna, ben, group, Anna, Ben, id, dinner: (cents: number) => expense({ paidBy: Anna, among: [Anna, Ben], cents }) };
+}
+const dialog = (page: Page) => page.getByRole("dialog");
+const row = (page: Page) => page.getByRole("main").getByRole("button", { name: /Dinner/ });
+const note = (page: Page) => page.getByRole("status").filter({ hasText: "This is from" });
+const save = (page: Page) => dialog(page).getByRole("button", { name: "Save", exact: true }).click();
+const focus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+test("details that were opened from a copy go on with what's new, and are changed from there", async ({ page, connection, context }) => {
+  const { ben, group, id, dinner } = await flat(page);
+  const state = group.path("/state");
+  await page.goto(`/groups/${group.id}`);
+  await expect(row(page)).toBeVisible();
+  await untilKept(page, state);
+  await connection.cut(context);
+  await page.reload();
+  await expect(note(page)).toBeVisible();
+  await row(page).click();
+  await expect(dialog(page)).toContainText("€10.00");
+  await ben.must("PUT", group.path(`/expenses/${id}`), dinner(5000));
+  await connection.restore(context);
+  await expect(dialog(page)).toContainText("€50.00");
+  await expect(dialog(page)).not.toContainText("€10.00");
+
+  await dialog(page).getByRole("button", { name: "Edit" }).click();
+  await expect(dialog(page).getByLabel("Amount (EUR)")).toHaveValue("50.00");
+  await dialog(page).getByLabel("Notes (optional)").fill("With tip");
+  await save(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await group.state()).expenses).toMatchObject([{ amount_cents: 5000, notes: "With tip" }]);
+});
+
+test("a form that was opened from a copy, because the answer took long, says what's new before replacing it", async ({ page, connection }) => {
+  const { ben, group, id, dinner } = await flat(page);
+  const state = group.path("/state");
+  await page.goto(`/groups/${group.id}`);
+  await expect(row(page)).toBeVisible();
+  await untilKept(page, state);
+  await ben.must("PUT", group.path(`/expenses/${id}`), dinner(5000));
+  connection.happens = (_, path) => (path === state ? "hangs" : null);
+  await page.reload();
+  await expect(note(page)).toContainText("Still loading");
+  await row(page).click();
+  await dialog(page).getByRole("button", { name: "Edit" }).click();
+  await expect(dialog(page).getByLabel("Amount (EUR)")).toHaveValue("10.00");
+  await dialog(page).getByLabel("Notes (optional)").fill("With tip");
+  connection.happens = () => null;
+  await save(page);
+
+  await expect(dialog(page)).toContainText("Now it's “Dinner” — €50.00. Save again to replace that");
+  await expect(dialog(page).getByLabel("Notes (optional)")).toHaveValue("With tip");
+  expect((await group.state()).expenses).toMatchObject([{ amount_cents: 5000, notes: null }]);
+  await save(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await group.state()).expenses).toMatchObject([{ amount_cents: 1000, notes: "With tip" }]);
+});
+
+test("details of one that's deleted meanwhile say so, and offer nothing that can't work", async ({ page }) => {
+  const { ben, group, id } = await flat(page);
+  await page.goto(`/groups/${group.id}`);
+  await row(page).click();
+  await ben.must("DELETE", group.path(`/expenses/${id}`));
+  await focus(page);
+  await expect(dialog(page)).toContainText("This was deleted in the meantime.");
+  for (const name of ["Edit", "Delete"]) await expect(dialog(page).getByRole("button", { name })).toBeDisabled();
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("a payment that someone else changed isn't replaced before saying so", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  const id = await group.addPayment(Ben, Anna, 100);
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Edit payment" }).click();
+  await dialog(page).getByLabel("Note (optional)").fill("Cash");
+  await ben.must("PATCH", group.path(`/payments/${id}`), payment(Ben, Anna, 300));
+  await save(page);
+  await expect(dialog(page)).toContainText("Now it's Ben → Anna €3.00.");
+  await expect(dialog(page).getByLabel("Note (optional)")).toHaveValue("Cash");
+  expect((await group.state()).payments).toMatchObject([{ amount_cents: 300, note: null }]);
+  await save(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await group.state()).payments).toMatchObject([{ amount_cents: 100, note: "Cash" }]);
+});
+
+test("nor is a repeating expense, also if it was moved to another day", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  const id = await group.addSchedule({ paidBy: Anna, among: [Ben], cents: 700, date: "2027-01-10" });
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: /^Repeating expenses/ }).click();
+  await page.getByRole("button", { name: "Edit repeating Rent" }).click();
+  await expect(dialog(page).getByLabel("Amount (EUR)")).toHaveValue("7.00");
+  await dialog(page).getByLabel("Notes (optional)").fill("Flat");
+  await ben.must("PUT", group.path(`/schedules/${id}`), schedule({ paidBy: Anna, among: [Ben], cents: 800, date: "2027-02-20" }));
+  await save(page);
+  await expect(dialog(page)).toContainText("Now it's “Rent” — €8.00.");
+  expect((await group.state()).schedules).toMatchObject([{ amount_cents: 800, next_date: "2027-02-20", notes: null }]);
+  await save(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await group.state()).schedules).toMatchObject([{ amount_cents: 700, next_date: "2027-01-10", notes: "Flat" }]);
+});
+
+test("nor a default split, and of a category only what's changed here changes", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  await page.goto(`/groups/${group.id}#settings`);
+  await page.getByRole("button", { name: "Set a default" }).click();
+  await page.getByRole("button", { name: "Percent" }).click();
+  await page.getByLabel("Anna percent").fill("60");
+  await page.getByLabel("Ben percent").fill("40");
+  const entries = [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 80 : 20 }));
+  await ben.must("PATCH", group.path("/settings"), { default_split: { split_type: "percent", entries } });
+  await page.getByRole("button", { name: "Save default" }).click();
+  await expect(page.getByText("Now it's Anna 20%, Ben 80%.")).toBeVisible();
+  await expect(page.getByLabel("Anna percent")).toHaveValue("60");
+  await page.getByRole("button", { name: "Save default" }).click();
+  await expect(page.getByText("Anna 60%, Ben 40%")).toBeVisible();
+
+  await openTab(page, "Settings");
+  await page.getByRole("button", { name: /^Edit Food/ }).click();
+  const { label, icon } = (await group.state()).categories.find((c) => c.id === "food")!;
+  await ben.must("PATCH", group.path("/categories/food"), { label: "Eating" });
+  await page.getByRole("group", { name: "Colour" }).getByRole("button").last().click();
+  await page.getByRole("button", { name: "Save category" }).click();
+  await expect(page.getByText("Eating", { exact: true })).toBeVisible();
+  const after = (await group.state()).categories.find((c) => c.id === "food")!;
+  expect(label).not.toBe("Eating");
+  expect(after).toMatchObject({ label: "Eating", icon });
+});

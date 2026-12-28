@@ -1,10 +1,11 @@
 import "server-only";
 import { formatMoney } from "../money";
-import type { PaymentPart } from "../types";
+import type { Payment, PaymentPart } from "../types";
 import type { Viewer } from "./auth";
 import { cents, check, date, HttpError, str } from "./http";
 import { paymentTouched, peopleOnPayment } from "./notify";
 import { isUuid } from "./rows";
+import { changedSince, readSeen, unseen } from "./seen";
 import { db } from "./supabase";
 
 /** More than anyone ticks, and few enough to always be loaded with the payment. */
@@ -55,7 +56,13 @@ export async function savePayment(id: string | null, body: Record<string, unknow
     p_actor_name: member.name,
     // The database adds what it's for.
     p_activity_message: id ? `Updated payment: ${payer} → ${recipient} ${money}` : `${payer} paid ${recipient} ${money}`,
+    p_seen: id && readSeen(body),
   });
+  const now = unseen<Pick<Payment, "from_member" | "to_member" | "amount_cents">>(result.error);
+  if (now) {
+    const name = (id: string) => members.get(id)?.name ?? "someone";
+    throw changedSince(`${name(now.from_member)} → ${name(now.to_member)} ${formatMoney(now.amount_cents, settings.currency)}`, now.updated_at);
+  }
   if (result.error?.code === NO_ROOM)
     throw new HttpError(409, "What's open on these expenses has changed in the meantime. Look at what the payment is for now, and save again.", { code: "parts_changed" });
   if (result.error?.code === "23503" && result.error.details?.includes('is not present in table "expenses"')) throw new HttpError(400, "One of the expenses no longer exists.");

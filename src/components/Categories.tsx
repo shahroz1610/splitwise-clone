@@ -139,7 +139,10 @@ function CategoryEditor({ category, onClose }: { category: Category | null; onCl
       className="space-y-3 py-3"
       onSubmit={(e) => {
         e.preventDefault();
-        run(() => api(category ? "PATCH" : "POST", category ? `/categories/${category.id}` : "/categories", { label: label.trim(), icon, color }));
+        const all = { label: label.trim(), icon, color };
+        // Only what was changed here, so that nothing someone else changed goes back to what it was.
+        const changed = Object.fromEntries(Object.entries(all).filter(([key, value]) => value !== category?.[key as keyof typeof all]));
+        run(() => (category ? api("PATCH", `/categories/${category.id}`, changed) : api("POST", "/categories", all)));
       }}
     >
       <Field label="Category name">

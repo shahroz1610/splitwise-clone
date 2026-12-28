@@ -50,7 +50,10 @@ async function sendOne(waiting: Waiting): Promise<"sent" | "not sent" | "stop"> 
     const { status, message, details } = err;
     if (status >= 500 || status === 408 || status === 429) await changeWaiting(item, { problem: message });
     else if (status !== 404)
-      await changeWaiting(item, { problem: null, refused: { message, code: details.code as string | undefined, saved: details.id as string | null | undefined } });
+      await changeWaiting(item, {
+        problem: null,
+        refused: { message, code: details.code as string | undefined, saved: details.id as string | null | undefined, seen: details.seen as string | undefined },
+      });
     else {
       // Also the answer if someone else signed in just now.
       const list = await request<GroupList>("GET", "/api/groups", undefined, timeLimit(20_000)).catch(() => null);

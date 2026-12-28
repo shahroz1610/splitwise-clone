@@ -2,6 +2,7 @@
 
 import { type Ref, useRef, useState } from "react";
 import { describeSplit, usableDefault } from "@/lib/default-split";
+import { ApiError } from "@/lib/request";
 import { computeSplits } from "@/lib/splits";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
 import { useGroup, usePeople } from "./store";
@@ -11,6 +12,8 @@ export function DefaultSplitCard() {
   const { state, api, member, activeMembers } = useGroup();
   const current = state!.default_split;
   const [editing, setEditing] = useState(false);
+  /** The one that's being replaced, as it was when they started. */
+  const [seen, setSeen] = useState(current);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const changeButton = useRef<HTMLButtonElement>(null);
@@ -32,9 +35,10 @@ export function DefaultSplitCard() {
     setBusy(true);
     setError(null);
     try {
-      await api("PATCH", "/settings", { default_split: split });
+      await api("PATCH", "/settings", { default_split: split, seen });
       close(used);
     } catch (err) {
+      if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as typeof seen);
       setError(err instanceof Error ? err.message : "Could not save.");
     } finally {
       setBusy(false);

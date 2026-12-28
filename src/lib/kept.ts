@@ -40,8 +40,11 @@ export interface Waiting {
   tried: boolean;
   /** Someone looked at why it was refused and wants it like this, so it isn't checked again whether everyone on it is still there. */
   insisted: boolean;
-  /** Why it can't be saved as it is. Then it waits until someone corrects it. */
-  refused: { message: string; code?: string; saved?: string | null } | null;
+  /**
+   * Why it can't be saved as it is. Then it waits until someone corrects it. `saved` is the expense that an earlier try made with something else in it, or null if
+   * that's deleted, and `seen` which version of it that was about.
+   */
+  refused: { message: string; code?: string; saved?: string | null; seen?: string } | null;
   /** What went wrong the last time, if it's tried again by itself. */
   problem: string | null;
 }

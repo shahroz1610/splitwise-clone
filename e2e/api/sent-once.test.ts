@@ -52,7 +52,7 @@ describe("an expense that's sent again", () => {
     const first = await send(anna, group, as(id, account, expense({ paidBy: p.Anna, among: [p.Ben] })));
     const before = await groupRows(group.id);
     const other = await send(anna, group, as(id, account, expense({ paidBy: p.Anna, among: [p.Ben], cents: 999 })));
-    expect(other).toMatchObject({ status: 409, data: { code: "already_added", id: first.data.id } });
+    expect(other).toMatchObject({ status: 409, data: { code: "already_added", id: first.data.id, seen: (await group.state()).expenses[0].updated_at } });
     expect(await groupRows(group.id)).toEqual(before);
     // Two versions at the same moment: one is saved, and the other hears about it.
     const twice = uuid();

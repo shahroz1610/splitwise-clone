@@ -158,6 +158,7 @@ export interface Schedule extends Pick<Expense, "id" | "kind" | "description" | 
   end_date: string | null;
   /** That day is over. */
   ended: boolean;
+  updated_at: string;
   /** Why it's paused, like "Ben is no longer in the group". */
   problem: string | null;
 }
@@ -185,6 +186,7 @@ export interface Payment {
   payment_date: string;
   note: string | null;
   created_at: string;
+  updated_at: string;
   /** What it's for, if anyone said so. Together at most the amount, and on no expense more than what's owed. */
   parts: PaymentPart[];
   /** The same for expenses that are deleted. They don't count, unless those are restored. */
