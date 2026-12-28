@@ -26,8 +26,10 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
     changes.push(`turned ${body.simplify_debts ? "on" : "off"} simplify debts`);
   }
   const split = (s: DefaultSplit) => describeSplit(s, (id) => group.members.get(id)?.name ?? "someone");
-  if (body.default_split !== undefined && body.seen !== undefined && !isDeepStrictEqual(body.seen, group.defaultSplit))
-    throw changedSince(group.defaultSplit ? split(group.defaultSplit) : "equally between everyone", group.defaultSplit);
+  if (body.default_split !== undefined && body.seen !== undefined && !isDeepStrictEqual(body.seen, group.defaultSplit)) {
+    const next = body.default_split === null ? "Clear it again to do that anyway." : undefined;
+    throw changedSince(group.defaultSplit ? split(group.defaultSplit) : "equally between everyone", group.defaultSplit, next);
+  }
   if (body.default_split === null) {
     update.default_split = null;
     changes.push("cleared the default split");

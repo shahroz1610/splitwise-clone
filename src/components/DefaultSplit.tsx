@@ -4,16 +4,17 @@ import { type Ref, useRef, useState } from "react";
 import { describeSplit, usableDefault } from "@/lib/default-split";
 import { ApiError } from "@/lib/request";
 import { computeSplits } from "@/lib/splits";
+import type { DefaultSplit } from "@/lib/types";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
 import { useGroup, usePeople } from "./store";
 import { Button, Card, closeEditor, ErrorText } from "./ui";
 
 export function DefaultSplitCard() {
-  const { state, api, member, activeMembers } = useGroup();
+  const { state, api, reload, member, activeMembers } = useGroup();
   const current = state!.default_split;
   const [editing, setEditing] = useState(false);
-  /** The one that's being replaced, as it was when they started. */
-  const [seen, setSeen] = useState(current);
+  /** The one that's being replaced: as it was when they started to change it, or as the server said it is by now. And what the card showed then. */
+  const [seen, setSeen] = useState({ split: current, shown: current });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const changeButton = useRef<HTMLButtonElement>(null);
@@ -30,15 +31,18 @@ export function DefaultSplitCard() {
       () => changeButton.current,
     );
 
-  async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null) {
+  async function save(split: { split_type: string; entries: { member_id: string; value: number }[] } | null, replaces: DefaultSplit | null) {
     const used = controls.current;
     setBusy(true);
     setError(null);
     try {
-      await api("PATCH", "/settings", { default_split: split, seen });
+      await api("PATCH", "/settings", { default_split: split, seen: replaces });
       close(used);
     } catch (err) {
-      if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as typeof seen);
+      if (err instanceof ApiError && err.details.code === "changed_since") {
+        setSeen({ split: err.details.seen as DefaultSplit | null, shown: current });
+        await reload();
+      }
       setError(err instanceof Error ? err.message : "Could not save.");
     } finally {
       setBusy(false);
@@ -59,7 +63,7 @@ export function DefaultSplitCard() {
         </ErrorText>
       )}
       {editing ? (
-        <Editor ref={controls} busy={busy} error={error} onSave={save} onCancel={() => close()} />
+        <Editor ref={controls} busy={busy} error={error} onSave={(split) => save(split, seen.split)} onCancel={() => close()} />
       ) : (
         <>
           <ErrorText>{error}</ErrorText>
@@ -69,13 +73,15 @@ export function DefaultSplitCard() {
               size="sm"
               onClick={() => {
                 setError(null);
+                setSeen({ split: current, shown: current });
                 setEditing(true);
               }}
             >
               {current ? "Change" : "Set a default"}
             </Button>
             {current && (
-              <Button size="sm" variant="ghost" onClick={() => save(null)} disabled={busy}>
+              // What's on the card is what goes, unless the server just said that it's another one by now.
+              <Button size="sm" variant="ghost" onClick={() => save(null, seen.shown === current ? seen.split : current)} disabled={busy}>
                 Clear
               </Button>
             )}

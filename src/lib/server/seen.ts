@@ -9,8 +9,8 @@ export function readSeen({ seen }: Record<string, unknown>): string | null {
 }
 
 /** For a change that was made without seeing the latest version, which nobody's change may be lost to. `what` is how it is now, and `seen` lets them go on. */
-export const changedSince = (what: string, seen: unknown) =>
-  new HttpError(409, `This was changed after you opened it. Now it's ${what}. Save again to replace that with what's here, or close this to keep it.`, {
+export const changedSince = (what: string, seen: unknown, next = "Save again to replace that with what's here, or close this to keep it.") =>
+  new HttpError(409, `This was changed after you opened it. Now it's ${what}. ${next}`, {
     code: "changed_since",
     seen,
   });

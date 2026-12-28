@@ -141,3 +141,55 @@ test("nor a default split, and of a category only what's changed here changes", 
   expect(label).not.toBe("Eating");
   expect(after).toMatchObject({ label: "Eating", icon });
 });
+
+test("a default split can be changed twice in a row, and cleared, also after someone else's change is on the card", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  const percent = (value: number) => ({ default_split: { split_type: "percent", entries: [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 100 - value : value })) } });
+  const card = page.getByText("Default split", { exact: true }).locator("xpath=ancestor::div[2]");
+  const set = async (button: string, value: number) => {
+    await card.getByRole("button", { name: button }).click();
+    await card.getByRole("button", { name: "Percent" }).click();
+    await card.getByLabel("Anna percent").fill(String(value));
+    await card.getByLabel("Ben percent").fill(String(100 - value));
+    await card.getByRole("button", { name: "Save default" }).click();
+    await expect(card.getByText(`Anna ${value}%, Ben ${100 - value}%`, { exact: true })).toBeVisible();
+  };
+  await page.goto(`/groups/${group.id}#settings`);
+  await set("Set a default", 60);
+  await set("Change", 70);
+
+  await ben.must("PATCH", group.path("/settings"), percent(20));
+  await focus(page);
+  await expect(card.getByText("Anna 20%, Ben 80%", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "Clear" }).click();
+  await expect(card.getByText("Equally between everyone")).toBeVisible();
+
+  // One that isn't on the card yet is only cleared after it was said what it is.
+  await set("Set a default", 60);
+  await ben.must("PATCH", group.path("/settings"), percent(30));
+  await card.getByRole("button", { name: "Clear" }).click();
+  await expect(card.getByText("Now it's Anna 30%, Ben 70%. Clear it again to do that anyway.")).toBeVisible();
+  expect((await group.state()).default_split).toMatchObject(percent(30).default_split);
+  await card.getByRole("button", { name: "Clear" }).click();
+  await expect(card.getByText("Equally between everyone")).toBeVisible();
+  expect((await group.state()).default_split).toBeNull();
+});
+
+test("a default split that was first shown from a copy is changed and cleared from what's new", async ({ page, connection, context }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  const percent = (value: number) => ({ default_split: { split_type: "percent", entries: [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 100 - value : value })) } });
+  await ben.must("PATCH", group.path("/settings"), percent(10));
+  await page.goto(`/groups/${group.id}#settings`);
+  await expect(page.getByText("Anna 10%, Ben 90%")).toBeVisible();
+  await untilKept(page, group.path("/state"));
+  await connection.cut(context);
+  await page.reload();
+  await expect(note(page)).toBeVisible();
+  await expect(page.getByText("Anna 10%, Ben 90%")).toBeVisible();
+  await ben.must("PATCH", group.path("/settings"), percent(20));
+  await connection.restore(context);
+  await expect(page.getByText("Anna 20%, Ben 80%")).toBeVisible();
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.getByText("Equally between everyone", { exact: true })).toBeVisible();
+  expect((await group.state()).default_split).toBeNull();
+});
