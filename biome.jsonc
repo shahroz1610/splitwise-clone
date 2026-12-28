@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    // Next.js rewrites its block in AGENTS.md, and migrations that have already run stay as they are.
+    "includes": ["**", "!bun.lock", "!AGENTS.md", "!supabase/migrations"]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 180 },
+  "linter": {
+    "domains": { "react": "recommended", "next": "recommended" },
+    "rules": {
+      "style": {
+        // `!` marks what the code around it guarantees, such as `state` below the loading screen.
+        "noNonNullAssertion": "off",
+        // The rest of this list isn't in Biome's recommended set, but the ESLint setup before it checked them.
+        "noCommonJs": "error",
+        "noNamespace": "error",
+        "useAsConstAssertion": "error",
+        "useSpreadOverApply": "error"
+      },
+      "correctness": {
+        "noBeforeInteractiveScriptOutsideDocument": "error",
+        "noNextAsyncClientComponent": "error"
+      },
+      "performance": { "noSyncScripts": "error" },
+      "suspicious": { "noUnusedExpressions": "error", "noVar": "error" }
+    }
+  },
+  "css": { "parser": { "tailwindDirectives": true } }
+}

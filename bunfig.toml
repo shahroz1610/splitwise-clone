@@ -1,0 +1,3 @@
+[test]
+# `bun test` runs the unit tests, which live next to the code they cover. The ones in e2e/ need Docker: `bun run test:e2e`.
+pathIgnorePatterns = ["e2e/**"]

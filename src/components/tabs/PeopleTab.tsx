@@ -5,8 +5,8 @@ import { useState } from "react";
 import { useGroup } from "../store";
 import { Avatar, Button, Card, cx, Empty, ErrorText, Input } from "../ui";
 
-export function PeopleTab() {
-  const { state, stats, fmt, api, meId } = useGroup();
+export function PeopleTab({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const { state, stats, fmt, api, tryApi, meId } = useGroup();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -19,7 +19,7 @@ export function PeopleTab() {
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/api/members", { name: name.trim() });
+      await api("POST", "/members", { name: name.trim() });
       setName("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add.");
@@ -32,11 +32,18 @@ export function PeopleTab() {
     <div className="space-y-5">
       <Card className="p-4">
         <form onSubmit={add} className="flex gap-2">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a person by name" maxLength={60} />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a person by name" maxLength={60} readOnly={busy} />
           <Button type="submit" variant="primary" className="shrink-0" disabled={busy || !name.trim()}>
             <UserPlus size={16} /> Add
           </Button>
         </form>
+        <p className="mt-3 text-xs text-muted">
+          To let someone sign in and see the group, send them the{" "}
+          <button type="button" onClick={onOpenSettings} className="font-medium text-fg underline underline-offset-2">
+            invite link in Settings
+          </button>
+          .
+        </p>
         {error && (
           <div className="mt-3">
             <ErrorText>{error}</ErrorText>
@@ -67,7 +74,7 @@ export function PeopleTab() {
               <div key={m.id} className="flex items-center gap-3 px-4 py-2.5">
                 <Avatar member={m} size={26} />
                 <span className="flex-1 text-sm text-muted">{m.name}</span>
-                <Button size="sm" variant="ghost" onClick={() => api("PATCH", `/api/members/${m.id}`, { archived: false }).catch(() => {})}>
+                <Button size="sm" variant="ghost" onClick={() => tryApi("PATCH", `/members/${m.id}`, { archived: false })}>
                   <RotateCcw size={14} /> Restore
                 </Button>
               </div>
@@ -84,11 +91,10 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
   const m = member(id)!;
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(m.name);
+  const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const referenced =
-    state!.expenses.some((e) => e.paid_by === id || e.splits.some((s) => s.member_id === id)) ||
-    state!.payments.some((p) => p.from_member === id || p.to_member === id);
+  const referenced = state!.with_history.includes(id);
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);
@@ -108,17 +114,29 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
             className="flex flex-1 gap-1.5"
             onSubmit={(e) => {
               e.preventDefault();
+              setRenaming(true);
               run(async () => {
-                await api("PATCH", `/api/members/${id}`, { name });
+                await api("PATCH", `/members/${id}`, { name });
                 setEditing(false);
-              });
+              }).finally(() => setRenaming(false));
             }}
           >
-            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="h-9" maxLength={60} />
-            <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="h-9" maxLength={60} readOnly={renaming} />
+            <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name" disabled={renaming}>
               <Check size={15} />
             </Button>
-            <Button size="sm" type="button" variant="ghost" className="h-9" onClick={() => (setEditing(false), setName(m.name))} aria-label="Cancel">
+            <Button
+              size="sm"
+              type="button"
+              variant="ghost"
+              className="h-9"
+              onClick={() => {
+                setEditing(false);
+                setName(m.name);
+              }}
+              disabled={renaming}
+              aria-label="Cancel"
+            >
               <X size={15} />
             </Button>
           </form>
@@ -134,12 +152,13 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </p>
               <p className="truncate text-[11px] text-muted">{m.linked ? m.email : "Hasn't signed in yet"}</p>
             </div>
-            <button onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
+            <button type="button" onClick={() => setEditing(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label={`Rename ${m.name}`}>
               <Pencil size={15} />
             </button>
             {isMe ? null : referenced ? (
               <button
-                onClick={() => run(() => api("PATCH", `/api/members/${id}`, { archived: true }))}
+                type="button"
+                onClick={() => run(() => api("PATCH", `/members/${id}`, { archived: true }))}
                 disabled={net !== 0}
                 title={net !== 0 ? "Settle up before removing" : "Remove from group (keeps history)"}
                 className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg disabled:opacity-30"
@@ -149,7 +168,8 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
               </button>
             ) : (
               <button
-                onClick={() => run(() => api("DELETE", `/api/members/${id}`))}
+                type="button"
+                onClick={() => run(() => api("DELETE", `/members/${id}`))}
                 className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger"
                 aria-label={`Delete ${m.name}`}
               >

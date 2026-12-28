@@ -7,18 +7,30 @@ import { useGroup } from "../store";
 import { Avatar, Button, Card, cx, Empty, Toggle } from "../ui";
 
 export function BalancesTab() {
-  const { state, members, stats, debts, fmt, member, meId, api, setDialog } = useBalances();
+  const { state, members, stats, debts, fmt, member, meId, api, tryApi, setDialog } = useBalances();
   const [busy, setBusy] = useState(false);
+  const [reminding, setReminding] = useState(false);
+  const [reminder, setReminder] = useState<{ text: string; failed?: boolean } | null>(null);
   const simplify = state.settings.simplify_debts;
   const unsimplifiedCount = pairwiseDebts(state.expenses, state.payments).length;
   const maxAbs = Math.max(1, ...members.map((m) => Math.abs(stats.get(m.id)?.net ?? 0)));
 
   async function toggleSimplify(v: boolean) {
     setBusy(true);
+    await tryApi("PATCH", "/settings", { simplify_debts: v });
+    setBusy(false);
+  }
+
+  async function remind(id: string) {
+    setReminding(true);
+    setReminder(null);
     try {
-      await api("PATCH", "/api/settings", { simplify_debts: v });
+      await api("POST", "/reminders", { member_id: id });
+      setReminder({ text: `Reminded ${member(id)?.name}.` });
+    } catch (err) {
+      setReminder({ text: err instanceof Error ? err.message : "Could not send the reminder.", failed: true });
     } finally {
-      setBusy(false);
+      setReminding(false);
     }
   }
 
@@ -36,7 +48,10 @@ export function BalancesTab() {
             <p className="text-xs text-muted">
               Combines debts so everyone settles with the fewest payments. Nobody ends up paying more in total.
               {simplify && unsimplifiedCount > debts.length && (
-                <> Currently saving {unsimplifiedCount - debts.length} payment{unsimplifiedCount - debts.length === 1 ? "" : "s"}.</>
+                <>
+                  {" "}
+                  Currently saving {unsimplifiedCount - debts.length} payment{unsimplifiedCount - debts.length === 1 ? "" : "s"}.
+                </>
               )}
             </p>
           </div>
@@ -68,11 +83,12 @@ export function BalancesTab() {
                     <span className="hidden sm:inline-flex">
                       <Avatar member={member(d.to)} size={36} />
                     </span>
-                    <Button
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}
-                    >
+                    {state.viewer.push && d.to === meId && member(d.from)?.linked && (
+                      <Button size="sm" className="shrink-0" variant="ghost" onClick={() => remind(d.from)} disabled={reminding}>
+                        Remind
+                      </Button>
+                    )}
+                    <Button size="sm" className="shrink-0" onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}>
                       Settle
                     </Button>
                   </div>
@@ -80,6 +96,11 @@ export function BalancesTab() {
               })
             )}
           </Card>
+          {reminder && (
+            <p role="status" className={cx("mt-2 text-sm", reminder.failed ? "text-owe" : "text-owed")}>
+              {reminder.text}
+            </p>
+          )}
         </section>
       </div>
 

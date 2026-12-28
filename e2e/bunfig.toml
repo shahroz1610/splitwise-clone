@@ -1,0 +1,2 @@
+# For the API tests, instead of the bunfig.toml in the project root, which leaves e2e/ out.
+[test]
