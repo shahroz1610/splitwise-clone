@@ -8,6 +8,12 @@ export function leaveFor(url: string) {
   window.location.assign(url);
 }
 
+/** Load this page again from scratch, because what's on it is no longer for whoever is here: nothing asks whether to leave it. */
+export function reloadPage() {
+  agreed = true;
+  window.location.reload();
+}
+
 /** For `beforeunload`: whether someone agreed to leave just now. */
 export function hasAgreedToLeave() {
   const answer = agreed;

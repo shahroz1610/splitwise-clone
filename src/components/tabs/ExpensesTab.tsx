@@ -10,11 +10,13 @@ import type { Expense, Payment } from "@/lib/types";
 import { SchedulesCard } from "../Schedules";
 import { useGroup } from "../store";
 import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
+import { WaitingCard } from "../Waiting";
 
 type Row = { kind: "expense"; date: string; created: string; item: Expense } | { kind: "payment"; date: string; created: string; item: Payment };
 
 export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
-  const { state, member } = useGroup();
+  const { state, member, waiting, setDialog } = useGroup();
+  const waitingCard = <WaitingCard list={waiting} onCorrect={(w) => setDialog({ kind: "waiting", waiting: w })} />;
   const [query, setQuery] = useState("");
   const [chosenCategory, setCategory] = useState("all");
   const [chosenPerson, setPersonId] = useState("all");
@@ -60,6 +62,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
   if (!hasAny) {
     return (
       <div className="space-y-5">
+        {waitingCard}
         <SchedulesCard />
         <Card>
           <Empty icon={<Receipt size={22} />} title="No expenses yet">
@@ -77,6 +80,7 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
 
   return (
     <div className="space-y-5">
+      {waitingCard}
       <SchedulesCard />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_11rem_11rem]">
         <div className="relative col-span-2 sm:col-span-1">
@@ -208,7 +212,7 @@ function ExpenseRow({ e }: { e: Expense }) {
 }
 
 function PaymentRow({ p }: { p: Payment }) {
-  const { state, member, meId, fmt, api, setDialog } = useGroup();
+  const { state, member, meId, fmt, tryApi, setDialog } = useGroup();
   const [confirm, setConfirm] = useState(false);
   const name = (id: string) => (id === meId ? "You" : (member(id)?.name ?? "?"));
   const paidFor = p.parts.flatMap((x) => state!.expenses.find((e) => e.id === x.expense_id)?.description ?? []);
@@ -231,7 +235,7 @@ function PaymentRow({ p }: { p: Payment }) {
           <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
             Keep
           </Button>
-          <Button size="sm" variant="danger" onClick={() => api("DELETE", `/payments/${p.id}`).catch(() => {})}>
+          <Button size="sm" variant="danger" onClick={() => tryApi("DELETE", `/payments/${p.id}`)}>
             Delete
           </Button>
         </div>

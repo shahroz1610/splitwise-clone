@@ -18,6 +18,7 @@ import { InsightsTab } from "./tabs/InsightsTab";
 import { PeopleTab } from "./tabs/PeopleTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import { Avatar, Button, Card, cx, LoadFailed, Loading } from "./ui";
+import { AsOfNote } from "./Waiting";
 
 const TABS = [
   { id: "expenses", label: "Expenses", icon: Receipt },
@@ -89,7 +90,7 @@ function useUnfinishedPayment() {
 }
 
 function Shell() {
-  const { state, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
+  const { state, asOf, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
   useUnfinishedPayment();
   // After that one, so if there are both, this is what opens.
   useLinkedExpense();
@@ -109,7 +110,17 @@ function Shell() {
     );
   }
 
-  if (!state) return loadError ? <LoadFailed title="Couldn't load the group" message={loadError} onRetry={reload} /> : <Loading />;
+  if (!state)
+    return loadError ? (
+      <LoadFailed title="Couldn't load the group" message={loadError} notKept="This group wasn't opened on this device yet, so there's no copy to show." onRetry={reload}>
+        {/* An installed app has no Back button of its own. */}
+        <Link href="/" className="mt-4 block text-sm font-medium underline underline-offset-2">
+          Your groups
+        </Link>
+      </LoadFailed>
+    ) : (
+      <Loading />
+    );
 
   const addExpense = () => (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
   const settleUp = () => setDialog({ kind: "settle", prefill: {} });
@@ -119,6 +130,7 @@ function Shell() {
       <Header onAdd={addExpense} onSettle={settleUp} />
       <main className="px-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:px-6 md:pb-12">
         <InstallPrompt className="mb-4 md:hidden" />
+        <AsOfNote asOf={asOf} onRetry={reload} className="mb-4" />
         <Summary />
 
         <nav className="mb-5 hidden overflow-x-auto border-b border-border md:block" aria-label="Sections">

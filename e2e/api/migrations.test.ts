@@ -435,6 +435,59 @@ test.serial("020 changes no amount, can't be run twice, and takes the calls of t
   });
 });
 
+// By itself, for the same reason.
+test.serial("021 changes no expense, can't be run twice, and takes the calls of the version before it", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("021_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const [{ group, people }]: { group: string; people: string[] }[] = await db`select group_id as group, array_agg(id order by name) as people from members group by group_id`;
+    const [{ currency }] = await db`select currency from groups`;
+    const json = (value: unknown) => JSON.stringify(value);
+    const [payers, splits] = [json([{ member_id: people[0], paid_cents: 1000 }]), json([{ member_id: people[1], share_cents: 1000 }])];
+    // As the version before this one adds and changes an expense.
+    const save = async (id: string | null): Promise<string> =>
+      (
+        await db`
+      select save_expense(p_group_id => ${group}, p_id => ${id}, p_kind => 'expense', p_description => 'Dinner', p_amount_cents => 1000, p_payers => ${payers}::text::jsonb,
+        p_category => 'food', p_split_type => 'equal', p_expense_date => '2026-01-01', p_notes => null, p_splits => ${splits}::text::jsonb,
+        p_activity_kind => 'expense_added', p_activity_message => 'Added', p_actor_name => 'A', p_activity_amount_cents => 1000) as id`
+      )[0].id;
+    const add = async (id: string, sentContents: string, inCurrency = currency) =>
+      (
+        await db`
+      select add_expense(p_sent_id => ${id}, p_sent_contents => ${sentContents}, p_currency => ${inCurrency}, p_group_id => ${group}, p_kind => 'expense', p_description => 'Dinner',
+        p_amount_cents => 1000, p_payers => ${payers}::text::jsonb, p_category => 'food', p_split_type => 'equal', p_expense_date => '2026-01-01', p_notes => null,
+        p_splits => ${splits}::text::jsonb, p_activity_kind => 'expense_added', p_activity_message => 'Added', p_actor_name => 'A', p_activity_amount_cents => 1000,
+        p_bill => null, p_original => null) as r`
+      )[0].r;
+
+    await save(null);
+    const before = await contents(db);
+    await migrate(db, [files[at]]);
+    expect(await contents(db)).toEqual(before);
+
+    const id = crypto.randomUUID();
+    await expect(add(id, "x", currency === "CHF" ? "USD" : "CHF")).rejects.toThrow();
+    const first = await add(id, "x");
+    expect(first).toEqual({ id: expect.any(String), added: true });
+    expect(await add(id, "x")).toEqual({ id: first.id, added: false, same: true, deleted: false });
+    // The version before this one changes it, which leaves what's known about how it came.
+    expect(await save(first.id)).toBe(first.id);
+    await db`update expenses set deleted_at = now() where id = ${first.id}`;
+    expect(await add(id, "y")).toEqual({ id: first.id, added: false, same: false, deleted: true });
+    expect([await save(null), await save(null)]).toHaveLength(2);
+
+    const filled = [await contents(db), await schemaOf(db)];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db)]).toEqual(filled);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

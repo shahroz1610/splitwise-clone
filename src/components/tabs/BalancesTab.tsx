@@ -7,7 +7,7 @@ import { useGroup } from "../store";
 import { Avatar, Button, Card, cx, Empty, Toggle } from "../ui";
 
 export function BalancesTab() {
-  const { state, members, stats, debts, fmt, member, meId, api, setDialog } = useBalances();
+  const { state, members, stats, debts, fmt, member, meId, api, tryApi, setDialog } = useBalances();
   const [busy, setBusy] = useState(false);
   const [reminding, setReminding] = useState(false);
   const [reminder, setReminder] = useState<{ text: string; failed?: boolean } | null>(null);
@@ -17,11 +17,8 @@ export function BalancesTab() {
 
   async function toggleSimplify(v: boolean) {
     setBusy(true);
-    try {
-      await api("PATCH", "/settings", { simplify_debts: v });
-    } finally {
-      setBusy(false);
-    }
+    await tryApi("PATCH", "/settings", { simplify_debts: v });
+    setBusy(false);
   }
 
   async function remind(id: string) {

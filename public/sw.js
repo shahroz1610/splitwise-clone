@@ -1,13 +1,13 @@
-const CACHE = "splitwisely-v4";
+// The only page that's kept, with the files it needs. It works at the address of any page and has nothing about anyone in it: it's the same for everybody, and
+// what it shows comes from src/lib/kept.ts. Nothing else is ever kept here: no answers of the API, and no other pages, whose addresses can be secrets.
 const OFFLINE_URL = "/offline";
+const CACHE = "splitwisely-v5";
+const ICONS = ["/icons/icon-192.png", "/icons/icon-512.png"];
+/** How long a page may take before the one that's kept is shown in its place, which then loads the rest. */
+const SLOW_MS = 5000;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.addAll([OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png"]))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(keepOfflinePage().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -27,41 +27,58 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
 
-  if (request.mode === "navigate") {
-    event.respondWith(networkFirst(request));
-    return;
-  }
-
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
-    event.respondWith(cacheFirst(request));
-  }
+  if (request.mode === "navigate") event.respondWith(loadPage(event, url.pathname));
+  else if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) event.respondWith(cacheFirst(request));
 });
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
+/** From the network, and only without an answer, or a very late one, the page that's kept. */
+async function loadPage(event, path) {
+  const loading = fetch(event.request);
+  // There may be a new version of the app, and this shows that there's a connection.
+  event.waitUntil(loading.then((response) => response.ok && keepOfflinePage()).catch(() => {}));
+  // The other pages are only a message in the one that's kept, so they get all the time they need.
+  const canWait = path === "/" || /^\/groups\/[0-9a-f-]{36}\/?$/.test(path);
   try {
-    const response = await fetch(request);
-    // Invite links and links for picking are secrets, so their addresses are never written to disk.
-    if (response.ok && !/^\/(join\/|pick\/?$)/.test(new URL(request.url).pathname)) cache.put(request, response.clone());
-    return response;
+    return await (canWait ? Promise.race([loading, offlinePageAfter(SLOW_MS, loading)]) : loading);
   } catch {
-    const cached = await cache.match(request);
-    if (cached) return cached;
-    const offline = await cache.match(OFFLINE_URL);
-    if (offline) return offline;
-    return new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } });
+    return (await offlinePage()) ?? new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } });
   }
 }
 
+const offlinePage = async () => (await caches.open(CACHE)).match(OFFLINE_URL);
+
+async function offlinePageAfter(ms, otherwise) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  return (await offlinePage()) ?? otherwise;
+}
+
+let keeping = null;
+
+/** Keep the current version of the page, unless that's done already. The files come first, so that there's never a page without them. */
+function keepOfflinePage() {
+  keeping ??= update().finally(() => {
+    keeping = null;
+  });
+  return keeping;
+}
+
+async function update() {
+  const response = await fetch(OFFLINE_URL, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`${OFFLINE_URL} answered ${response.status}`);
+  const html = await response.clone().text();
+  const cache = await caches.open(CACHE);
+  if ((await (await cache.match(OFFLINE_URL))?.text()) === html) return;
+
+  const files = [...ICONS, ...new Set(html.match(/\/_next\/static\/[^"'\\\s<>)]+/g))];
+  const missing = await Promise.all(files.map(async (file) => ((await cache.match(file)) ? [] : [file])));
+  await cache.addAll(missing.flat());
+  await cache.put(OFFLINE_URL, response);
+  const needed = new Set([OFFLINE_URL, ...files].map((file) => new URL(file, self.location.origin).href));
+  for (const request of await cache.keys()) if (!needed.has(request.url)) await cache.delete(request);
+}
+
 async function cacheFirst(request) {
-  const cached = await caches.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) {
-    const cache = await caches.open(CACHE);
-    cache.put(request, response.clone());
-  }
-  return response;
+  return (await (await caches.open(CACHE)).match(request)) ?? fetch(request);
 }
 
 // What src/lib/server/push.ts sends. A browser takes the permission away if a message isn't shown, so there's always something.

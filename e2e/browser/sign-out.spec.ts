@@ -79,7 +79,7 @@ test("on all devices, from Settings", async ({ page }) => {
   expect((await refresh(readSession(other).data)).status).toBe(400);
 });
 
-test.describe("without a connection", () => {
+test.describe("when something goes wrong", () => {
   test.use(INTERCEPT);
 
   test("one that leaves the session open on the server says so on the sign-in screen", async ({ page }) => {
@@ -99,12 +99,27 @@ test.describe("without a connection", () => {
     for (const path of ["/", `/groups/${group.id}`]) {
       await page.goto(path);
       await expect(page.getByText("SecretHouse")).toBeVisible();
-      await page.route("**/auth/signout", (route) => route.abort());
+      await page.route("**/auth/signout", (route) => route.fulfill({ status: 500, json: { error: "Something went wrong." } }));
       await page.getByRole("button", signOutButton).click();
       await expect(failed).toBeVisible();
       await page.unroute("**/auth/signout");
     }
     await page.getByRole("button", signOutButton).click();
     await expect(page.getByLabel("Email")).toBeVisible();
+  });
+
+  test("without an answer this browser forgets the sign-in, and says that the session is still open", async ({ page }) => {
+    const { anna, group } = await secretHouse();
+    await signInAs(page, anna);
+    await page.goto(`/groups/${group.id}`);
+    await expect(page.getByText("SecretDinner")).toBeVisible();
+    await page.route("**/auth/signout", (route) => route.abort());
+    await page.getByRole("button", signOutButton).click();
+    await expect(page.getByText("the session couldn't be ended for good")).toBeVisible();
+    await expect(page.getByLabel("Email")).toBeVisible();
+    expect((await page.context().cookies()).filter((c) => c.name.startsWith("sb-"))).toEqual([]);
+    await page.goto(`/groups/${group.id}`);
+    await expect(page.getByLabel("Email")).toBeVisible();
+    await expect(page.getByText(/Secret/)).toHaveCount(0);
   });
 });

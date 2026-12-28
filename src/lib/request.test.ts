@@ -1,0 +1,40 @@
+import { afterEach, expect, test } from "bun:test";
+import { ApiError, NoAnswer, request, timeLimit } from "./request";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+const answer = (reply: () => Promise<Response>) => (globalThis.fetch = reply as unknown as typeof fetch);
+const failure = (signal?: AbortSignal) =>
+  request("GET", "/api/groups", undefined, signal).then(
+    () => null,
+    (err) => err,
+  );
+
+test("what the server says is an answer, with all it said", async () => {
+  answer(async () => Response.json({ error: "Not yours.", code: "x" }, { status: 404 }));
+  expect(await failure()).toMatchObject({ status: 404, message: "Not yours.", details: { code: "x" } });
+  // An error page of the hosting, say.
+  answer(async () => new Response("<html>", { status: 502 }));
+  expect(await failure()).toBeInstanceOf(ApiError);
+});
+
+test("no connection, one that breaks off, and a page of something in between are none", async () => {
+  answer(async () => Promise.reject(new TypeError("Failed to fetch")));
+  expect(await failure()).toBeInstanceOf(NoAnswer);
+  for (const status of [200, 401, 404]) {
+    answer(async () => new Response('{"id": "cut o', { status }));
+    expect(await failure()).toBeInstanceOf(NoAnswer);
+  }
+});
+
+test("taking too long is none either, but giving up on purpose is something else", async () => {
+  globalThis.fetch = ((_path: string, { signal }: RequestInit) =>
+    new Promise((_, reject) => {
+      if (signal!.aborted) reject(signal!.reason);
+      signal!.addEventListener("abort", () => reject(signal!.reason));
+    })) as unknown as typeof fetch;
+  expect(await failure(timeLimit(5))).toBeInstanceOf(NoAnswer);
+  expect(await failure(AbortSignal.abort())).toMatchObject({ name: "AbortError" });
+});

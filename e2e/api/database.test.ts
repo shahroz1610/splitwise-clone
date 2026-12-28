@@ -423,6 +423,7 @@ describe("only the server's role gets in", () => {
     expect(rows.map((r: { name: string }) => r.name)).toEqual([
       "add_comment",
       "add_default_categories",
+      "add_expense",
       "add_receipt_photo",
       "check_original",
       "check_part",

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { OpenFromNotification, ReloadOnRestore, ServiceWorkerRegister } from "@/components/Pwa";
+import { OpenFromNotification, ReloadOnRestore, ReloadOnSignOut, ServiceWorkerRegister } from "@/components/Pwa";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -49,6 +49,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <ServiceWorkerRegister />
         <OpenFromNotification />
         <ReloadOnRestore />
+        <ReloadOnSignOut />
         {children}
       </body>
     </html>

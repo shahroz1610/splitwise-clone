@@ -35,6 +35,14 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["read the group", () => ["GET", "/state"]],
   ["export the ledger", () => ["GET", "/export"]],
   ["add an expense", ({ target: { people: p } }) => ["POST", "/expenses", expense({ paidBy: p.Olivia, among: [p.Oscar] })]],
+  [
+    "add an expense that waited",
+    ({ target: { people: p } }) => [
+      "POST",
+      "/expenses",
+      { ...expense({ paidBy: p.Olivia, among: [p.Oscar] }), sent: { id: NO_SUCH_ID, account: "x", currency: "USD", waited: true } },
+    ],
+  ],
   ["edit an expense", ({ target: { people: p }, expenseId }) => ["PUT", `/expenses/${expenseId}`, expense({ paidBy: p.Olivia, among: [p.Olivia] })]],
   ["delete an expense", ({ expenseId }) => ["DELETE", `/expenses/${expenseId}`]],
   ["read comments", ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],

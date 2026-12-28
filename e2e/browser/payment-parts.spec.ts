@@ -571,7 +571,11 @@ test.describe("when saving fails with a notice there, the error is what's seen:"
       notice: "to €300.00",
       fail: (_: Page, setBoat: (cents: number) => Promise<unknown>) => setBoat(30000),
     },
-    "there's no connection": { says: "Failed to fetch", notice: "to €900.00", fail: (page: Page) => page.route("**/payments", (r) => r.abort()) },
+    "there's no connection": {
+      says: "There's no connection. Try again once you're online.",
+      notice: "to €900.00",
+      fail: (page: Page) => page.route("**/payments", (r) => r.abort()),
+    },
   };
   for (const [name, { says, notice, fail }] of Object.entries(cases))
     test(name, async ({ page }) => {

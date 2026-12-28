@@ -3,58 +3,42 @@
 import { ChevronRight, LogOut, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { totalsByCurrency } from "@/lib/balances";
 import { CURRENCIES, formatMoney } from "@/lib/money";
-import { ApiError, request, useLatest } from "@/lib/request";
+import { request } from "@/lib/request";
 import type { GroupList, GroupSummary } from "@/lib/types";
 import { AuthScreen } from "./AuthScreen";
 import { usePushOwner } from "./Notifications";
 import { InstallPrompt } from "./Pwa";
 import { useSignOut } from "./SignOut";
 import { Avatar, Button, Card, cx, Empty, ErrorText, Field, Input, LoadFailed, Loading, Modal, Select, useOnScreen } from "./ui";
+import { useLoaded } from "./useLoaded";
+import { AsOfNote, useSending, useWaiting, WaitingCard } from "./Waiting";
 
 export function Groups() {
-  const [list, setList] = useState<GroupList | null>(null);
-  const [signedOut, setSignedOut] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
   /** Which time it is that the form for a new group is open, or null. */
   const [creating, setCreating] = useState<number | null>(null);
   const opened = useRef(0);
 
+  const onNext = useCallback((next: GroupList | null) => {
+    if (!next) setCreating(null);
+  }, []);
+  // Also loads when coming back from a group, which refreshes the balances.
+  const { data: list, asOf, error, ended, reload } = useLoaded<GroupList>("/api/groups", onNext);
   const { signOut, signOutError } = useSignOut();
   usePushOwner(list?.viewer.email);
-  const start = useLatest();
+  const waiting = useWaiting(list?.viewer.account);
+  const onSent = useCallback(() => void reload(), [reload]);
+  useSending(asOf ? null : list, waiting, onSent);
 
-  const reload = useCallback(async () => {
-    const isLatest = start();
-    try {
-      const next = await request<GroupList>("GET", "/api/groups");
-      if (!isLatest()) return;
-      setList(next);
-      setSignedOut(false);
-      setLoadError(null);
-    } catch (err) {
-      if (!isLatest()) return;
-      if (err instanceof ApiError && err.status === 401) {
-        setSignedOut(true);
-        setList(null);
-        setCreating(null);
-        setLoadError(null);
-      } else setLoadError(err instanceof Error ? err.message : "Could not load your groups.");
-    }
-  }, [start]);
-
-  useEffect(() => {
-    // Also runs when coming back from a group, which refreshes the balances.
-    reload();
-    const onFocus = () => reload();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [reload]);
-
-  if (signedOut) return <AuthScreen />;
-  if (!list) return loadError ? <LoadFailed title="Couldn't load your groups" message={loadError} onRetry={reload} /> : <Loading />;
+  if (ended) return <AuthScreen />;
+  if (!list)
+    return error ? (
+      <LoadFailed title="Couldn't load your groups" message={error} notKept="They weren't loaded on this device yet, so there's no copy to show." onRetry={reload} />
+    ) : (
+      <Loading />
+    );
 
   const { groups, viewer, create } = list;
   const startCreating = () => setCreating(++opened.current);
@@ -75,6 +59,8 @@ export function Groups() {
 
       <main>
         <InstallPrompt className="mb-4" />
+        <AsOfNote asOf={asOf} onRetry={reload} className="mb-4" />
+        <WaitingCard list={waiting} onAgain={reload} className="mb-6" />
         {groups.length === 0 ? (
           <Card>
             <Empty icon={<Users size={22} />} title="No groups yet">

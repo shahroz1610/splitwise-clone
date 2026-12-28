@@ -2,7 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, request, useLatest } from "@/lib/request";
+import { ApiError, NoAnswer, request, useLatest } from "@/lib/request";
 import type { Comment } from "@/lib/types";
 import { useGroup } from "./store";
 import { Avatar, Button, cx, ErrorText, inputClass, TimeAgo } from "./ui";
@@ -29,7 +29,7 @@ export function Comments({ expenseId }: { expenseId: string }) {
     } catch (err) {
       if (!isLatest()) return;
       const gone = err instanceof ApiError && err.status === 404;
-      setLoadError(gone ? "This was deleted in the meantime." : "Couldn't load the comments.");
+      setLoadError(gone ? "This was deleted in the meantime." : `Couldn't load the comments.${err instanceof NoAnswer ? " There's no connection." : ""}`);
     }
   }, [groupId, path, start]);
 

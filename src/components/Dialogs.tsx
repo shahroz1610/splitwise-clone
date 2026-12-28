@@ -9,7 +9,7 @@ import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { openExpenses, owedAtMost, spread } from "@/lib/payback";
 import { dropDraft, dropDraftsTo, keepDraft, onDraftDropped } from "@/lib/payment-draft";
-import { ApiError, request, useLatest } from "@/lib/request";
+import { ApiError, NoAnswer, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
 import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
@@ -31,6 +31,8 @@ export function Dialogs() {
   switch (dialog.kind) {
     case "expense":
       return <ExpenseForm key={dialogId} expense={dialog.expense} bill={dialog.bill} picks={dialog.picks} onClose={close} />;
+    case "waiting":
+      return <ExpenseForm key={dialogId} expense={null} waiting={dialog.waiting} onClose={close} />;
     case "schedule":
       return <ExpenseForm key={dialogId} expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
@@ -377,6 +379,7 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
 
 const DELETED = "This was deleted in the meantime.";
 const NOT_LOADED = "Couldn't load the items.";
+const NEEDS_CONNECTION = `${NOT_LOADED} There's no connection.`;
 
 /** The bill of an expense that's split by item, once it's loaded, in the currency it was paid in. If the expense has been changed since it was, its details go on with the new version. */
 function useBill(expense: Expense) {
@@ -405,7 +408,7 @@ function useBill(expense: Expense) {
       if (isLatest()) setChanged(true);
     } catch (err) {
       if (!isLatest()) return;
-      setError(err instanceof ApiError && err.status === 404 ? DELETED : NOT_LOADED);
+      setError(err instanceof ApiError && err.status === 404 ? DELETED : err instanceof NoAnswer ? NEEDS_CONNECTION : NOT_LOADED);
     }
   }, [groupId, id, itemized, updated_at, reload, start]);
   useEffect(() => {

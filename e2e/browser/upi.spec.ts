@@ -646,6 +646,8 @@ test.describe("coming back from the UPI app", () => {
   });
 
   test("signing out in another tab stops it from being kept here again", async ({ page }) => {
+    // It loads again when it hears about that. A browser without this, or one that has put the page to sleep, doesn't tell it.
+    await page.addInitScript(() => Reflect.deleteProperty(window, "BroadcastChannel"));
     await goAndPay(page);
     const tab = await page.context().newPage();
     await tab.goto("/");
