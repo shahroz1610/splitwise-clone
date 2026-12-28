@@ -365,9 +365,8 @@ also active in preview deployments. The route works with either. **Project → S
 (cold starts can be slower). To go back to Node, remove `bunVersion` and `buildCommand` from `vercel.json`, and `--bun` from the scripts in `package.json`.
 Don't set `engines.node` in `package.json` or `runtime` in `src/proxy.ts`: Vercel's Bun runtime doesn't allow either.
 
-`bunVersion` only covers the running app. `installCommand` and `buildCommand` pin the Bun that installs packages and builds the app,
-because the one on Vercel's build machines may be 1.3, which can't read `bun.lock` and doesn't fully support Next.js's Cache Components.
-When you update `packageManager` in `package.json`, update both commands too.
+`bunVersion` only covers the running app. Vercel's build image has Bun 1.4 now and picks it from `bun.lock`, so `installCommand` and `buildCommand`
+don't name a version. Older Bun versions can't read `bun.lock` and don't fully support Next.js's Cache Components, so don't pin one there.
 
 ## Upgrading
 
