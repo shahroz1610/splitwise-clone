@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { isInstalled, isIos } from "@/lib/device";
 import { onNews } from "@/lib/kept";
 import { leaveFor, reloadPage } from "@/lib/leave";
+import { stopRequests } from "@/lib/request";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -88,7 +89,9 @@ export function ReloadOnSignOut() {
     () =>
       onNews("signed out", () => {
         // Picking works without an account.
-        if (window.location.pathname !== "/pick") reloadPage();
+        if (window.location.pathname === "/pick") return;
+        stopRequests();
+        reloadPage();
       }),
     [],
   );

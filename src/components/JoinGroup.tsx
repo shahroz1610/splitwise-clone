@@ -71,8 +71,8 @@ export function JoinGroup({ code }: { code: string }) {
   );
 }
 
-function AccountRow({ account }: { account: Account }) {
-  const { signOut, signOutError } = useSignOut({ stay: true });
+function AccountRow({ account }: { account: Account & { account: string } }) {
+  const { signOut, signOutError } = useSignOut(account.account, { stay: true });
   return (
     <div className="flex items-center gap-3 border-b border-border pb-4">
       <Avatar member={account} size={36} />

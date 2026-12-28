@@ -16,7 +16,7 @@ import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Tog
 
 export function SettingsTab() {
   const { groupId, state, asOf, api, tryApi, me } = useGroup();
-  const { signOut, signOutEverywhere, signOutError } = useSignOut();
+  const { signOut, signOutEverywhere, signOutError } = useSignOut(state!.viewer.account);
   // Values the server has accepted but the group on screen doesn't show yet. They stand in for the old ones until the
   // next refresh, which may be the one after a save or, if that failed, a later one. `over` is the state they cover.
   const [accepted, setAccepted] = useState<{ values: Partial<Settings>; over?: GroupState } | null>(null);

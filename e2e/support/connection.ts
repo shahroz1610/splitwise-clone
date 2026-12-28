@@ -4,8 +4,18 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { PORT } from "./app";
 import { test as base, expect } from "./browser";
 
-/** "lost" does what was asked, and then the connection breaks off before the answer. "hangs" never gets there, and there's no answer either. */
-type Happens = "lost" | "hangs" | { status: number; body: string; type?: string } | null;
+/**
+ * "lost" does what was asked, and then the connection breaks off before the answer. With "silent" it's done too, and there's just no answer. "hangs" never gets
+ * there, without an answer either, and "breaks" doesn't, and breaks off.
+ */
+type Happens =
+  | "lost"
+  | "silent"
+  | "hangs"
+  | "breaks"
+  /** An answer from something else, or one that takes `wait` milliseconds. */
+  | { status: number; body: string; type?: string; headers?: Record<string, string | string[]>; wait?: number }
+  | null;
 
 /**
  * Between the browser and the app, for everything including what the service worker asks for, which `page.route` and `setOffline` don't get to see. It has an
@@ -34,15 +44,17 @@ export class Connection {
     const [method, path] = [req.method!, req.url!.split("?")[0]];
     const instead = this.happens(method, path);
     if (instead === "hangs") return;
-    if (instead && instead !== "lost") {
-      res.writeHead(instead.status, { "content-type": instead.type ?? "application/json" });
-      return res.end(instead.body);
+    if (instead === "breaks") return req.socket.destroy();
+    if (instead && typeof instead === "object") {
+      const { status, body, type = "application/json", headers, wait = 0 } = instead;
+      setTimeout(() => res.writeHead(status, { "content-type": type, ...headers }).end(body), wait);
+      return;
     }
     this.arrived.push(`${method} ${path}`);
     const onward = request({ port: PORT, host: "localhost", method, path: req.url, headers: req.headers }, (answer) => {
-      if (instead === "lost" || !this.up) {
+      if (instead || !this.up) {
         answer.resume();
-        answer.on("end", () => req.socket.destroy());
+        if (instead !== "silent") answer.on("end", () => req.socket.destroy());
         return;
       }
       res.writeHead(answer.statusCode!, answer.rawHeaders);

@@ -123,6 +123,8 @@ export function ExpenseForm({
   const [savedId, setSavedId] = useState<string | null>(null);
   /** A new expense keeps its id however often it's sent, so that it's only saved once. The account and the currency belong to what's entered here. */
   const [sentId, setSentId] = useState(() => (waiting?.refused?.saved === null ? newId() : (waiting?.id ?? newId())));
+  /** Which one on this device this is about, if there is one. */
+  const storedId = useRef(waiting?.id);
   const [account] = useState(state!.viewer.account);
   /** Read right away, so that saving doesn't wait for the storage, and it isn't kept if someone signed out since. */
   const [since] = useState(keepingSince);
@@ -326,11 +328,20 @@ export function ExpenseForm({
   async function add(input: ExpenseInput): Promise<string | null> {
     // Without any network at all it surely didn't get through. Browsers are only right about that, not about there being a connection.
     const tried = navigator.onLine || Boolean(waiting?.tried);
+    const keep = async () => {
+      const item = { id: sentId, account, group: groupId, group_name: state!.settings.group_name, currency: own, input, at: waiting?.at ?? Date.now(), tried };
+      const kept = await keepWaiting(await since, { ...item, insisted: Boolean(waiting?.insisted || waiting?.refused), refused: null, problem: null }, storedId.current);
+      if (kept !== false) storedId.current = sentId;
+      return kept;
+    };
+    // It got another id, because the expense that was saved with the one before is deleted. If the app is closed while this is being sent, it has to be known by
+    // the new one.
+    if (storedId.current && storedId.current !== sentId && !madeBefore) await keep();
     try {
       const { id } = madeBefore
         ? await api<{ id: string }>("PUT", `/expenses/${madeBefore}`, { ...input, seen })
         : await api<{ id: string }>("POST", "/expenses", sentAs({ id: sentId, account, currency: own, waited: false, input }), timeLimit(20_000));
-      if (waiting) await dropWaiting(waiting.id);
+      if (storedId.current) await dropWaiting(storedId.current);
       return id;
     } catch (err) {
       if (err instanceof ApiError && err.details.code === "already_added") {
@@ -348,9 +359,12 @@ export function ExpenseForm({
       if (!(err instanceof NoAnswer) || madeBefore) throw err;
       if (!isInstalled()) throw new Error("There was no answer, so this may be saved or not. Save again once you're online: it won't be there twice.");
       if (photos.length) throw new Error("There's no connection, and photos can't be kept until there is. Leave them out to keep the expense on this device and send it later.");
-      const item = { id: sentId, account, group: groupId, group_name: state!.settings.group_name, currency: own, input, at: waiting?.at ?? Date.now(), tried };
-      const kept = await keepWaiting(await since, { ...item, insisted: Boolean(waiting?.insisted || waiting?.refused), refused: null, problem: null }, waiting?.id);
+      const kept = await keep();
       if (kept) return null;
+      if (kept === null)
+        throw new Error(
+          "There's no connection, and this device doesn't say whether it kept the expense. Save again: it won't be there twice. If you close this instead, look under “Waiting to be sent” before you enter it again.",
+        );
       throw new Error("There's no connection, and this device couldn't keep the expense. Leave this open and save again once you're online: it won't be there twice.");
     }
   }

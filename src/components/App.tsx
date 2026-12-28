@@ -18,7 +18,7 @@ import { InsightsTab } from "./tabs/InsightsTab";
 import { PeopleTab } from "./tabs/PeopleTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import { Avatar, Button, Card, cx, LoadFailed, Loading } from "./ui";
-import { AsOfNote } from "./Waiting";
+import { AsOfNote, NotCounted } from "./Waiting";
 
 const TABS = [
   { id: "expenses", label: "Expenses", icon: Receipt },
@@ -53,27 +53,33 @@ function useHashTab(): [TabId, (t: TabId) => void] {
   const select = (t: TabId) => {
     if (t === tab) return;
     // Not location.hash: that adds a history entry Next doesn't recognise, so Back from another page would
-    // change the URL without changing the screen.
-    window.history.pushState(null, "", `#${t}`);
+    // change the URL without changing the screen. With the path, so that a linked expense that isn't there yet doesn't open any more.
+    window.history.pushState(null, "", `${window.location.pathname}#${t}`);
     setTab(t);
   };
   return [tab, select];
 }
 
-/** Opens the expense a notification was about, once the group is there, and takes it out of the address again. */
+/**
+ * Opens the expense a notification was about, once the group is there, and takes it out of the address again. It's most likely newer than a copy of the group, so
+ * if that doesn't have it, it waits for the latest, unless someone opens something else or another tab in the meantime.
+ */
 function useLinkedExpense() {
-  const { state, setDialog } = useGroup();
+  const { state, asOf, dialog, setDialog } = useGroup();
+  const isOld = asOf !== null;
+  const isOpen = dialog !== null;
   useEffect(() => {
     if (!state) return;
     const url = new URL(window.location.href);
     const id = url.searchParams.get("expense");
     if (!id) return;
+    const expense = state.expenses.find((e) => e.id === id);
+    if (!expense && isOld && !isOpen) return;
     url.searchParams.delete("expense");
     window.history.replaceState(null, "", url);
     // Someone may have deleted it since. Then the group is as close as it gets.
-    const expense = state.expenses.find((e) => e.id === id);
-    if (expense) setDialog({ kind: "expense-detail", expense });
-  }, [state, setDialog]);
+    if (expense && !isOpen) setDialog({ kind: "expense-detail", expense });
+  }, [state, isOld, isOpen, setDialog]);
 }
 
 /** Opens the form of a payment again that someone was making in another app when the page was dropped. */
@@ -90,7 +96,7 @@ function useUnfinishedPayment() {
 }
 
 function Shell() {
-  const { state, asOf, blocked, loadError, reload, setDialog, activeMembers } = useGroup();
+  const { state, asOf, blocked, loadError, waiting, reload, setDialog, activeMembers } = useGroup();
   useUnfinishedPayment();
   // After that one, so if there are both, this is what opens.
   useLinkedExpense();
@@ -112,7 +118,12 @@ function Shell() {
 
   if (!state)
     return loadError ? (
-      <LoadFailed title="Couldn't load the group" message={loadError} notKept="This group wasn't opened on this device yet, so there's no copy to show." onRetry={reload}>
+      <LoadFailed
+        title="Couldn't load the group"
+        message={loadError}
+        notKept="This group wasn't opened on this device yet, or the device didn't keep a copy to show."
+        onRetry={reload}
+      >
         {/* An installed app has no Back button of its own. */}
         <Link href="/" className="mt-4 block text-sm font-medium underline underline-offset-2">
           Your groups
@@ -152,6 +163,7 @@ function Shell() {
           </div>
         </nav>
 
+        {(tab === "balances" || tab === "insights") && <NotCounted list={waiting} onShow={() => setTab("expenses")} className="mb-5" />}
         {tab === "expenses" && <ExpensesTab onAdd={addExpense} />}
         {tab === "balances" && <BalancesTab />}
         {tab === "people" && <PeopleTab onOpenSettings={() => setTab("settings")} />}
@@ -197,7 +209,7 @@ function BottomNav({ tab, setTab }: { tab: TabId; setTab: (t: TabId) => void }) 
 
 function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }) {
   const { state, activeMembers, me } = useGroup();
-  const { signOut, signOutError } = useSignOut();
+  const { signOut, signOutError } = useSignOut(state?.viewer.account);
   const s = state!;
 
   return (

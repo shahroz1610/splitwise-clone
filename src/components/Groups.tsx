@@ -26,7 +26,7 @@ export function Groups() {
   }, []);
   // Also loads when coming back from a group, which refreshes the balances.
   const { data: list, asOf, error, ended, reload } = useLoaded<GroupList>("/api/groups", onNext);
-  const { signOut, signOutError } = useSignOut();
+  const { signOut, signOutError } = useSignOut(list?.viewer.account);
   usePushOwner(list?.viewer.email);
   const waiting = useWaiting(list?.viewer.account);
   const onSent = useCallback(() => void reload(), [reload]);
@@ -35,7 +35,7 @@ export function Groups() {
   if (ended) return <AuthScreen />;
   if (!list)
     return error ? (
-      <LoadFailed title="Couldn't load your groups" message={error} notKept="They weren't loaded on this device yet, so there's no copy to show." onRetry={reload} />
+      <LoadFailed title="Couldn't load your groups" message={error} notKept="They weren't loaded on this device yet, or the device didn't keep a copy to show." onRetry={reload} />
     ) : (
       <Loading />
     );

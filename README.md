@@ -194,21 +194,23 @@ computer others use too.
 
 - **Looking things up** — your list of groups and each group you've opened on the device are there as last loaded, with balances, details and insights, and a note says from when. Not kept are
   photos, comments, the items of an expense that's split by item, invite links and UPI IDs. If the server answers with an error, you see that and not an old copy.
-- **Adding expenses** — they're listed under **Waiting to be sent**, only on this device, and no balance counts them yet. Until they're sent you can change or discard them. Exchange rates can
+- **Adding expenses** — they're listed under **Waiting to be sent**, only on this device, and no balance counts them yet, which Balances and Insights say. Until they're sent you can change or discard them. Exchange rates can
   be typed but not looked up. Photos, scans and repeating expenses need a connection, and so does every other change.
 - **Sending them** — happens by itself when the app is open and there's a connection, not in the background. Each expense has an id from the device, so it's saved once even if an answer
   got lost and it's sent again. That goes for adding with a connection too.
 - **If one can't be saved** — because someone on it left, its category is gone or the group's currency changed, it stays and says why, and you can correct or discard it. The others are sent anyway.
-- **Signing out** deletes all of it from the device, also without a connection, and asks first if something is still waiting. Without a connection the session itself can't be
-  ended on the server: this browser forgets it, and the app says so. If a session ends some other way, the copies are deleted as soon as the app notices, and expenses that wait stay hidden until the
-  same account signs in again. The sign-in screen says how many there are and can delete them.
+- **Changing what someone else changed** — what's open follows the latest data. If someone changed an expense, a payment or a repeating expense after you opened its form, saving says what it is
+  now and keeps what you typed. Saving again replaces it. That goes for all of the app, not only after being offline.
+- **Signing out** deletes all copies from the device and the expenses you still have waiting, also without a connection, and asks first if there are any. Without a connection the session itself
+  can't be ended on the server: this browser forgets it, and the app says so. If a session ends some other way, the copies are deleted as soon as the app notices, and expenses that wait stay hidden
+  until the same account signs in again. If someone else uses the device in the meantime, signing out keeps those: they can't see them. The sign-in screen says how many there are and can delete them.
 - **Being removed from a group** deletes the copy of it the next time the app has a connection. Nobody can take it back from a device that stays offline.
 
 The copies aren't encrypted beyond what the device does itself, so someone who can unlock it and knows how can read them.
 
 **The system can delete it.** Browsers may clear what a site keeps when space gets tight. The app asks them not to once something is waiting, but they decide. Safari deletes the
 data of websites that weren't used for 7 days. An app on the home screen [is exempt from that](https://webkit.org/tracking-prevention/), but removing it from the home screen can delete everything, and it has its own storage,
-apart from Safari's. So don't leave expenses waiting for weeks. If something can't be kept, the app says so instead of closing the form.
+apart from Safari's. So don't leave expenses waiting for weeks. If something can't be kept, or the device doesn't say whether it was, the app says so instead of closing the form.
 
 ## Importing from Splitwise
 
@@ -316,7 +318,7 @@ make stays in the local database until `db:reset`. One of them upgrades a filled
 there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103.
 Stand-ins answer instead of the services for scanning, notifications and exchange rates, so no test reaches a real one. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`,
-with the logs of the last five runs that failed.
+with the logs and traces of the last five runs that failed. The log also says which pages were asked for, and how that was answered.
 
 Check these by hand, because nothing automated covers them: looking up a rate at the real service, signing in with Google (needs a real Google project), installing the app on a
 phone, paying with real UPI apps (the link, scanning the code, and choosing a saved picture), sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
@@ -399,8 +401,10 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
 
 16. [`020_other_currencies.sql`](supabase/migrations/020_other_currencies.sql) — expenses in other currencies. No amount changes. The version before this keeps working on it, but doesn't
     know about them: if it saves such an expense, the amount in the group's currency stays, and the original one and the rate are gone.
-17. [`021_sent_once.sql`](supabase/migrations/021_sent_once.sql) — saving an expense only once however often it's sent, for [offline use](#offline-use). The version before this keeps working on it.
-    Run it before you deploy: without it no expense can be added.
+17. [`021_sent_once.sql`](supabase/migrations/021_sent_once.sql) — saving an expense only once however often it's sent, for [offline use](#offline-use), and not replacing what someone else
+    changed without saying so. The version before this keeps working on it. If you go back to that one, it ignores the ids: an expense that's sent again then, from an app that's still the newer one,
+    is there twice.
+    Run it before you deploy: without it groups can't be opened.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 

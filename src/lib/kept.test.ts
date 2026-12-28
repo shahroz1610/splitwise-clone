@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import "fake-indexeddb/auto";
 import type { ExpenseInput } from "./types";
@@ -37,7 +37,7 @@ const waiting = (id: string, account = "anna", more = {}) => ({
   ...more,
 });
 const add = async (...item: Parameters<typeof waiting>) => kept.keepWaiting(await kept.keepingSince(), waiting(...item));
-const ids = async (account = "anna") => (await kept.waitingOf(account)).map((w) => w.id);
+const ids = async (account = "anna") => (await kept.waitingOf(account))?.map((w) => w.id);
 
 /** Change what's stored behind its back. */
 async function store<T>(name: string, work: (s: IDBObjectStore) => IDBRequest<T>) {
@@ -134,12 +134,15 @@ describe("waiting expenses", () => {
     expect(await ids()).toEqual(["a"]);
   });
 
-  test("go when someone signs out, and one that was being sent then isn't kept", async () => {
+  test("go when their account signs out, and one that was being sent then isn't kept", async () => {
     await add("a");
+    await add("c", "ben");
     const since = await kept.keepingSince();
-    expect(await kept.dropEverything()).toBe(true);
+    expect([await kept.countWaiting("anna"), await kept.countWaiting("ben"), await kept.countWaiting()]).toEqual([1, 1, 2]);
+    expect(await kept.dropEverything("anna")).toBe(true);
     expect(await kept.keepWaiting(since, waiting("b"))).toBe(false);
-    expect(await kept.countWaiting()).toBe(0);
+    // What someone else has here isn't lost: whoever signs out can't see it.
+    expect([await ids(), await ids("ben")]).toEqual([[], ["c"]]);
   });
 
   test("are replaced by a corrected one, also under another id", async () => {
@@ -153,11 +156,11 @@ describe("waiting expenses", () => {
 
   test("aren't changed or deleted for something that was read before they were corrected", async () => {
     await add("a");
-    const [old] = await kept.waitingOf("anna");
+    const [old] = (await kept.waitingOf("anna"))!;
     await add("a", "anna", { input: { ...input, amount_cents: 500 } });
     expect(await kept.changeWaiting(old, null)).toBeNull();
     expect(await kept.changeWaiting(old, { tried: true })).toBeNull();
-    const [now] = await kept.waitingOf("anna");
+    const [now] = (await kept.waitingOf("anna"))!;
     expect(now).toMatchObject({ tried: false, input: { amount_cents: 500 } });
     expect(await kept.changeWaiting(now, { tried: true })).toMatchObject({ tried: true });
     expect(await kept.changeWaiting(now, null)).not.toBeNull();
@@ -179,7 +182,7 @@ describe("waiting expenses", () => {
     const other = new BroadcastChannel("splitwisely");
     other.onmessage = ({ data }) => heard.push(data);
     await add("a");
-    await kept.dropEverything();
+    await kept.dropEverything("anna");
     await Bun.sleep(20);
     other.close();
     expect(heard).toEqual(["here", "waiting", "signed out"]);
@@ -192,8 +195,9 @@ describe("storage that doesn't work", () => {
     await keep(LIST, list("anna"));
     expect(await kept.readCopy(LIST)).toBeNull();
     expect(await add("a")).toBe(false);
-    expect([await ids(), await kept.countWaiting()]).toEqual([[], 0]);
-    expect(await kept.dropEverything()).toBe(false);
+    // Not that there's nothing: nobody knows.
+    expect([await kept.waitingOf("anna"), await kept.countWaiting()]).toEqual([null, null]);
+    expect(await kept.dropEverything("anna")).toBe(false);
   };
   const quiet = () => spyOn(console, "warn").mockImplementation(() => {});
 
@@ -234,6 +238,75 @@ describe("storage that doesn't work", () => {
     expect(await kept.keepingSince()).toBeNull();
     warn.mockRestore();
   });
+
+  /** Someone else's turn, for so long that nobody waits for it. */
+  async function occupy(ms: number) {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const asked = indexedDB.open("splitwisely");
+      asked.onsuccess = () => resolve(asked.result);
+    });
+    const store = db.transaction(["waiting", "since"], "readwrite").objectStore("since");
+    const until = Date.now() + ms;
+    const goOn = () => {
+      if (Date.now() < until) store.get("now").onsuccess = () => goOn();
+      else db.close();
+    };
+    goOn();
+  }
+
+  test("in time: what's said to have failed isn't done later either", async () => {
+    const warn = quiet();
+    await add("a");
+    const since = await kept.keepingSince();
+    await occupy(3400);
+    expect(await kept.keepWaiting(since, waiting("b"), "a")).toBe(false);
+    await Bun.sleep(700);
+    expect(await ids()).toEqual(["a"]);
+    warn.mockRestore();
+  }, 10_000);
+
+  test("in time to open it: nothing begins after that", async () => {
+    const warn = quiet();
+    await add("a");
+    const since = await kept.keepingSince();
+    kept = await import(`./kept?${++count}`);
+    const { open } = indexedDB;
+    const slow = spyOn(globalThis.indexedDB, "open").mockImplementation((...args) => {
+      const asked = {} as IDBOpenDBRequest;
+      const real = open.apply(indexedDB, args);
+      real.onsuccess = async () => {
+        await Bun.sleep(3300);
+        Object.assign(asked, { result: real.result }).onsuccess!(new Event("success"));
+      };
+      return asked;
+    });
+    expect(await kept.keepWaiting(since, waiting("b"))).toBe(false);
+    await Bun.sleep(600);
+    slow.mockRestore();
+    expect(await ids()).toEqual(["a"]);
+    warn.mockRestore();
+  }, 10_000);
+
+  test("in time and can't be stopped: it says that nobody knows, and shows it if it was kept after all", async () => {
+    const warn = quiet();
+    await add("a");
+    const since = await kept.keepingSince();
+    const heard = mock(() => {});
+    // What it's like while it's being written.
+    const abort = spyOn(IDBTransaction.prototype, "abort").mockImplementation(() => {
+      throw new DOMException("It's being written.", "InvalidStateError");
+    });
+    await occupy(6400);
+    const stop = kept.onNews("waiting", heard);
+    expect(await kept.keepWaiting(since, waiting("b"))).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(0);
+    await Bun.sleep(700);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(await ids()).toEqual(["a", "b"]);
+    stop();
+    abort.mockRestore();
+    warn.mockRestore();
+  }, 15_000);
 
   test("because the system closed it, only once", async () => {
     await add("a");

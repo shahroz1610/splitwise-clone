@@ -100,46 +100,86 @@ const answer = <T>(asked: IDBRequest<T>) =>
     asked.onerror = () => reject(asked.error);
   });
 
-/** Do something with all three, all or nothing. It's only done once it's on the disk. `otherwise` is the answer if that fails or takes too long. */
-async function transaction<T>(mode: IDBTransactionMode, otherwise: T, work: (store: (name: string) => IDBObjectStore) => Promise<T>): Promise<T> {
+type Stores = (name: string) => IDBObjectStore;
+
+/** How long to wait for the storage. */
+const LIMIT_MS = 3000;
+
+const inTime = <T>(work: Promise<T>) =>
+  new Promise<T>((resolve, reject) => {
+    const limit = setTimeout(() => reject(new Error("The storage of this device doesn't answer.")), LIMIT_MS);
+    work.then(resolve, reject).finally(() => clearTimeout(limit));
+  });
+
+/**
+ * Do something with all three stores, all or nothing. It's only done once it's on the disk. If that fails or takes too long, "failed" means that nothing was done
+ * and nothing will be: one that hasn't begun never does, and one that has is undone. Only while it's being written can't it be stopped. If that doesn't end
+ * either, it's "unknown", and `onLate` is called if it was done after all.
+ */
+async function attempt<T>(mode: IDBTransactionMode, work: (store: Stores) => Promise<T>, onLate?: () => void): Promise<{ result: T } | "failed" | "unknown"> {
+  let gaveUp = false;
+  let tx: IDBTransaction | undefined;
   const run = async () => {
-    const begin = (db: IDBDatabase) => db.transaction([COPIES, WAITING, SINCE], mode, { durability: "strict" });
-    const db = await open();
-    let tx: IDBTransaction;
+    const begin = (db: IDBDatabase) => {
+      tx = db.transaction([COPIES, WAITING, SINCE], mode, { durability: "strict" });
+      return tx;
+    };
+    const ready = async () => {
+      const db = await open();
+      if (gaveUp) throw new Error("It's too late for this.");
+      return db;
+    };
+    const db = await ready();
+    let begun: IDBTransaction;
     try {
-      tx = begin(db);
+      begun = begin(db);
     } catch {
       // Phones can close it while the app is in the background.
       close(db);
-      tx = begin(await open());
+      begun = begin(await ready());
     }
     const done = new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
+      begun.oncomplete = () => resolve();
+      begun.onabort = () => reject(begun.error ?? new Error("It was undone."));
     });
     done.catch(() => {});
-    try {
-      const result = await work((name) => tx.objectStore(name));
-      await done;
-      return result;
-    } catch (err) {
-      try {
-        tx.abort();
-      } catch {
-        // It's over already.
-      }
-      throw err;
-    }
+    const result = await work((name) => begun.objectStore(name));
+    await done;
+    return result;
   };
+  const running = run();
   try {
-    return await Promise.race([run(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The storage of this device doesn't answer.")), 3000))]);
+    return { result: await inTime(running) };
   } catch (err) {
     console.warn("keeping something on this device failed", err);
-    return otherwise;
+    gaveUp = true;
+    try {
+      tx?.abort();
+      return "failed";
+    } catch {
+      // It's over already, or being written.
+    }
   }
+  let late = false;
+  running.then(
+    () => late && onLate?.(),
+    () => {},
+  );
+  const over = running.then(
+    (result) => ({ result }),
+    () => "failed" as const,
+  );
+  return inTime(over).catch(() => {
+    late = true;
+    return "unknown" as const;
+  });
 }
 
-type Stores = (name: string) => IDBObjectStore;
+/** The same for when it only matters whether it's known that it was done. `otherwise` is the answer if it isn't. */
+async function transaction<T>(mode: IDBTransactionMode, otherwise: T, work: (store: Stores) => Promise<T>): Promise<T> {
+  const outcome = await attempt(mode, work);
+  return typeof outcome === "string" ? otherwise : outcome.result;
+}
 
 const readSince = async (store: Stores): Promise<Since> => (await answer(store(SINCE).get("now"))) ?? { copies: 0, waiting: 0 };
 
@@ -197,12 +237,15 @@ export async function dropGroupCopy(groupId: string) {
   });
 }
 
-/** Someone signed out: delete everything, also what's waiting, and have the other tabs and windows start afresh. Returns whether that worked. */
-export async function dropEverything(): Promise<boolean> {
+/**
+ * This account signed out: delete all copies and what it has waiting, and have the other tabs and windows start afresh. What other accounts have waiting stays,
+ * for them: whoever signs out can't see it, so nobody could ask them about it. Returns whether that worked.
+ */
+export async function dropEverything(account: string | undefined): Promise<boolean> {
   const done = await transaction("readwrite", false, async (store) => {
     const since = await readSince(store);
     store(COPIES).clear();
-    store(WAITING).clear();
+    for (const { id } of (await allWaiting(store)).filter((w) => w.account === account)) store(WAITING).delete(id);
     store(SINCE).put({ copies: since.copies + 1, waiting: since.waiting + 1 }, "now");
     return true;
   });
@@ -213,26 +256,32 @@ export async function dropEverything(): Promise<boolean> {
 const readable = (item: Stored<Waiting>) => item.format === FORMAT;
 const allWaiting = async (store: Stores) => (await answer(store(WAITING).getAll())) as Stored<Waiting>[];
 
-/** What this account has waiting, the first one added first. */
-export function waitingOf(account: string): Promise<Waiting[]> {
-  return transaction<Waiting[]>("readonly", [], async (store) => (await allWaiting(store)).filter((w) => w.account === account && readable(w)).sort((a, b) => a.at - b.at));
+/** What this account has waiting, the first one added first. Null if the device doesn't say. */
+export function waitingOf(account: string): Promise<Waiting[] | null> {
+  return transaction<Waiting[] | null>("readonly", null, async (store) =>
+    (await allWaiting(store)).filter((w) => w.account === account && readable(w)).sort((a, b) => a.at - b.at),
+  );
 }
 
-/** How many are waiting on this device, whoever added them. */
-export const countWaiting = (): Promise<number> => transaction("readonly", 0, (store) => answer(store(WAITING).count()));
+/** How many this account has waiting, or without one how many there are on this device. Null if the device doesn't say. */
+export const countWaiting = (account?: string): Promise<number | null> =>
+  transaction<number | null>("readonly", null, async (store) => (await allWaiting(store)).filter((w) => account === undefined || w.account === account).length);
 
 /**
- * Keep an expense until it can be sent, in place of the one with the id `instead` if that's given. Returns false if that didn't work, and only then is it not
- * kept. `since` is from before it was sent the first time.
+ * Keep an expense until it can be sent, in place of the one with the id `instead` if that's given. Returns false if that didn't work, and only if it surely won't
+ * be kept, or null if nobody knows. `since` is from before it was sent the first time.
  */
-export async function keepWaiting(since: Since | null, item: Omit<Waiting, "version">, instead?: string): Promise<boolean> {
+export async function keepWaiting(since: Since | null, item: Omit<Waiting, "version">, instead?: string): Promise<boolean | null> {
   if (!since) return false;
-  const kept = await transaction("readwrite", false, async (store) => {
+  const keep = async (store: Stores) => {
     if ((await readSince(store)).waiting !== since.waiting) return false;
     if (instead) store(WAITING).delete(instead);
     store(WAITING).put({ ...item, version: newId(), format: FORMAT } satisfies Stored<Waiting>);
     return true;
-  });
+  };
+  const outcome = await attempt("readwrite", keep, () => tell("waiting"));
+  if (typeof outcome === "string") return outcome === "failed" ? false : null;
+  const kept = outcome.result;
   if (kept) {
     tell("waiting");
     // So that the system doesn't clear it when space gets tight. Browsers decide by themselves whether to.

@@ -26,7 +26,7 @@ export function AuthScreen({ subtitle }: { subtitle?: string }) {
 function StillWaiting() {
   const [count, setCount] = useState(0);
   useEffect(() => {
-    countWaiting().then(setCount);
+    countWaiting().then((n) => setCount(n ?? 0));
   }, []);
   if (!count) return null;
   const what = count === 1 ? "An expense that was added offline is" : `${count} expenses that were added offline are`;
@@ -41,7 +41,7 @@ function StillWaiting() {
         onClick={async () => {
           if (!window.confirm(`Delete ${count === 1 ? "it" : "them"} from this device? ${count === 1 ? "It's" : "They're"} saved nowhere else.`)) return;
           await dropAllWaiting();
-          setCount(await countWaiting());
+          setCount((await countWaiting()) ?? count);
         }}
       >
         Delete

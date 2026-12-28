@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { ApiError, NoAnswer, request, timeLimit } from "./request";
 
 const realFetch = globalThis.fetch;
@@ -37,4 +37,33 @@ test("taking too long is none either, but giving up on purpose is something else
     })) as unknown as typeof fetch;
   expect(await failure(timeLimit(5))).toBeInstanceOf(NoAnswer);
   expect(await failure(AbortSignal.abort())).toMatchObject({ name: "AbortError" });
+});
+
+test("once someone signed out nothing comes back any more, and nothing new is asked", async () => {
+  // One of its own, because nothing gets through it afterwards.
+  const { request, stopRequests }: typeof import("./request") = await import(`./request?${"over"}`);
+  const stopped: string[] = [];
+  let answerIt = (_: Response) => {};
+  globalThis.fetch = ((path: string, { signal }: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      answerIt = resolve;
+      signal!.addEventListener("abort", () => {
+        stopped.push(path);
+        reject(signal!.reason);
+      });
+    })) as unknown as typeof fetch;
+  const ended: string[] = [];
+  const ask = (name: string) =>
+    void request("GET", `/${name}`).then(
+      () => ended.push(name),
+      () => ended.push(name),
+    );
+  ask("before");
+  stopRequests();
+  answerIt(Response.json({}));
+  const asked = spyOn(globalThis, "fetch");
+  ask("after");
+  await Bun.sleep(5);
+  expect([stopped, ended]).toEqual([["/before"], []]);
+  expect(asked).toHaveBeenCalledTimes(0);
 });

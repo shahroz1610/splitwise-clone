@@ -1,5 +1,5 @@
 /** Builds the app, starts it against the local Supabase stack, and runs `api`, `browser` or both suites on it. */
-import { copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
@@ -10,9 +10,13 @@ import { startFakeRates } from "./support/fake-rates";
 
 const OUTPUT = join(ROOT, "e2e/.output");
 const SERVER_LOG = join(OUTPUT, "server.log");
+/** Where Playwright leaves the traces and screenshots of what failed, see its configuration. */
+const TRACES = join(OUTPUT, "browser");
+const NEXT = join(ROOT, "node_modules/next/dist/bin/next");
+/** Has the app print which pages were asked for, and how it answered. */
+const LOG_PAGES = join(ROOT, "e2e/support/log-pages.ts");
 
-/** The app's logs of runs that failed, which the next run would overwrite. */
-const FAILED_LOG = /^server-failed-.*\.log$/;
+/** How many runs that failed to keep something of. The next run would overwrite it. */
 const KEEP_FAILED = 5;
 
 /**
@@ -47,13 +51,13 @@ async function checkSchema(stack: LocalStack) {
     );
 }
 
-/** Set the app's log aside, and return where it is. Only the last few stay. */
-function keepLog() {
-  const kept = join(OUTPUT, `server-failed-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
-  copyFileSync(SERVER_LOG, kept);
-  const all = readdirSync(OUTPUT).filter((name) => FAILED_LOG.test(name));
-  for (const name of all.toSorted().slice(0, -KEEP_FAILED)) rmSync(join(OUTPUT, name));
-  return kept;
+/** Set something of a run that failed aside, and return where it is. Only the last few stay. */
+function keep(path: string, name: string, extension = "") {
+  const kept = `${name}-failed-${new Date().toISOString().replace(/[:.]/g, "-")}${extension}`;
+  cpSync(path, join(OUTPUT, kept), { recursive: true });
+  const all = readdirSync(OUTPUT).filter((other) => other.startsWith(`${name}-failed-`));
+  for (const old of all.toSorted().slice(0, -KEEP_FAILED)) rmSync(join(OUTPUT, old), { recursive: true });
+  return join(OUTPUT, kept);
 }
 
 async function buildApp(env: Record<string, string | undefined>) {
@@ -66,7 +70,7 @@ async function buildApp(env: Record<string, string | undefined>) {
 
 async function startApp(env: Record<string, string | undefined>, port: number, url: string, logFile: string) {
   const log = openSync(logFile, "w");
-  const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(port), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
+  const server = Bun.spawn(["bun", "--bun", "--preload", LOG_PAGES, NEXT, "start", "-p", String(port), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
     cwd: ROOT,
     env,
     stdin: "ignore",
@@ -154,6 +158,7 @@ await main(async () => {
     await Promise.all(servers.map((server) => server.exited));
     await Promise.all([push.stop(true), openRouter.stop(true), rates.stop(true)]);
   }
-  if (failed.length) console.log(`What the app printed: ${keepLog()}`);
+  if (failed.length) console.log(`What the app printed: ${keep(SERVER_LOG, "server", ".log")}`);
+  if (failed.includes("browser") && existsSync(TRACES)) console.log(`Traces and screenshots: ${keep(TRACES, "browser")}`);
   return failed.length ? 1 : 0;
 });

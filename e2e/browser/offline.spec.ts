@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { fillSignIn, openTab, signInAs, stat } from "../support/browser";
-import { expect, onDevice, test, untilKept } from "../support/connection";
+import { fillSignIn, openTab, signInAs, stat, twoFrames } from "../support/browser";
+import { type Connection, expect, onDevice, test, untilKept } from "../support/connection";
 import { createAccount, type Group, newGroup, newUser, PASSWORD } from "../support/fixtures";
 
 async function flat(page: Page, currency = "EUR") {
@@ -247,6 +247,100 @@ test("one that was changed after an earlier try got through changes that one", a
   expect(expenses.find((e) => e.description === "Taxi")!.amount_cents).toBe(1200);
 });
 
+test("one that was saved, deleted and corrected is known by its new id before it's sent", async ({ page, connection, context }) => {
+  const { anna, group } = await flat(page);
+  await open(page, group);
+  connection.happens = (method, path) => (isAdding(method, path) ? "lost" : null);
+  await add(page, "Taxi", "9");
+  await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
+  await anna.must("DELETE", group.path(`/expenses/${(await group.state()).expenses.find((e) => e.description === "Taxi")!.id}`));
+  await waiting(page).getByRole("button", { name: "Change" }).click();
+  await dialog(page).getByLabel("Amount (EUR)").fill("12");
+  connection.happens = () => null;
+  await save(page).click();
+  await expect(dialog(page).getByText("Save again to add this as a new one.")).toBeVisible();
+
+  // The app is closed while there's no answer yet.
+  connection.happens = (method, path) => (isAdding(method, path) ? "silent" : null);
+  await save(page).click();
+  await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
+  await page.close();
+  connection.happens = () => null;
+  const again = await context.newPage();
+  await again.goto(`/groups/${group.id}`);
+  await expect(again.getByRole("main").getByRole("button", { name: /Taxi/ })).toContainText("€12.00");
+  await expect.poll(async () => (await onDevice(again)).waiting).toEqual([]);
+  expect(await saved(group)).toEqual(["SecretDinner", "Taxi"]);
+});
+
+test("Balances says that something isn't counted, also with a connection, and leads there", async ({ page, connection, context }) => {
+  const { group } = await flat(page);
+  await open(page, group);
+  await connection.cut(context);
+  await add(page, "Taxi");
+  const counted = page.getByRole("status").filter({ hasText: "counted here" });
+  await expect(counted).toHaveCount(0);
+  await openTab(page, "Balances");
+  await expect(counted).toContainText("An expense on this device isn't counted here, because it isn't sent yet.");
+  connection.happens = (method, path) => (isAdding(method, path) ? { status: 409, body: '{"error":"Ben is no longer in the group."}' } : null);
+  await connection.restore(context);
+  await expect(counted).toContainText("because it couldn't be saved.");
+  await expect(note(page)).toHaveCount(0);
+  await counted.getByRole("button", { name: "Show" }).click();
+  await expect(waiting(page)).toContainText("Not saved: Ben is no longer in the group.");
+  await expect(counted).toHaveCount(0);
+  await openTab(page, "Insights");
+  await expect(counted).toBeVisible();
+});
+
+test.describe("a notification about an expense that isn't in the copy yet", () => {
+  /** Tap it with a connection so slow that the copy is shown first. */
+  async function tap(page: Page, connection: Connection) {
+    const { group } = await flat(page);
+    await open(page, group);
+    const id = await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], cents: 700, description: "Brunch" });
+    connection.happens = (_method, path) => (path === stateOf(group) ? "hangs" : null);
+    await page.goto(`/groups/${group.id}?expense=${id}`);
+    await expect(note(page)).toContainText("Still loading");
+    await expect(dialog(page)).toHaveCount(0);
+    return async () => {
+      connection.happens = () => null;
+      await focus(page);
+      await expect(page.getByRole("main").getByRole("button", { name: /Brunch/ })).toBeVisible();
+    };
+  }
+
+  test("opens it once the latest is there, and only once", async ({ page, connection }) => {
+    const answer = await tap(page, connection);
+    await answer();
+    await expect(dialog(page)).toContainText("Brunch");
+    await expect(page).toHaveURL(/\/groups\/[^?]+$/);
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    const again = page.waitForResponse((r) => r.url().endsWith("/state"));
+    await focus(page);
+    await (await again).finished();
+    await twoFrames(page);
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("doesn't open it any more after someone went to another tab or opened something else", async ({ page, connection }) => {
+    let answer = await tap(page, connection);
+    await openTab(page, "Balances");
+    await openTab(page, "Expenses");
+    await answer();
+    await expect(dialog(page)).toHaveCount(0);
+
+    answer = await tap(page, connection);
+    await page.getByRole("button", { name: "Add expense" }).first().click();
+    await dialog(page).getByLabel("Description").fill("Taxi");
+    connection.happens = () => null;
+    await focus(page);
+    await expect(note(page)).toHaveCount(0);
+    await expect(dialog(page).getByLabel("Description")).toHaveValue("Taxi");
+    await expect(page).toHaveURL(/\/groups\/[^?]+$/);
+  });
+});
+
 test("a refused one stays and says why, the others go on, and it can be corrected", async ({ page, connection, context }) => {
   const { anna, group } = await flat(page);
   await open(page, group);
@@ -390,6 +484,61 @@ test("the next person on the device sees nothing of the last one, whose waiting 
   await expect.poll(async () => (await onDevice(page)).waiting).toEqual([]);
 });
 
+test("signing out keeps what someone else has waiting, and neither asks about it nor shows it", async ({ page, connection, context }) => {
+  const { anna, group } = await flat(page);
+  const ben = await createAccount("Ben");
+  await open(page, group);
+  await connection.cut(context);
+  await add(page, "Taxi");
+  await context.clearCookies();
+  await connection.restore(context);
+  await page.goto("/");
+  await fillSignIn(page, ben.email, PASSWORD);
+  await expect(page.getByText("No groups yet")).toBeVisible();
+
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    return d.accept();
+  });
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByText("An expense that was added offline is still on this device.")).toBeVisible();
+  await expect(page.getByText(/Secret|Taxi/)).toHaveCount(0);
+  expect(asked).toEqual([]);
+  expect(await onDevice(page)).toMatchObject({ copies: [], waiting: [{}] });
+  await fillSignIn(page, anna.email, PASSWORD);
+  await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
+  await expect.poll(async () => (await onDevice(page)).waiting).toEqual([]);
+});
+
+test("an answer that comes late, here or in another window, doesn't bring the sign-in back", async ({ page, connection, context }) => {
+  const { group } = await flat(page);
+  await open(page, group);
+  const other = await context.newPage();
+  await open(other, group);
+  const cookies = (await context.cookies()).filter((c) => c.name.startsWith("sb-"));
+  expect(cookies.length).toBeGreaterThan(0);
+  // The server renews the sign-in with its answer, while signing out doesn't get through. The next page takes a while, so there's time for that.
+  const headers = { "set-cookie": cookies.map((c) => `${c.name}=${c.value}; path=/; max-age=9999`) };
+  let slow = 0;
+  connection.happens = (_method, path) => {
+    if (path === "/auth/signout") return "breaks";
+    if (path !== stateOf(group)) return { status: 503, body: "", type: "text/html", wait: 2500 };
+    slow++;
+    return { status: 500, body: "{}", headers, wait: 1200 };
+  };
+  await Promise.all([focus(page), focus(other)]);
+  await expect.poll(() => slow).toBe(2);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.waitForTimeout(3000);
+  connection.happens = () => null;
+  expect((await context.cookies()).filter((c) => c.name.startsWith("sb-"))).toEqual([]);
+  for (const p of [page, other]) {
+    await p.goto(`/groups/${group.id}`);
+    await expect(p.getByLabel("Email")).toBeVisible();
+  }
+});
+
 test("a session that ended is also noticed on the sign-in screen of an invite link", async ({ page, context }) => {
   const { group } = await flat(page);
   await open(page, group);
@@ -484,6 +633,37 @@ test("storage that doesn't work: nothing claims to be kept, and online it's as a
   await save(page).click();
   await expect(dialog(page)).toHaveCount(0);
   expect(await saved(group)).toEqual(["Online", "SecretDinner", "Taxi"]);
+});
+
+test("storage that takes too long doesn't keep it later after all, so entering it again doesn't make it two", async ({ page, connection, context }) => {
+  const { group } = await flat(page);
+  await open(page, group);
+  await fill(page, "Taxi", "9");
+  await connection.cut(context);
+  // Another window is at it for a while.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const asked = indexedDB.open("splitwisely");
+      asked.onsuccess = () => resolve(asked.result);
+    });
+    const store = db.transaction(["waiting", "since"], "readwrite").objectStore("since");
+    const until = Date.now() + 4000;
+    const goOn = () => {
+      if (Date.now() < until) store.get("now").onsuccess = goOn;
+      else db.close();
+    };
+    goOn();
+  });
+  await save(page).click();
+  await expect(dialog(page).getByText("this device couldn't keep the expense")).toBeVisible();
+  page.on("dialog", (d) => d.accept());
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await page.waitForTimeout(1500);
+  expect((await onDevice(page)).waiting).toEqual([]);
+  await add(page, "Taxi");
+  await connection.restore(context);
+  await expect(waiting(page)).toHaveCount(0);
+  expect(await saved(group)).toEqual(["SecretDinner", "Taxi"]);
 });
 
 test("storage that doesn't answer doesn't hold up loading and saving", async ({ page, connection, context }) => {

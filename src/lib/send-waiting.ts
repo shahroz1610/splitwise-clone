@@ -18,7 +18,7 @@ export async function sendWaiting(account: string): Promise<Set<string>> {
   sending = true;
   try {
     const all = async () => {
-      for (const item of await waitingOf(account)) {
+      for (const item of (await waitingOf(account)) ?? []) {
         if (item.refused) continue;
         const result = await sendOne(item);
         if (result === "stop") break;
@@ -48,7 +48,9 @@ async function sendOne(waiting: Waiting): Promise<"sent" | "not sent" | "stop"> 
     // Without an answer the others won't get one either, and what's for this account can't be sent while it isn't signed in.
     if (!(err instanceof ApiError) || err.status === 401 || err.details.code === "other_account") return "stop";
     const { status, message, details } = err;
-    if (status >= 500 || status === 408 || status === 429) await changeWaiting(item, { problem: message });
+    // One without a message isn't from the app, but from something in between, and says nothing about the expense.
+    const passes = status >= 500 || status === 408 || status === 429 || typeof details.error !== "string";
+    if (passes) await changeWaiting(item, { problem: message });
     else if (status !== 404)
       await changeWaiting(item, {
         problem: null,

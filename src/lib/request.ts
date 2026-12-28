@@ -25,16 +25,44 @@ export function timeLimit(ms: number): AbortSignal {
   return limit.signal;
 }
 
+const underWay = new Set<AbortController>();
+let isOver = false;
+
+/** Someone signed out, and the page is about to be left. Nothing that's still under way may come back: with any answer the server can renew the sign-in. */
+export function stopRequests() {
+  isOver = true;
+  for (const stop of underWay) stop.abort();
+}
+
 /** What a request sends: JSON, or a file as it is. */
 export type RequestBody = Record<string, unknown> | Blob;
 
 /** Call one of our JSON endpoints from the browser. Throws ApiError with the server's message when it fails, and NoAnswer if there wasn't any. */
 export async function request<T = unknown>(method: string, path: string, body?: RequestBody, signal?: AbortSignal): Promise<T> {
+  if (isOver) return new Promise(() => {});
+  const stop = new AbortController();
+  underWay.add(stop);
+  const onAbort = () => stop.abort(signal!.reason);
+  if (signal?.aborted) onAbort();
+  signal?.addEventListener("abort", onAbort);
+  try {
+    return await send<T>(method, path, body, signal, stop.signal);
+  } catch (err) {
+    // Whoever waits for it is about to be gone, and has nothing to say about it any more.
+    if (isOver) return new Promise(() => {});
+    throw err;
+  } finally {
+    underWay.delete(stop);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function send<T>(method: string, path: string, body: RequestBody | undefined, signal: AbortSignal | undefined, stop: AbortSignal): Promise<T> {
   const noAnswer = (err: unknown) => (signal?.aborted && signal.reason?.name !== "TimeoutError" ? err : new NoAnswer());
   const res = await fetch(path, {
     method,
     cache: "no-store",
-    signal,
+    signal: stop,
     ...(method !== "GET" &&
       (body instanceof Blob ? { headers: { "content-type": body.type }, body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })),
   }).catch((err) => {

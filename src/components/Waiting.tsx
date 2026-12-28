@@ -18,7 +18,7 @@ export function useWaiting(account: string | undefined): Waiting[] {
   useEffect(() => {
     if (!account) return;
     let open = true;
-    const read = () => waitingOf(account).then((list) => open && setFound({ account, list }));
+    const read = () => waitingOf(account).then((list) => open && list && setFound({ account, list }));
     read();
     const stop = onNews("waiting", read);
     return () => {
@@ -83,6 +83,26 @@ type Actions = {
   /** Try to send one again that was refused because of its group. */
   onAgain?: () => void;
 };
+
+/** Says next to amounts that they're without the expenses that aren't sent yet, and leads to those. */
+export function NotCounted({ list, onShow, className }: { list: Waiting[]; onShow: () => void; className?: string }) {
+  if (!list.length) return null;
+  const one = list.length === 1;
+  const refused = list.filter((w) => w.refused).length;
+  const why = refused === list.length ? "couldn't be saved" : `${one ? "isn't" : "aren't"} sent yet`;
+  return (
+    <div role="status" className={cx("flex items-center gap-3 rounded-xl border border-dashed border-border bg-surface px-4 py-3 text-sm", className)}>
+      <Hourglass size={18} className={cx("shrink-0", refused ? "text-owe" : "text-muted")} aria-hidden />
+      <p className="min-w-0 flex-1">
+        {one ? "An expense on this device isn't" : `${list.length} expenses on this device aren't`} counted here, because {one ? "it" : "they"} {why}.
+        {refused > 0 && refused < list.length && ` ${refused} of them couldn't be saved.`}
+      </p>
+      <Button size="sm" className="shrink-0" onClick={onShow}>
+        Show
+      </Button>
+    </div>
+  );
+}
 
 /** The expenses that aren't sent yet. */
 export function WaitingCard({ list, className, ...actions }: { list: Waiting[]; className?: string } & Actions) {

@@ -118,9 +118,24 @@ test("a refused one says why, isn't sent again, and doesn't hold up the others",
 
 test("one that an earlier try saved with something else in it keeps which that is", async () => {
   add("a");
-  answers.a = () => json(409, { error: "Saved after all", code: "already_added", id: "e1" });
+  answers.a = () => json(409, { error: "Saved after all", code: "already_added", id: "e1", seen: "2026" });
   await sendWaiting("anna");
-  expect(stored).toMatchObject([{ refused: { code: "already_added", saved: "e1" } }]);
+  expect(stored).toMatchObject([{ refused: { code: "already_added", saved: "e1", seen: "2026" } }]);
+});
+
+test.each([
+  ["a page", () => new Response("<h1>Blocked</h1>", { status: 403, headers: { "content-type": "text/html" } })],
+  ["JSON of something else", () => json(400, { message: "Blocked" })],
+])("a refusal that isn't from this app, but %s, doesn't count as one, and the others go on", async (_name, answer) => {
+  add("a");
+  add("b");
+  answers.a = answer;
+  await sendWaiting("anna");
+  expect(stored).toMatchObject([{ refused: null, problem: expect.any(String) }]);
+  expect(names()).toEqual(["a", "b"]);
+  delete answers.a;
+  await sendWaiting("anna");
+  expect(left()).toEqual([]);
 });
 
 test.each([500, 503, 408, 429])("a %i is tried again the next time, and the others go on", async (status) => {

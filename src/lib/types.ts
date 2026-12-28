@@ -304,8 +304,8 @@ export interface GroupList {
 /** What an invite link leads to, once signed in. */
 export type InviteDetails =
   | { status: "member"; group_id: string }
-  | { status: "removed"; group_name: string; viewer: Account }
-  | { status: "open"; group_name: string; viewer: Account; members: Pick<Member, "id" | "name" | "color">[] };
+  | { status: "removed"; group_name: string; viewer: Account & { account: string } }
+  | { status: "open"; group_name: string; viewer: Account & { account: string }; members: Pick<Member, "id" | "name" | "color">[] };
 
 /**
  * Payload the client sends to create/update an expense. Shares are computed on the server. With an `original`, what everyone paid, an exact split and the
