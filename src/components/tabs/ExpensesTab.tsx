@@ -4,6 +4,7 @@ import { Banknote, CircleCheck, MessageCircle, Paperclip, Pencil, Plus, Receipt,
 import { useMemo, useState } from "react";
 import { balanceChange } from "@/lib/balances";
 import { categoryIcon } from "@/lib/categories";
+import { formatOriginal } from "@/lib/currency";
 import { shortNames } from "@/lib/names";
 import type { Expense, Payment } from "@/lib/types";
 import { SchedulesCard } from "../Schedules";
@@ -183,8 +184,15 @@ function ExpenseRow({ e }: { e: Expense }) {
             </span>
           )}
         </p>
-        <p className="truncate text-xs text-muted">
+        <p className={cx("text-xs text-muted", !e.original && "truncate")}>
           {shortNames(payers)} {e.kind === "income" ? <span className="text-owed">got back</span> : "paid"} <span className="tabular">{fmt(e.amount_cents)}</span>
+          {/* On a phone that's a line of its own. */}
+          {e.original && (
+            <>
+              {" · "}
+              <span className="whitespace-nowrap tabular">{formatOriginal(e.original)}</span>
+            </>
+          )}
         </p>
       </div>
       {meId ? (

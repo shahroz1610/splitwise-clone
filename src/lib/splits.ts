@@ -43,15 +43,15 @@ export type RemainingResult = { ok: true; left: number; values: Map<string, numb
 /**
  * Share what's left of an exact or percent split. It goes to the people with nothing typed yet (`value` is null) or, when
  * everyone has something, evenly on top of what they have; a typed 0 leaves someone out. `left` and `values` are in the
- * unit people type: money or percent.
+ * unit people type: money or percent. `decimals` is how many the currency has that's typed in.
  */
-export function splitRemaining(type: "exact" | "percent", amountCents: number, entries: { member_id: string; value: number | null }[]): RemainingResult {
+export function splitRemaining(type: "exact" | "percent", amountCents: number, entries: { member_id: string; value: number | null }[], decimals = 2): RemainingResult {
   if (type === "exact" && !(amountCents > 0)) return { ok: false, error: "Enter the amount first." };
   if (entries.some((e) => Number.isNaN(e.value))) return { ok: false, error: "Correct what can't be read first." };
   if (entries.some((e) => (e.value ?? 0) < 0)) return { ok: false, error: `${type === "exact" ? "Amounts" : "Percentages"} can't be negative.` };
 
   // Whole cents or hundredths of a percent, or smaller steps if someone typed one: 33.333 can't be topped up to 100 in hundredths.
-  let steps = 100;
+  let steps = type === "exact" ? 10 ** decimals : 100;
   const isWhole = (n: number) => Math.abs(n - Math.round(n)) < 1e-6;
   while (type === "percent" && steps < 1e6 && !entries.every((e) => isWhole((e.value ?? 0) * steps))) steps *= 10;
   const typed = entries.map((e) => Math.round((e.value ?? 0) * steps));
@@ -67,13 +67,14 @@ export function splitRemaining(type: "exact" | "percent", amountCents: number, e
 }
 
 /** What's wrong when amounts per person don't come to the total, or null if they do. */
-function wrongTotal(sum: number, total: number): string | null {
+function wrongTotal(sum: number, total: number, decimals: number): string | null {
   const diff = total - sum;
-  return diff === 0 ? null : `Amounts add up to ${(sum / 100).toFixed(2)}, ${(Math.abs(diff) / 100).toFixed(2)} ${diff > 0 ? "short of" : "over"} the total.`;
+  const text = (n: number) => (n / 10 ** decimals).toFixed(decimals);
+  return diff === 0 ? null : `Amounts add up to ${text(sum)}, ${text(Math.abs(diff))} ${diff > 0 ? "short of" : "over"} the total.`;
 }
 
 /** What's wrong with who paid for an expense, or received an income, or null if nothing is. */
-export function payersError(kind: ExpenseKind, amountCents: number, payers: ExpensePayer[]): string | null {
+export function payersError(kind: ExpenseKind, amountCents: number, payers: ExpensePayer[], decimals = 2): string | null {
   const didWhat = kind === "income" ? "received it" : "paid";
   if (payers.length === 0) return `Choose who ${didWhat}.`;
   if (new Set(payers.map((p) => p.member_id)).size !== payers.length) return `A person appears twice in who ${didWhat}.`;
@@ -81,12 +82,13 @@ export function payersError(kind: ExpenseKind, amountCents: number, payers: Expe
   const wrong = wrongTotal(
     payers.reduce((a, p) => a + p.paid_cents, 0),
     amountCents,
+    decimals,
   );
   return wrong && `Who ${didWhat}: ${wrong[0].toLowerCase()}${wrong.slice(1)}`;
 }
 
-/** Turn the form's per-person inputs into exact cent shares for an expense. */
-export function computeSplits(amountCents: number, type: SplitType, entries: { member_id: string; value: number }[]): SplitResult {
+/** Turn the form's per-person inputs into exact cent shares for an expense. An exact split can be in a currency with more or fewer decimals, and then so is `amountCents`. */
+export function computeSplits(amountCents: number, type: SplitType, entries: { member_id: string; value: number }[], decimals = 2): SplitResult {
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
     return { ok: false, error: "Enter an amount greater than zero." };
   }
@@ -110,16 +112,17 @@ export function computeSplits(amountCents: number, type: SplitType, entries: { m
       };
     }
     case "exact": {
-      const cents = entries.map((e) => Math.round(e.value * 100));
+      const cents = entries.map((e) => Math.round(e.value * 10 ** decimals));
       if (cents.some((c) => c < 0)) return { ok: false, error: "Amounts can't be negative." };
       const wrong = wrongTotal(
         cents.reduce((a, b) => a + b, 0),
         amountCents,
+        decimals,
       );
       if (wrong) return { ok: false, error: wrong };
       return {
         ok: true,
-        shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: cents[i], input_value: cents[i] / 100 })),
+        shares: entries.map((e, i) => ({ member_id: e.member_id, share_cents: cents[i], input_value: cents[i] / 10 ** decimals })),
       };
     }
     case "percent": {

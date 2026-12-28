@@ -33,7 +33,14 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
   if (changes.length === 0) return { ok: true };
 
   update.updated_at = new Date().toISOString();
-  check(await db().from("groups").update(update).eq("id", group.id));
+  const result = await db().from("groups").update(update).eq("id", group.id);
+  // See keep_currency in the database.
+  if (result.error?.code === "RATE2")
+    throw new HttpError(
+      409,
+      `This group has expenses that were paid in another currency, with an exchange rate into ${group.settings.currency}. Those rates would be wrong, so its currency can't be changed. Deleted ones count too, because they can be restored.`,
+    );
+  check(result);
   const message = changes.join(", ");
   await logActivity(group.id, member.name, { kind: "settings_updated", message: message[0].toUpperCase() + message.slice(1) });
 });

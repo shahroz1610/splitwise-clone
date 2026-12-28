@@ -123,6 +123,47 @@ describe("reading a receipt", () => {
   });
 });
 
+describe("a receipt in another currency", () => {
+  const THAI = receipt([["item", "Curry", "180.00"], ["item", "Beer", "120.00"]], "300.00", { currency: "฿" }); // biome-ignore format: short
+
+  /** Scan with the form in this currency. */
+  async function form(currency: string) {
+    const { anna, group } = await flat("INR");
+    return async (answer: FakeReply) => {
+      const photo = await photoOf(answer);
+      const reply = await anna.send("POST", group.path(`/scan?currency=${currency}`), file(photo.png));
+      return { ...reply, sent: (await photo.requests()).length };
+    };
+  }
+
+  test("is read in that one, for someone to confirm, and only once", async () => {
+    const scan = await form("INR");
+    const { status, data, sent } = await scan(THAI);
+    expect([status, sent]).toEqual([200, 1]);
+    expect(data).toEqual({ printed: "฿", choices: [{ currency: "THB", scan: expect.objectContaining({ total_cents: 30_000 }) }] });
+    // Read in each that "$" can be, because dates and amounts can mean something else there.
+    const dollars = await scan(receipt([["item", "Tea", "2.50"]], "2.50", { currency: "$" }));
+    expect(dollars.data.choices.map((c: { currency: string }) => c.currency)).toEqual(["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "TWD", "MXN"]);
+    // What's wrong with it otherwise is still said.
+    expect(await scan(receipt([], null, { photo: "not_a_receipt", currency: "฿" }))).toMatchObject({ status: 422, data: { error: "There's no receipt in this photo." } });
+    expect(await scan(receipt([["item", "Tea", "2.50"]], "2.50", { currency: "XYZ" }))).toMatchObject({
+      status: 422,
+      data: { error: expect.stringContaining("This receipt is in XYZ") },
+    });
+  });
+
+  test("is filled in straight away if the form has that currency already", async () => {
+    const scan = await form("THB");
+    expect(await scan(THAI)).toMatchObject({ status: 200, data: { items: [{ amount_cents: 18_000 }, { amount_cents: 12_000 }], total_cents: 30_000 } });
+    expect((await scan(receipt([["item", "Tea", "20.00"]], "20.00", { currency: "₹" }))).data.choices).toMatchObject([{ currency: "INR", scan: { total_cents: 2000 } }]);
+  });
+
+  test("one that can't be chosen is refused before anything is sent", async () => {
+    const scan = await form("XXX");
+    expect(await scan(THAI)).toMatchObject({ status: 400, sent: 0 });
+  });
+});
+
 describe("when the service has a problem", () => {
   const error = (status: number, message = "Not today.") => ({ status, body: { error: { code: status, message } } });
   /** What the app printed so far. */

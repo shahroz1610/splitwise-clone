@@ -34,10 +34,27 @@ export interface Category {
   color: string;
 }
 
+/**
+ * What an expense was paid in, if that isn't the group's currency. Its other amounts are what this came to in the group's currency, and nothing that adds
+ * up amounts looks at this. The rate is the one that was used: it only changes if someone changes it.
+ */
+export interface Original {
+  /** By its code, like "THB". */
+  currency: string;
+  /** In the smallest unit of that currency: satang, but whole yen, and a thousandth of a Kuwaiti dinar. See decimalsOf. */
+  amount: number;
+  /** What one of it was in the group's currency, as an exact decimal number, like "2.7261". */
+  rate: string;
+  /** The day a rate that was looked up is of. Null if someone typed it. */
+  rate_date: string | null;
+}
+
 export interface ExpenseSplit {
   member_id: string;
   share_cents: number;
   input_value: number | null;
+  /** What was entered for them in the currency it was paid in. Only for an exact split with an `original`. */
+  original_amount?: number;
 }
 
 /** Money spent, or money that came back, such as a refund. Amounts are positive for both; `signed` says which way they count. */
@@ -47,6 +64,8 @@ export type ExpenseKind = "expense" | "income";
 export interface ExpensePayer {
   member_id: string;
   paid_cents: number;
+  /** The same in the currency they paid in, if the expense has an `original`. */
+  original_amount?: number;
 }
 
 export interface Expense {
@@ -54,6 +73,8 @@ export interface Expense {
   kind: ExpenseKind;
   description: string;
   amount_cents: number;
+  /** Only if it was paid in another currency than the group's. */
+  original?: Original;
   /** Who paid, or who received it if it's income. At least one, whoever had most of it first. */
   payers: ExpensePayer[];
   category: string;
@@ -76,7 +97,10 @@ export interface BillItem {
   member_ids: string[];
 }
 
-/** What the shares of an expense that's split by item come from. What it adds up to is the amount of the expense. */
+/**
+ * What the shares of an expense that's split by item come from. What it adds up to is the amount of the expense. The bill of something that was paid in
+ * another currency is there twice: in the group's, and as it was entered, with amounts like the one in Original.
+ */
 export interface Bill {
   items: BillItem[];
   /** These three are shared in proportion to what each person's items come to. 0 if there isn't any. */
@@ -86,7 +110,7 @@ export interface Bill {
 }
 
 /** Loaded when an expense is opened, like comments. `updated_at` is the one of the version of the expense it belongs to. */
-export type SavedBill = Bill & Pick<Expense, "updated_at">;
+export type SavedBill = Bill & Pick<Expense, "updated_at"> & { original?: Bill };
 
 /** The link of an expense that's split by item, for picking without an account, and what was picked through it. For people in the group. */
 export interface PickLink {
@@ -114,6 +138,8 @@ export interface PickView {
     tax_cents: number;
     tip_cents: number;
     discount_cents: number;
+    /** What's printed on it, if it was paid in another currency: the amounts of the items by their ids. */
+    original?: { currency: string; amount: number; items: Record<string, number>; tax_cents: number; tip_cents: number; discount_cents: number };
   };
   /** Changes with anything on the bill. */
   version: string;
@@ -241,6 +267,13 @@ export interface Scan {
   notes: string[];
 }
 
+/** The same if the receipt is in another currency than the form: read in each that it can be, because "$" is several. */
+export interface ScanInOther {
+  /** What's on it. */
+  printed: string;
+  choices: { currency: string; scan: Scan }[];
+}
+
 /** The signed-in account, as shown in the UI. */
 export interface Account {
   email: string;
@@ -271,11 +304,16 @@ export type InviteDetails =
   | { status: "removed"; group_name: string; viewer: Account }
   | { status: "open"; group_name: string; viewer: Account; members: Pick<Member, "id" | "name" | "color">[] };
 
-/** Payload the client sends to create/update an expense. Shares are computed on the server. */
+/**
+ * Payload the client sends to create/update an expense. Shares are computed on the server. With an `original`, what everyone paid, an exact split and the
+ * bill are in that currency, as they were typed, and `amount_cents` is what it came to when it was sent: the server checks it.
+ */
 export interface ExpenseInput {
   kind: ExpenseKind;
   description: string;
   amount_cents: number;
+  /** `to` is the currency of the group that the rate leads to. */
+  original?: (Original & { to: string }) | null;
   payers: ExpensePayer[];
   category: string;
   split_type: SplitType;
@@ -288,13 +326,19 @@ export interface ExpenseInput {
 }
 
 /** The same for one that repeats. */
-export interface ScheduleInput extends Omit<ExpenseInput, "expense_date"> {
+export interface ScheduleInput extends Omit<ExpenseInput, "expense_date" | "original"> {
   frequency: Frequency;
   /** The first one, or the next one when changing it. Null to leave the dates as they are. */
   date: string | null;
   end_date: string | null;
   /** Where a day starts when it does for whoever added it, like "Europe/Berlin". */
   time_zone: string;
+}
+
+/** An exchange rate that was looked up: what one of the currency was, in the group's, and on which day. */
+export interface FoundRate {
+  rate: string;
+  date: string;
 }
 
 export interface PaymentInput {

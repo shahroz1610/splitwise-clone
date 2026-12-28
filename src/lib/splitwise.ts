@@ -237,7 +237,7 @@ export function parseSplitwise(file: string, currency: string): SplitwiseResult 
       continue;
     }
     if (code.toUpperCase() !== currency) {
-      skip(`It's in ${code.toUpperCase()}, and this group is in ${currency}.`);
+      skip(`It's in ${code.toUpperCase()}, and this group is in ${currency}. The file has no exchange rate, so add it yourself.`);
       continue;
     }
     const day = readDate(dateText, order);

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { billTotal } from "../bill";
-import { ANSWER_SCHEMA, amountReader, parseAnswer, type ReceiptAnswer, readReceipt } from "./receipt";
+import { ANSWER_SCHEMA, amountReader, otherCurrencies, parseAnswer, type ReceiptAnswer, readReceipt } from "./receipt";
 
 const NOW = new Date("2026-12-25T12:00:00Z");
 type Line = ReceiptAnswer["lines"][number];
@@ -474,4 +474,77 @@ test("the schema asks for everything, so that hosts with a strict mode take it",
     if (s.items) check(s.items);
   };
   check(ANSWER_SCHEMA);
+});
+
+describe("in another currency than the group's", () => {
+  const others = (currency: string | null, form = "INR") => otherCurrencies(answer({ currency }), form);
+
+  test("what's printed says which it can be", () => {
+    expect(others("฿")).toEqual(["THB"]);
+    expect(others("THB")).toEqual(["THB"]);
+    expect(others("Rp")).toEqual(["IDR"]);
+    expect(others("US$")).toEqual(["USD"]);
+    expect(others("kr")).toEqual(["SEK", "NOK", "DKK", "ISK"]);
+    // It may well be, so that has to be asked. Not if the form is in one of them.
+    expect(others("$")).toEqual(["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "TWD", "MXN"]);
+    expect(others("$", "CAD")).toEqual([]);
+    expect(others("Rs.")).toEqual([]);
+    expect(others("Rs.", "THB")).toEqual(["INR", "PKR", "NPR", "LKR", "MUR"]);
+    // Nothing is made up for what isn't known, or isn't there.
+    for (const printed of [null, "", "beans", "XYZ", "ЛВ", "constructor"]) expect(others(printed), String(printed)).toEqual([]);
+  });
+
+  /** Read it in a currency that isn't the group's. */
+  function foreign(currency: string, changes: Partial<ReceiptAnswer>) {
+    const result = readReceipt(answer({ currency, date_printed: null, date: null, ...changes }), currency, NOW, true);
+    if (!result.ok) throw new Error(result.error);
+    return result.scan;
+  }
+
+  test("amounts are in its smallest unit", () => {
+    expect(foreign("THB", { lines: [item("Curry", "฿180.00"), line("tax_added", "VAT", "12.60")], total: "192.60" })).toMatchObject({
+      items: [{ name: "Curry", amount_cents: 18_000 }],
+      tax_cents: 1260,
+      total_cents: 19_260,
+      notes: [],
+    });
+    expect(foreign("JPY", { lines: [item("Ramen", "¥1,200")], total: "1,200" })).toMatchObject({ items: [{ amount_cents: 1200 }], total_cents: 1200, notes: [] });
+    expect(foreign("VND", { lines: [item("Pho", "65.000"), item("Tea", "5.000 ₫")], total: "70.000" })).toMatchObject({
+      items: [{ amount_cents: 65_000 }, { amount_cents: 5000 }],
+      total_cents: 70_000,
+    });
+    // It has decimals, but nobody prints them.
+    expect(foreign("IDR", { lines: [item("Nasi", "Rp 45.000")], total: "Rp45.000" })).toMatchObject({ items: [{ amount_cents: 4_500_000 }], total_cents: 4_500_000 });
+    // In the group's own currency yen are in hundredths, as ever.
+    expect(scan({ currency: "¥", lines: [item("Ramen", "¥1,200")], total: "1,200" }, "JPY").total_cents).toBe(120_000);
+  });
+
+  test("dinars have three decimals", () => {
+    expect(foreign("KWD", { lines: [item("Tea", "0.750"), item("Feast", "1,212.500"), item("Free", "3")], total: "KD 1,216.250" })).toMatchObject({
+      items: [{ amount_cents: 750 }, { amount_cents: 1_212_500 }, { amount_cents: 3000 }],
+      total_cents: 1_216_250,
+      notes: [],
+    });
+    const read = (all: string[]) => all.map(amountReader(all, "KWD", true));
+    expect(read(["1,250", "0,500-"])).toEqual([1250, -500]);
+    // Which of the two is for decimals?
+    expect(read(["1,250", "1.250"])).toEqual([null, null]);
+    expect(read(["12.50", "x", "1.250.500", ""])).toEqual([null, null, null, null]);
+  });
+
+  test("a note has the amounts in that currency", () => {
+    const { notes } = foreign("THB", { lines: [item("Tea", "50.00"), line("tax_included", "VAT", "3.50")], total: "53.50" });
+    expect(notes.join(" ").replace(/\u00a0/g, " ")).toContain("Tax of THB 3.50 looks like");
+  });
+
+  test("dates are in the order that's usual there", () => {
+    const dateIn = (currency: string, date_printed: string) => foreign(currency, { date_printed }).date;
+    expect(dateIn("THB", "03/04/2026")).toBe("2026-04-03");
+    // The Thai year.
+    expect(dateIn("THB", "03/04/2569")).toBeNull();
+    expect(dateIn("KRW", "26/03/04")).toBeNull();
+    expect(dateIn("KRW", "2026.03.04")).toBe("2026-03-04");
+    expect(dateIn("PHP", "03/04/2026")).toBeNull();
+    expect(dateIn("PHP", "03/14/2026")).toBe("2026-03-14");
+  });
 });

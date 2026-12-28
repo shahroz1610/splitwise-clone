@@ -17,25 +17,32 @@ interface Fraction {
 
 class SumError extends Error {}
 
-const [ZERO, TWO, HUNDRED] = [0, 2, 100].map(BigInt);
+const [ZERO, TWO] = [0, 2].map(BigInt);
 const SAME_AS: Record<string, string> = { "×": "*", "÷": "/", "−": "-" };
 // Far longer than any real sum. Keeps a pasted wall of brackets from exhausting the stack.
 const MAX_LENGTH = 200;
 
-/** Read an amount field: a plain amount, by the usual rules, or a sum such as "12,50 + 8 * 2" of amounts that each follow them. */
-export function readAmount(text: string): TypedAmount {
+/**
+ * Read an amount field: a plain amount, by the usual rules, or a sum such as "12,50 + 8 * 2" of amounts that each follow them. In a currency with more or
+ * fewer decimals, `cents` counts its smallest unit.
+ */
+export function readAmount(text: string, decimals = 2): TypedAmount {
   // A sign in front is part of the number.
   const isSum = /[-+*/()×÷−]/.test(text.trim().replace(/^[-+]/, ""));
-  if (!isSum) return { cents: toCents(text), error: ambiguousAmount(text), isSum };
+  if (!isSum) {
+    const cents = toCents(text, decimals);
+    const broken = decimals === 0 && Number.isNaN(cents) && !Number.isNaN(toCents(text));
+    return { cents, error: broken ? "This currency has no decimals." : ambiguousAmount(text, false, decimals), isSum };
+  }
   try {
-    return { cents: evaluate(text), error: null, isSum };
+    return { cents: evaluate(text, decimals), error: null, isSum };
   } catch (err) {
     if (err instanceof SumError) return { cents: NaN, error: err.message, isSum };
     throw err;
   }
 }
 
-function evaluate(text: string): number {
+function evaluate(text: string, decimals: number): number {
   if (text.length > MAX_LENGTH) throw new SumError("That sum is too long.");
   const tokens = (text.match(/[\d.,]+|\S/g) ?? []).map((t) => SAME_AS[t] ?? t);
   let at = 0;
@@ -74,13 +81,13 @@ function evaluate(text: string): number {
 
   function number(): Fraction {
     const token = tokens[at] ?? "";
-    const unclear = ambiguousAmount(token, true);
+    const unclear = ambiguousAmount(token, true, decimals);
     if (unclear) throw new SumError(unclear);
     const digits = parseDigits(token);
     if (digits === null) throw unreadable();
     at++;
-    const [whole, decimals = ""] = digits.split(".");
-    return { n: BigInt(whole + decimals), d: BigInt(10) ** BigInt(decimals.length) };
+    const [whole, rest = ""] = digits.split(".");
+    return { n: BigInt(whole + rest), d: BigInt(10) ** BigInt(rest.length) };
   }
 
   const unreadable = () => new SumError(at >= tokens.length ? "That sum isn't finished yet." : "Can't read that sum. Check the numbers and signs in it.");
@@ -89,7 +96,7 @@ function evaluate(text: string): number {
   if (at < tokens.length) throw unreadable();
   // Dividing by something negative leaves the minus sign underneath.
   const [top, bottom] = d < ZERO ? [-n, -d] : [n, d];
-  const cents = top <= ZERO ? 0 : Number((top * HUNDRED * TWO + bottom) / (bottom * TWO));
+  const cents = top <= ZERO ? 0 : Number((top * BigInt(10 ** decimals) * TWO + bottom) / (bottom * TWO));
   if (cents < 1) throw new SumError("That sum has to come to more than zero.");
   if (!Number.isSafeInteger(cents)) throw new SumError("That sum is too large.");
   return cents;

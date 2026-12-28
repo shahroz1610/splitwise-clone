@@ -1,11 +1,13 @@
 import "server-only";
+import { PAID_IN } from "../currency";
 import { cleanImage, type ImageFile } from "../image-file";
-import type { Scan } from "../types";
+import { oneLine } from "../text";
+import type { Scan, ScanInOther } from "../types";
 import type { Viewer } from "./auth";
 import { check, HttpError } from "./http";
 import { askAboutReceipt, type Failure } from "./openrouter";
 import { imageFrom, loadPhoto } from "./photo";
-import { readReceipt } from "./receipt";
+import { otherCurrencies, readReceipt } from "./receipt";
 import { db } from "./supabase";
 
 /** How many photos can be read in a day, in UTC. Each costs money, and anyone can sign up. A second try counts too. */
@@ -28,11 +30,15 @@ const MESSAGES: Record<Exclude<Failure["reason"], "limit">, [status: number, mes
 
 /**
  * Read a receipt: the photo in the request body, or one that an expense already has. Saves nothing. Only the photo is sent, without its metadata, so not
- * who's asking or for which group.
+ * who's asking or for which group. ?currency= is what the form is in. If the receipt turns out to be in another one, nothing is assumed: the answer has it read
+ * in each it can be, for someone to choose. Pages from before that was possible don't say, and only take the group's.
  */
-export async function scanReceipt(body: Record<string, unknown>, req: Request, viewer: Viewer): Promise<Scan> {
+export async function scanReceipt(body: Record<string, unknown>, req: Request, viewer: Viewer): Promise<Scan | ScanInOther> {
   const key = scanKey();
   if (!key) throw new HttpError(404, "Reading receipts isn't set up for this app.");
+  const own = viewer.group.settings.currency;
+  const asked = new URL(req.url).searchParams.get("currency");
+  if (asked !== null && asked !== own && !PAID_IN.includes(asked)) throw new HttpError(400, "Choose another currency.");
   // Another site can't send that from a browser without asking first, so it can't use up anyone's scans.
   if (body.photo_id === undefined && !req.headers.get("content-type")?.startsWith("image/")) throw new HttpError(415, "Send a photo.");
   const image = body.photo_id === undefined ? await imageFrom(req) : await storedImage(body, viewer);
@@ -58,7 +64,12 @@ export async function scanReceipt(body: Record<string, unknown>, req: Request, v
     }
     throw new HttpError(...MESSAGES[reason]);
   }
-  const result = readReceipt(reading.answer, viewer.group.settings.currency);
+  const read = (currency: string) => readReceipt(reading.answer, currency, new Date(), currency !== own);
+  const others = asked === null ? [] : otherCurrencies(reading.answer, asked).map((currency) => ({ currency, result: read(currency) }));
+  const choices = others.flatMap(({ currency, result }) => (result.ok ? [{ currency, scan: result.scan }] : []));
+  if (choices.length) return { printed: oneLine(reading.answer.currency!).slice(0, 20), choices };
+  // What's wrong with it otherwise has nothing to do with the currency.
+  const result = others[0]?.result ?? read(asked ?? own);
   if (!result.ok) throw new HttpError(422, result.error);
   return result.scan;
 }

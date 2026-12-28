@@ -49,9 +49,10 @@ export function billError(bill: Bill): string | null {
 /**
  * What everyone on a bill owes. Someone's part of the total is what their part of the items is of all items, so tax, tip and discount are
  * shared in that proportion. It's all one exact calculation, rounded once at the end. Leftover cents that could go to several people go by
- * their ids, so neither the order of the items nor where this runs makes a difference.
+ * their ids, so neither the order of the items nor where this runs makes a difference. `total` is for a bill in another currency than the group's: what it
+ * came to in the group's.
  */
-export function splitBill(bill: Bill): SplitResult {
+export function splitBill(bill: Bill, total = billTotal(bill)): SplitResult {
   const error = billError(bill);
   if (error) return { ok: false, error };
   // Counted in a fraction of a cent that every item can be divided into.
@@ -63,7 +64,7 @@ export function splitBill(bill: Bill): SplitResult {
   }
   const ids = [...weights.keys()].sort();
   const parts = allocateExactly(
-    billTotal(bill),
+    total,
     ids.map((id) => weights.get(id)!),
   );
   return { ok: true, shares: ids.map((member_id, i) => ({ member_id, share_cents: parts[i], input_value: null })) };

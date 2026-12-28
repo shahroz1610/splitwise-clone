@@ -22,6 +22,7 @@ export function AmountInput({
   value,
   onChange,
   fmt,
+  decimals,
   suffix,
   className,
   wrapperClassName,
@@ -33,6 +34,8 @@ export function AmountInput({
   value: string;
   onChange: (value: string) => void;
   fmt: (cents: number) => string;
+  /** How many the currency has, if that isn't two. */
+  decimals?: number;
   suffix?: ReactNode;
   className?: string;
   wrapperClassName?: string;
@@ -48,7 +51,7 @@ export function AmountInput({
   const [active, setActive] = useState(false);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
-  const { cents, error, isSum } = readAmount(value);
+  const { cents, error, isSum } = readAmount(value, decimals);
 
   function insert(symbol: string) {
     const el = input.current!;

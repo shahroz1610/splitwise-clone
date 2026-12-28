@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
+import { unitOf, unitToInput } from "@/lib/currency";
 import { usableDefault } from "@/lib/default-split";
 import { hasAgreedToLeave } from "@/lib/leave";
-import { centsToInput } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
 import { ApiError } from "@/lib/request";
@@ -16,6 +16,7 @@ import { isVisible } from "@/lib/text";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Scan, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
+import { CurrencySelect, draftRate, ExchangeFields, readExchange } from "./Exchange";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { ScanPhotos } from "./ScanPhotos";
@@ -29,8 +30,8 @@ const SEVERAL = "several";
 const ONCE = "once";
 
 /**
- * To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. If the people
- * on it are the ones who picked it through a link, `picks` says which those are. Saving uses them up.
+ * To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item, as it was
+ * entered. If the people on it are the ones who picked it through a link, `picks` says which those are. Saving uses them up.
  */
 export function ExpenseForm({
   expense,
@@ -47,8 +48,23 @@ export function ExpenseForm({
 }) {
   /** What the form starts out with. */
   const source = expense ?? schedule ?? null;
-  const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
-  const currency = state?.settings.currency ?? "USD";
+  const { activeMembers, state, category: categoryOf, meId, api } = useGroup();
+  const own = state?.settings.currency ?? "USD";
+  /** What the expense was paid in when it was saved, if that's another currency. */
+  const original = expense?.original;
+  const [currency, setCurrency] = useState(original?.currency ?? own);
+  const foreign = currency !== own;
+  /** What amounts are typed in, except the total in the group's currency. */
+  const unit = unitOf(currency, own);
+  const { fmt } = unit;
+  const [rate, setRate] = useState(() => draftRate(original));
+  const [knownOwn, setKnownOwn] = useState(own);
+  if (own !== knownOwn) {
+    // Someone changed the group's currency meanwhile. The rate leads to the one from before.
+    setKnownOwn(own);
+    if (currency === knownOwn) setCurrency(own);
+    setRate(draftRate());
+  }
 
   const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id).concat(savedBill?.items.flatMap((i) => i.member_ids) ?? []) : []);
 
@@ -56,7 +72,7 @@ export function ExpenseForm({
   const income = kind === "income";
   const [description, setDescription] = useState(source?.description ?? "");
   /** What's typed as the amount. A split by item doesn't use it, because there the items say what it is. */
-  const [amount, setAmount] = useState(source && !savedBill ? centsToInput(source.amount_cents) : "");
+  const [amount, setAmount] = useState(source && !savedBill ? unitToInput(original?.amount ?? source.amount_cents, unit) : "");
   /** The amount that was taken over from the items when another split was chosen. Nobody typed that one. */
   const [fromItems, setFromItems] = useState<string | null>(null);
   /** The amount that was taken from a receipt because the items come to something else, and what to call it. */
@@ -64,7 +80,9 @@ export function ExpenseForm({
   const [paidBy, setPaidBy] = useState(source?.payers[0].member_id ?? meId ?? activeMembers[0]?.id ?? "");
   const [several, setSeveral] = useState(source !== null && source.payers.length > 1);
   /** With several payers, what's typed next to each. */
-  const [paid, setPaid] = useState<Record<string, string>>(() => (several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, centsToInput(p.paid_cents)])) : {}));
+  const [paid, setPaid] = useState<Record<string, string>>(() =>
+    several ? Object.fromEntries(source!.payers.map((p) => [p.member_id, unitToInput(p.original_amount ?? p.paid_cents, unit)])) : {},
+  );
   const [category, setCategory] = useState(source?.category ?? GENERAL);
   const [firstDate] = useState(expense?.expense_date ?? schedule?.next_date ?? today());
   const [date, setDate] = useState(firstDate);
@@ -76,8 +94,9 @@ export function ExpenseForm({
     if (source)
       return draftSplit(
         source.split_type,
-        source.splits.map((s) => ({ member_id: s.member_id, value: s.input_value })),
+        source.splits.map((s) => ({ member_id: s.member_id, value: s.original_amount === undefined ? s.input_value : s.original_amount / 10 ** unit.decimals })),
         savedBill,
+        unit,
       );
     const usual = usableDefault(state!.default_split, activeMembers);
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
@@ -99,7 +118,7 @@ export function ExpenseForm({
   // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
   const entered = {
-    fields: [kind, description, amount, paidBy, several, filled(paid), category, date, repeat, endDate, notes],
+    fields: [kind, description, amount, paidBy, several, filled(paid), category, date, repeat, endDate, notes, currency, foreign && [rate.typed, rate[rate.typed]]],
     split: [split.type, split.selected, allValues(split)],
     bill: [usedItems(split.bill).map(({ name, amount, people }) => [name, amount, people]), extras],
     photos: photos.length,
@@ -128,50 +147,64 @@ export function ExpenseForm({
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
 
-  const typed = readAmount(amount);
-  const bill = split.type === "itemized" ? readBill(split.bill) : null;
+  const typed = readAmount(amount, unit.decimals);
+  const bill = split.type === "itemized" ? readBill(split.bill, unit) : null;
   const notPicked = bill ? bill.items.flatMap((i, n) => (i.member_ids.length ? [] : [isVisible(i.name) ? `“${i.name}”` : itemLabel("", n)])) : [];
-  const amountCents = bill ? billTotal(bill) : typed.cents;
+  /** In the currency it was paid in. */
+  const amountPaid = bill ? billTotal(bill) : typed.cents;
+  const exchange = foreign ? readExchange(rate, amountPaid, currency, own) : null;
+  /** In the group's. */
+  const amountCents = exchange ? exchange.cents : amountPaid;
+  const notForeign = foreign && repeats ? `An expense that repeats has to be in ${own}: nobody can know the exchange rates of the ones to come.` : null;
   const notByItem = income ? "Money back can't be split by item." : repeats ? "An expense that repeats can't be split by item." : null;
   /** How the items differ from an amount that was typed before, if they do. */
   const difference = bill && amount.trim() ? differenceTo(typed.cents) : null;
 
   function differenceTo(entered: number) {
     if (Number.isNaN(entered)) return `“${amount.trim()}”, which you entered as the amount, can't be read.`;
-    if (Number.isNaN(amountCents) || entered === amountCents) return null;
+    if (Number.isNaN(amountPaid) || entered === amountPaid) return null;
     const what = `${fmt(entered)} ${amount === fromReceipt?.amount ? fromReceipt.words : "you entered"}`;
-    return entered > amountCents
-      ? `${fmt(entered - amountCents)} of the ${what} isn't in the items yet.`
-      : `The items come to ${fmt(amountCents - entered)} more than the ${what}.`;
+    return entered > amountPaid ? `${fmt(entered - amountPaid)} of the ${what} isn't in the items yet.` : `The items come to ${fmt(amountPaid - entered)} more than the ${what}.`;
   }
 
   function changeType(type: SplitType) {
     if (type === "itemized" && amount === fromItems) setAmount("");
-    if (bill && !amount.trim() && amountCents > 0) {
-      setAmount(centsToInput(amountCents));
-      setFromItems(centsToInput(amountCents));
+    if (bill && !amount.trim() && amountPaid > 0) {
+      setAmount(unitToInput(amountPaid, unit));
+      setFromItems(unitToInput(amountPaid, unit));
     }
+  }
+
+  /** What's typed stays as it is, and is in the other currency then. A rate is only right for the one it was entered for. */
+  function changeCurrency(to: string) {
+    if (to === currency) return;
+    setCurrency(to);
+    setRate(draftRate(to === original?.currency ? original : undefined));
   }
 
   /**
    * Fill in what was read from a receipt. Nothing that was typed is replaced, except what's on the bill if that was chosen. Returns what to say about it:
-   * what was filled in, and what to check.
+   * what was filled in, and what to check. The receipt can be in another currency than what's chosen, and then replaces that too.
    */
-  function fillIn(scan: Scan, how: "replace" | "add"): string[] {
+  function fillIn(scan: Scan, how: "replace" | "add", scanned = currency): string[] {
+    changeCurrency(scanned);
+    const unit = unitOf(scanned, own);
+    const { fmt } = unit;
+    const typed = readAmount(amount, unit.decimals);
     const add = how === "add";
-    const next = fillBill(split.bill, scan, add);
-    setSplit((d) => ({ ...withType(d, "itemized", people), bill: fillBill(d.bill, scan, add) }));
+    const next = fillBill(split.bill, scan, add, unit);
+    setSplit((d) => ({ ...withType(d, "itemized", people), bill: fillBill(d.bill, scan, add, unit) }));
 
-    const total = (draft: typeof next) => billTotal(readBill(draft));
-    const alone = total(fillBill(split.bill, scan, false));
+    const total = (draft: typeof next) => billTotal(readBill(draft, unit));
+    const alone = total(fillBill(split.bill, scan, false, unit));
     const wasOnReceipt = amount !== "" && amount === fromReceipt?.amount;
     const says: string[] = [];
     if (!amount.trim() || amount === fromItems || wasOnReceipt) {
       const before = !add ? 0 : wasOnReceipt ? typed.cents : total(split.bill);
       const expected = before + (scan.total_cents ?? alone);
       const differs = !Number.isNaN(expected) && expected !== total(next);
-      setAmount(differs ? centsToInput(expected) : "");
-      setFromReceipt(differs ? { amount: centsToInput(expected), words: add ? "it should come to with the receipt" : "on the receipt" } : null);
+      setAmount(differs ? unitToInput(expected, unit) : "");
+      setFromReceipt(differs ? { amount: unitToInput(expected, unit), words: add ? "it should come to with the receipt" : "on the receipt" } : null);
     } else if (!add && scan.total_cents !== null && scan.total_cents !== typed.cents) {
       says.push(`The receipt says ${fmt(scan.total_cents)}. The amount you entered stays as it is.`);
     }
@@ -182,7 +215,7 @@ export function ExpenseForm({
       );
     else if (scan.total_cents !== null && !scan.total_doubtful) says.push(`Together that's ${fmt(alone)}, as it says on the receipt.`);
 
-    const filledIn = listed(fillBill(split.bill, scan, false));
+    const filledIn = listed(fillBill(split.bill, scan, false, unit));
     if (!source && !description.trim() && scan.description) {
       setDescription(scan.description);
       filledIn.push("the description");
@@ -198,25 +231,29 @@ export function ExpenseForm({
     e.preventDefault();
     setError(null);
     if (!description.trim()) return setError("Add a description.");
+    if (notForeign) return setError(notForeign);
     if (bill) {
-      const wrongBill = notByItem ? `${notByItem} Choose another way to split it.` : (unclearBill(split.bill) ?? billError(bill));
+      const wrongBill = notByItem ? `${notByItem} Choose another way to split it.` : (unclearBill(split.bill, unit) ?? billError(bill));
       if (wrongBill) return setError(wrongBill);
       if (difference) return setError(`${difference} Correct the items, or use what they come to as the amount.`);
     }
-    if (!(amountCents > 0)) return setError(typed.error ?? "Enter an amount greater than zero.");
-    const payers = several ? draftPayers(paid, people) : [{ member_id: paidBy, paid_cents: amountCents }];
-    const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "").error).find(Boolean);
-    const wrongPayers = unclearPaid || payersError(kind, amountCents, payers);
+    if (!(amountPaid > 0)) return setError(typed.error ?? "Enter an amount greater than zero.");
+    if (exchange && !exchange.rate) return setError(exchange.error ?? `Enter the exchange rate, or what it came to in ${own}.`);
+    if (!(amountCents > 0)) return setError(`At that rate it comes to nothing in ${own}.`);
+    const payers = several ? draftPayers(paid, people, unit) : [{ member_id: paidBy, paid_cents: amountPaid }];
+    const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "", unit.decimals).error).find(Boolean);
+    const wrongPayers = unclearPaid || payersError(kind, amountPaid, payers, unit.decimals);
     if (wrongPayers) return setError(wrongPayers);
-    const unclear = !bill && unclearEntry(split, people);
+    const unclear = !bill && unclearEntry(split, people, unit.decimals);
     if (unclear) return setError(unclear);
-    const entries = bill ? [] : draftEntries(split, people);
-    const result = bill ? splitBill(bill) : computeSplits(amountCents, split.type, entries);
+    const entries = bill ? [] : draftEntries(split, people, unit.decimals);
+    const exact = split.type === "exact";
+    const result = bill ? splitBill(bill, amountCents) : computeSplits(exact ? amountPaid : amountCents, split.type, entries, exact ? unit.decimals : 2);
     if (!result.ok) return setError(result.error);
 
     if (repeats && endDate && endDate < date) return setError("The end date is before the first one.");
 
-    const payload: Omit<ExpenseInput, "expense_date"> = {
+    const payload: Omit<ExpenseInput, "expense_date" | "original"> = {
       kind,
       description: description.trim(),
       amount_cents: amountCents,
@@ -243,6 +280,7 @@ export function ExpenseForm({
       }
       const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", {
         ...payload,
+        ...(exchange && { original: { currency, to: own, amount: amountPaid, rate: exchange.rate, rate_date: exchange.rateDate } }),
         expense_date: date,
         ...(picks && { picks }),
       });
@@ -315,6 +353,7 @@ export function ExpenseForm({
           onRemove={removePhoto}
           scanning={scanning}
           onScanning={setScanning}
+          currency={currency}
           onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
           onFill={fillIn}
         />
@@ -361,7 +400,7 @@ export function ExpenseForm({
             />
             {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
+          <div className={cx("grid grid-cols-1 gap-3", schedule ? "sm:grid-cols-[1fr_9rem]" : "sm:grid-cols-[1fr_14rem]")}>
             <Field label="Description">
               <Input
                 autoFocus
@@ -371,20 +410,56 @@ export function ExpenseForm({
                 maxLength={120}
               />
             </Field>
-            <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
-              {bill ? (
-                <Input
-                  readOnly
-                  aria-label={`Amount (${currency})`}
-                  value={amountCents > 0 ? centsToInput(amountCents) : ""}
-                  placeholder="0.00"
-                  className="bg-subtle text-right tabular"
-                />
-              ) : (
-                <AmountInput label={`Amount (${currency})`} value={amount} onChange={setAmount} fmt={fmt} placeholder="0.00" className="tabular text-right" />
+            <div className="flex gap-2">
+              {/* What repeats can't have a rate for days to come. */}
+              {!schedule && (
+                <div className="w-22 shrink-0">
+                  <CurrencySelect value={currency} onChange={changeCurrency} />
+                </div>
               )}
-            </Field>
+              <div className="min-w-0 flex-1">
+                <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
+                  {bill ? (
+                    <Input
+                      readOnly
+                      aria-label={`Amount (${currency})`}
+                      value={amountPaid > 0 ? unitToInput(amountPaid, unit) : ""}
+                      placeholder={unitToInput(0, unit)}
+                      className="bg-subtle text-right tabular"
+                    />
+                  ) : (
+                    <AmountInput
+                      label={`Amount (${currency})`}
+                      value={amount}
+                      onChange={setAmount}
+                      fmt={fmt}
+                      decimals={unit.decimals}
+                      placeholder={unitToInput(0, unit)}
+                      className="tabular text-right"
+                    />
+                  )}
+                </Field>
+              </div>
+            </div>
           </div>
+
+          {notForeign ? (
+            <ErrorText>
+              {notForeign} Choose {own} as the currency, or add it each time.
+            </ErrorText>
+          ) : (
+            foreign && (
+              <ExchangeFields
+                key={`${currency} ${own}`}
+                currency={currency}
+                date={date}
+                storedFor={original ? `${original.currency} ${firstDate}` : null}
+                amount={amountPaid}
+                draft={rate}
+                onChange={setRate}
+              />
+            )
+          )}
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Field label={income ? "Who received it" : "Paid by"}>
@@ -449,7 +524,7 @@ export function ExpenseForm({
           )}
 
           {several && (
-            <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+            <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amount={amountPaid} unit={unit} income={income} />
           )}
 
           {initialPicks && bill && (
@@ -470,6 +545,7 @@ export function ExpenseForm({
             draft={split}
             onChange={setSplit}
             amountCents={amountCents}
+            paid={foreign ? { amount: amountPaid, unit } : undefined}
             income={income}
             byItem={{
               refused: notByItem,
@@ -477,9 +553,9 @@ export function ExpenseForm({
               notice: difference && (
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-owe">{difference}</p>
-                  {amountCents > 0 && (
+                  {amountPaid > 0 && (
                     <Button type="button" size="sm" onClick={() => setAmount("")}>
-                      Use {fmt(amountCents)} as the amount
+                      Use {fmt(amountPaid)} as the amount
                     </Button>
                   )}
                 </div>

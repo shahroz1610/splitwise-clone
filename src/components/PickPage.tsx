@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { splitBill } from "@/lib/bill";
+import { formatOriginal } from "@/lib/currency";
 import { formatMoney } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { ApiError, request, useLatest } from "@/lib/request";
@@ -29,6 +30,14 @@ export function PickPage() {
 const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 const pickedBy = (view: PickView, person: string | null) => new Set(person ? view.picks[person] : []);
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
+
+/** A bill the way it's printed, which can be in another currency than the group's, and how to show its amounts. */
+function printed({ original, ...bill }: PickView["bill"]) {
+  if (!original) return { ...bill, fmt: (cents: number) => formatMoney(cents, bill.currency) };
+  const { currency, tax_cents, tip_cents, discount_cents } = original;
+  const items = bill.items.map((i) => ({ ...i, amount_cents: original.items[i.id] }));
+  return { ...bill, items, tax_cents, tip_cents, discount_cents, fmt: (amount: number) => formatOriginal({ amount, currency }) };
+}
 
 /** Everything that's on the page and can change. */
 interface Shown {
@@ -67,10 +76,10 @@ const START: Shown = {
 function withView(s: Shown, next: PickView, reason?: string): Shown {
   const { view, me, ticked, touched } = s;
   if (!view) return { ...s, view: next, problem: null };
-  const old = new Map(view.bill.items.map((i) => [i.id, i]));
+  const old = new Map(printed(view.bill).items.map((i) => [i.id, i]));
   const there = new Set<string>();
   const changed = new Set<string>();
-  for (const { id, name, amount_cents } of next.bill.items) {
+  for (const { id, name, amount_cents } of printed(next.bill).items) {
     const was = old.get(id);
     const changes = [was?.name !== name, was?.amount_cents !== amount_cents];
     if (changes.includes(true)) changed.add(id);
@@ -149,12 +158,12 @@ function Picker({ token }: { token: string }) {
   if (problem) return <LoadFailed title="Couldn't open the bill" message={problem.message} onRetry={load} />;
   if (!view) return <Loading />;
 
-  const { bill, people, picks } = view;
-  const fmt = (cents: number) => formatMoney(cents, bill.currency);
+  const { people, picks } = view;
+  const { fmt, ...bill } = printed(view.bill);
+  const own = (cents: number) => formatMoney(cents, bill.currency);
   const person = people.find((p) => p.id === me);
   const before = pickedBy(view, me);
   const isEdited = !same(ticked, before);
-  const total = bill.items.reduce((sum, i) => sum + i.amount_cents, 0) + bill.tax_cents + bill.tip_cents - bill.discount_cents;
   const others = (item: string) => people.filter((p) => p.id !== me && picks[p.id]?.includes(item));
 
   function choose(id: string) {
@@ -207,7 +216,8 @@ function Picker({ token }: { token: string }) {
         <p className="text-xs text-muted">{view.group_name}</p>
         <h1 className="mt-0.5 text-lg leading-tight font-semibold break-words">{bill.description}</h1>
         <p className="mt-1 text-sm text-muted">
-          {formatDate(bill.expense_date)} · <span className="tabular">{fmt(total)}</span>
+          {formatDate(bill.expense_date)} · <span className="tabular">{fmt(totalOf(bill))}</span>
+          {view.bill.original && <span className="tabular"> · {own(totalOf(view.bill))} in the group</span>}
         </p>
       </Card>
 
@@ -315,7 +325,7 @@ function Picker({ token }: { token: string }) {
         ) : (
           <div className="flex items-center gap-3">
             <div ref={status} tabIndex={-1} className="min-w-0 flex-1 outline-none" role="status">
-              <p className="font-semibold tabular">{person ? `You'd owe ${fmt(shareOf(view, person.id, ticked))}` : "Who are you?"}</p>
+              <p className="font-semibold tabular">{person ? `You'd owe ${own(shareOf(view, person.id, ticked))}` : "Who are you?"}</p>
               <p className="text-xs text-muted">{saved ? "Saved." : person ? "Going by what's picked so far" : "Then tick what you had."}</p>
             </div>
             <Button variant="primary" className="shrink-0" onClick={save} disabled={!person || !isEdited || saving}>
@@ -328,15 +338,19 @@ function Picker({ token }: { token: string }) {
   );
 }
 
-/** What someone would owe if this was everything they had, with their part of the tax, tip and discount. */
-function shareOf({ bill, picks }: PickView, me: string, ticked: ReadonlySet<string>) {
+const totalOf = ({ items, tax_cents, tip_cents, discount_cents }: Pick<PickView["bill"], "items" | "tax_cents" | "tip_cents" | "discount_cents">) =>
+  items.reduce((sum, i) => sum + i.amount_cents, 0) + tax_cents + tip_cents - discount_cents;
+
+/** What someone would owe if this was everything they had, with their part of the tax, tip and discount. In the group's currency. */
+function shareOf({ bill: shared, picks }: PickView, me: string, ticked: ReadonlySet<string>) {
+  const bill = printed(shared);
   const items = bill.items.map((i) => {
     const on = Object.keys(picks).filter((id) => id !== me && picks[id].includes(i.id));
     if (ticked.has(i.id)) on.push(me);
     // What nobody has yet still counts, because tax and tip are shared by what everything comes to.
     return { ...i, member_ids: on.length ? on : ["nobody"] };
   });
-  const split = splitBill({ ...bill, items });
+  const split = splitBill({ ...bill, items }, totalOf(shared));
   return split.ok ? (split.shares.find((s) => s.member_id === me)?.share_cents ?? 0) : 0;
 }
 

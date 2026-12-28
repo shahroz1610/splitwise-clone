@@ -27,7 +27,9 @@ export function SettingsTab() {
   const [editedName, setName] = useState<string | null>(null);
   const [editedCurrency, setCurrency] = useState<string | null>(null);
   const name = editedName ?? s.group_name;
-  const currency = editedCurrency ?? s.currency;
+  const hasRates = state!.expenses.some((e) => e.original);
+  // It may have been chosen here before the first of those was added.
+  const currency = (hasRates ? null : editedCurrency) ?? s.currency;
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,8 +64,15 @@ export function SettingsTab() {
           <Field label="Group name">
             <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} disabled={busy} />
           </Field>
-          <Field label="Currency" hint="Changing the currency only changes how amounts are shown — it doesn't convert them.">
-            <Select value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={busy}>
+          <Field
+            label="Currency"
+            hint={
+              hasRates
+                ? `It can't be changed, because expenses were paid in other currencies, with exchange rates into ${s.currency}.`
+                : "Changing the currency only changes how amounts are shown — it doesn't convert them."
+            }
+          >
+            <Select value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={busy || hasRates}>
               {CURRENCIES.map((c) => (
                 <option key={c} value={c}>
                   {c}

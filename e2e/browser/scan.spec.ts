@@ -244,7 +244,7 @@ test("an answer that comes after stopping, closing or turning it into money back
   await choose(form, DINNER, DINNER, DINNER, DINNER);
   // Answers even if nobody asks any more, as when it's cancelled a moment too late.
   let answer = () => {};
-  await page.route("**/scan", async (route) => {
+  await page.route("**/scan?*", async (route) => {
     const response = await route.fetch();
     await new Promise<void>((resolve) => (answer = resolve));
     await route.fulfill({ response }).catch(() => {});

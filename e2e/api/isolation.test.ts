@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "../support/client";
 import { groupRows, userId } from "../support/database";
-import { expense, type Group, itemized, NO_SUCH_ID, newGroup, newUser, payment, schedule, type User } from "../support/fixtures";
+import { expense, type Group, itemized, NO_SUCH_ID, newGroup, newUser, paidIn, payment, schedule, type User } from "../support/fixtures";
 import { PNG } from "../support/images";
 
 const photo = () => new Blob([PNG], { type: "image/png" });
@@ -41,6 +41,8 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
   ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
   ["read the items", ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/bill`]],
+  ["look up an exchange rate", () => ["GET", "/rate?currency=THB&date=2026-01-05"]],
+  ["add an expense in another currency", ({ target: { people: p } }) => ["POST", "/expenses", paidIn("THB", "2", expense({ paidBy: p.Olivia, among: [p.Oscar] }), { to: "USD" })]],
   ["add an expense by item", ({ target: { people: p } }) => ["POST", "/expenses", itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
   ["edit an expense by item", ({ target: { people: p }, itemizedId }) => ["PUT", `/expenses/${itemizedId}`, itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
   ["see the link for picking", ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/link`]],

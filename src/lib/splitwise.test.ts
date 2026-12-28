@@ -161,7 +161,7 @@ describe("amounts and dates are never guessed", () => {
     ["2026-07-04,x,General,3.00,EUR,1.00,-1.00,0.00,5.00", "It doesn't have as many columns as the first row."],
     ["2026-07-04,x,General,3.00,€,1.00,-1.00,0.00", "“€” isn't a currency."],
     [",x,General,3.00,EUR,1.00,-1.00,0.00", "It has no date."],
-    ["2026-07-04,x,General,3.00,USD,1.00,-1.00,0.00", "It's in USD, and this group is in EUR."],
+    ["2026-07-04,x,General,3.00,USD,1.00,-1.00,0.00", "It's in USD, and this group is in EUR. The file has no exchange rate, so add it yourself."],
     ["2026-07-04,x,General,3.00,EUR,0.00,0.00,0.00", "Nobody owes anybody anything for it, and the file doesn't say who paid."],
   ])("%s", (row, reason) => {
     // Next to a good one, which has nothing to do with it.

@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { SQL } from "bun";
+import { formatOriginal } from "../src/lib/currency";
 import { formatMoney } from "../src/lib/money";
 import { joinNames } from "../src/lib/names";
 import { frequencyLabel } from "../src/lib/schedules";
@@ -33,6 +34,8 @@ interface SeedGroup {
     description: string;
     category: string;
     cents: number;
+    /** What it was in another currency, if one person paid it there. `cents` is what that comes to at this rate. */
+    original?: { currency: string; amount: number; rate: string };
     /** One person, or what each of several paid. For income, who received it. */
     paidBy: string | Record<string, number>;
     split: SplitType;
@@ -132,6 +135,16 @@ const GROUPS: SeedGroup[] = [
         split: "equal",
         entries: { Carla: 0, Anna: 0, Farid: 0 },
       },
+      {
+        daysAgo: 45,
+        description: "Diving course",
+        category: "entertainment",
+        cents: 1002456,
+        original: { currency: "USD", amount: 11900, rate: "84.24" },
+        paidBy: "Anna",
+        split: "equal",
+        entries: { Anna: 0, Farid: 0 },
+      },
     ],
     payments: [{ daysAgo: 40, from: "Anna", to: "Carla", cents: 300000, note: "UPI" }],
   },
@@ -197,12 +210,14 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
   for (const e of group.expenses) {
     const shares = splitOf(e);
     const paid = Object.entries(typeof e.paidBy === "string" ? { [e.paidBy]: e.cents } : e.paidBy);
-    const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents }));
+    const payers = paid.map(([name, paid_cents]) => ({ member_id: ids.get(name)!, paid_cents, original_amount: e.original?.amount }));
+    const original = e.original && JSON.stringify({ ...e.original, to: group.currency });
+    const amount = formatMoney(e.cents, group.currency) + (e.original ? ` (${formatOriginal(e.original)})` : "");
     const payerNames = paid.map(([name]) => name);
     const [{ id }] = await tx`
       select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(shares)}::text::jsonb,
-        'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}) as id`;
+        'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${amount} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}, p_original => ${original ?? null}::text::jsonb) as id`;
     expenseIds.set(e.description, id);
     if (e.photoId) {
       // The file first, as the app does it: see src/lib/server/photo.ts.

@@ -1,4 +1,5 @@
 import { MAX_ITEM_NAME, MAX_ITEMS } from "../bill";
+import { decimalsOf, formatOriginal, PAID_IN } from "../currency";
 import { isDate } from "../dates";
 import { formatMoney, MAX_CENTS } from "../money";
 import { joinNames } from "../names";
@@ -92,7 +93,7 @@ export function parseAnswer(content: unknown): ReceiptAnswer | null {
 const narrow = (s: string) => s.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
 
 /** What stands for a currency next to an amount. */
-const MONEY = String.raw`[A-Za-z]{0,3}\p{Sc}|[A-Za-z]{2,4}\.?|円`;
+const MONEY = String.raw`[A-Za-z]{0,3}\p{Sc}|[A-Za-z]{2,4}\.?|K[čČ]|z[łŁ]|円|元|원|บาท`;
 const MONEY_BEFORE = new RegExp(String.raw`^([-+(]*)\s*(${MONEY})\s*(?=[\d.,(+-])`, "u");
 const MONEY_AFTER = new RegExp(String.raw`\s*(${MONEY})(?=[-)]*$)`, "u");
 
@@ -120,31 +121,48 @@ function bare(printed: string, currency: string): string {
   return minus ? `-${minus[1]}` : s;
 }
 
-const decimals = (currency: string) => new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+/** Currencies that have decimals, but whose prices never do, so "50.000" is fifty thousand. */
+const WHOLE_PRICES = "COP IDR IRR KHR LAK LBP MMK MNT TZS UZS".split(" ");
 
 /**
  * How to read the amounts of one receipt: in cents, or null if one isn't clear. Which sign it uses for decimals can only be told from all of them:
- * next to "12,50", "1.250" is a thousand and more.
+ * next to "12,50", "1.250" is a thousand and more. For another currency than the group's, `foreign`, they're in its smallest unit instead.
  */
-export function amountReader(all: (string | null)[], currency: string): (printed: string | null) => number | null {
+export function amountReader(all: (string | null)[], currency: string, foreign = false): (printed: string | null) => number | null {
   // Nothing longer is an amount, and the patterns above could take long with it.
   const isShort = (printed: string | null): printed is string => printed !== null && printed.length <= 40;
   const amounts = all.filter(isShort).map((a) => bare(a, currency));
+  const whole = decimalsOf(currency) === 0;
+  if (foreign && decimalsOf(currency) === 3) return threeDecimals(amounts, (printed) => (isShort(printed) ? bare(printed, currency) : null));
   const [comma, dot] = [amounts.some((a) => /,\d{1,2}$/.test(a)), amounts.some((a) => /\.\d{1,2}$/.test(a))];
-  const thousands = decimals(currency) === 0 ? ".," : comma && !dot ? "." : dot && !comma ? "," : "";
+  const thousands = whole || WHOLE_PRICES.includes(currency) ? ".," : comma && !dot ? "." : dot && !comma ? "," : "";
   return (printed) => {
     if (!isShort(printed)) return null;
     const s = bare(printed, currency);
     let cents = readAmount(s);
     if (cents === "ambiguous" && thousands.includes(/[.,]/.exec(s)![0])) cents = readAmount(s.replace(/[.,]/, ""));
-    if (typeof cents === "string" || (decimals(currency) === 0 && cents % 100 !== 0)) return null;
-    return cents;
+    if (typeof cents === "string" || (whole && cents % 100 !== 0)) return null;
+    return foreign && whole ? cents / 100 : cents;
   };
 }
 
-/** Which currencies a symbol can stand for. */
+const THREE_DECIMALS = /^(-?)(\d+|\d{1,3}(?:([.,])\d{3})+)([.,])(\d{3})$/;
+
+/** The same for dinars and rials, which are always printed with three decimals. So the last sign is the one for decimals, as long as it's always the same. */
+function threeDecimals(amounts: string[], clean: (printed: string | null) => string | null): (printed: string | null) => number | null {
+  const signs = new Set(amounts.map((a) => THREE_DECIMALS.exec(a)?.[4]).filter(Boolean));
+  return (printed) => {
+    const s = clean(printed) ?? "";
+    const [, minus, digits, group, sign, fraction] = THREE_DECIMALS.exec(s) ?? /^(-?)(\d+)$/.exec(s) ?? [];
+    if (digits === undefined || signs.size > 1 || (sign && sign === group)) return null;
+    const amount = Number(digits.replace(/\D/g, "") + (fraction ?? "000"));
+    return amount > MAX_CENTS ? null : minus && amount ? -amount : amount;
+  };
+}
+
+/** Which currencies a symbol can stand for, the likeliest first. */
 const SYMBOLS: Record<string, string[]> = {
-  $: ["USD", "CAD", "AUD", "SGD"],
+  $: ["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "TWD", "MXN"],
   US$: ["USD"],
   C$: ["CAD"],
   CA$: ["CAD"],
@@ -152,30 +170,66 @@ const SYMBOLS: Record<string, string[]> = {
   A$: ["AUD"],
   AU$: ["AUD"],
   S$: ["SGD"],
+  HK$: ["HKD"],
+  NZ$: ["NZD"],
+  NT$: ["TWD"],
+  MX$: ["MXN"],
+  R$: ["BRL"],
   "€": ["EUR"],
   EURO: ["EUR"],
   "£": ["GBP"],
-  "¥": ["JPY"],
-  "￥": ["JPY"],
+  "¥": ["JPY", "CNY"],
+  "￥": ["JPY", "CNY"],
   円: ["JPY"],
+  元: ["CNY", "TWD"],
+  "₩": ["KRW"],
+  원: ["KRW"],
+  "฿": ["THB"],
+  บาท: ["THB"],
+  BAHT: ["THB"],
+  "₫": ["VND"],
+  RP: ["IDR"],
+  RM: ["MYR"],
+  "₱": ["PHP"],
+  "₺": ["TRY"],
+  TL: ["TRY"],
+  "₽": ["RUB"],
+  "₾": ["GEL"],
+  "₪": ["ILS"],
+  KD: ["KWD"],
+  BD: ["BHD"],
   "₹": ["INR"],
-  RS: ["INR", "PKR"],
-  "₨": ["INR", "PKR"],
+  RS: ["INR", "PKR", "NPR", "LKR", "MUR"],
+  "₨": ["INR", "PKR", "NPR", "LKR", "MUR"],
   FR: ["CHF"],
   SFR: ["CHF"],
   DH: ["AED"],
   DHS: ["AED"],
   SR: ["SAR"],
-  // None that a group can have.
-  ...Object.fromEntries(["KR", "KČ", "ZŁ", "FT", "LEI", "TL", "RM", "RP", "ЛВ", "元", "₽"].map((other) => [other, []])),
+  KR: ["SEK", "NOK", "DKK", "ISK"],
+  KČ: ["CZK"],
+  ZŁ: ["PLN"],
+  FT: ["HUF"],
+  LEI: ["RON"],
+  // None that can be chosen.
+  ЛВ: [],
 };
+
+const symbolOf = (printed: string) => printed.toUpperCase().replace(/[\s.]/g, "");
 
 /** Whether what's printed as the currency can be this one. Null if that can't be told. */
 function isCurrency(printed: string, currency: string): boolean | null {
-  const s = printed.toUpperCase().replace(/[\s.]/g, "");
+  const s = symbolOf(printed);
   if (Object.hasOwn(SYMBOLS, s)) return SYMBOLS[s].includes(currency);
   // Any other symbol is some other currency.
   return /^[A-Z]{3}$/.test(s) || /^[A-Z]*\p{Sc}$/u.test(s) ? s === currency : null;
+}
+
+/** Which other currencies a receipt can be in than this one, going by what's printed. None if it can be this one, or nobody can tell. */
+export function otherCurrencies({ currency: printed }: ReceiptAnswer, currency: string): string[] {
+  const s = symbolOf(oneLine(printed ?? "").slice(0, 20));
+  if (!s || isCurrency(s, currency) !== false) return [];
+  return Object.hasOwn(SYMBOLS, s) ? SYMBOLS[s] : PAID_IN.filter((c) => c === s);
 }
 
 const DAY = 86_400_000;
@@ -186,12 +240,15 @@ const NUMERIC_DATE = /(?<!\d)(\d{1,4})\s*([./-])\s*(\d{1,2})\s*\2\s*(\d{4}|\d{1,
 const TIME = /(?<![\d./-])\d{1,2}(?:[:.h]\d{2}){1,2}(?![\d./-])|(?<!\d)\d{1,2}\s?[ap]\.?m\b/gi;
 const DOTTED_TIME = /^([01]?\d|2[0-3])\.[0-5]\d\.[0-5]\d$/;
 
+/** Where dates start with the year, so "26/01/02" isn't in January of 2002. */
+const YEAR_FIRST = ["JPY", "CNY", "KRW", "TWD", "HUF"];
+
 /** A date that's all numbers, in the order that's usual where the currency is. */
 function numericDate([, first, sign, second, last]: RegExpMatchArray, currency: string): string | "ambiguous" | "invalid" {
-  // Canada uses both.
+  // Canada uses both, and so do the Philippines.
   const canadian = Number(first) > 12 ? "day first" : Number(second) > 12 ? "month first" : null;
-  const order = currency === "USD" ? "month first" : currency === "CAD" ? canadian : "day first";
-  if (currency === "JPY" && first.length < 4) return "ambiguous";
+  const order = currency === "USD" ? "month first" : currency === "CAD" || currency === "PHP" ? canadian : "day first";
+  if (YEAR_FIRST.includes(currency) && first.length < 4) return "ambiguous";
   const found =
     first.length === 4
       ? readDate([first, second.padStart(2, "0"), last.padStart(2, "0")].join("-"))
@@ -238,8 +295,11 @@ const named = (names: string[], many: string) => (names.length > 3 ? `${names.le
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("#", String(n)));
 
-/** Turn an answer into a bill to review, or say why there's none. `now` is what a date can't be after. */
-export function readReceipt(answer: ReceiptAnswer, currency: string, now = new Date()): { ok: true; scan: Scan } | { ok: false; error: string } {
+/**
+ * Turn an answer into a bill to review, or say why there's none. `now` is what a date can't be after. If `currency` isn't the one of the group, `foreign`, the
+ * amounts are in its smallest unit.
+ */
+export function readReceipt(answer: ReceiptAnswer, currency: string, now = new Date(), foreign = false): { ok: true; scan: Scan } | { ok: false; error: string } {
   const no = (error: string) => ({ ok: false, error }) as const;
   const refund = "This is a receipt for a refund. Add it as Money back instead, which can't be split by item.";
   if (answer.photo === "not_a_receipt") return no("There's no receipt in this photo.");
@@ -249,12 +309,13 @@ export function readReceipt(answer: ReceiptAnswer, currency: string, now = new D
   if (answer.photo === "unreadable") return no(nothing);
 
   const notes: string[] = [];
-  const fmt = (cents: number) => formatMoney(cents, currency);
+  const fmt = (amount: number) => (foreign ? formatOriginal({ amount, currency }) : formatMoney(amount, currency));
   const printedCurrency = oneLine(answer.currency ?? "").slice(0, 20);
   const same = printedCurrency ? isCurrency(printedCurrency, currency) : null;
+  if (same === false && foreign) return no(`This receipt is in ${printedCurrency}, not in ${currency}. Nothing is filled in.`);
   if (same === false) return no(`This receipt is in ${printedCurrency}, and this group is in ${currency}. Nothing is filled in, because amounts aren't converted.`);
 
-  const read = amountReader([...answer.lines.flatMap((l) => [l.amount, l.unit_price]), answer.total], currency);
+  const read = amountReader([...answer.lines.flatMap((l) => [l.amount, l.unit_price]), answer.total], currency, foreign);
   const total = read(answer.total);
   if (total !== null && total < 0) return no(refund);
 

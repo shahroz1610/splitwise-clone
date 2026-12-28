@@ -664,6 +664,25 @@ for (const [width, height] of [
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
 
+for (const label of ["Paid to", "Who paid"])
+  test(`the form isn't left shorter for another pair of people: ${label}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 1000 });
+    const { group, owed, Cleo } = await flat(page);
+    await owed("Boat", 50000, "2026-05-01");
+    await page.goto(`/groups/${group.id}`);
+    await openTab(page, "Balances");
+    await page.getByRole("button", { name: "Settle", exact: true }).click();
+    await amount(page).fill("1.00");
+    const scroller = form(page).locator(".overflow-y-auto");
+    const heights = () => scroller.evaluate((el) => ({ set: el.style.maxHeight, hidden: el.scrollHeight - el.clientHeight }));
+    // What this says below the list would push it up, because the form stands on the bottom of the screen.
+    await tap(page, /Boat/, true);
+    await expect(form(page).getByText("less than what's open on it")).toBeVisible();
+    await expect.poll(async () => (await heights()).set).toMatch(/px$/);
+    await form(page).getByLabel(label).selectOption(Cleo);
+    await expect.poll(heights).toEqual({ set: "", hidden: 0 });
+  });
+
 test("what's ticked can't be changed while it's being saved, and an answer after closing leaves the next form alone", async ({ page }) => {
   const { group, owed } = await flat(page);
   await owed("Dinner", 2500, "2026-05-01");
