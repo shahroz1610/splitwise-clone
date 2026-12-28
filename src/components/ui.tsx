@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ComponentProps, createContext, type ReactNode, type SelectHTMLAttributes, useContext, useEffect, useRef, useState } from "react";
+import { type ComponentProps, createContext, type ReactNode, type Ref, type SelectHTMLAttributes, useContext, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { isInstalled } from "@/lib/device";
 import { NoAnswer } from "@/lib/request";
@@ -272,9 +272,13 @@ export function LoadFailed({ title, message, notKept, onRetry, children }: { tit
   );
 }
 
-export function ErrorText({ children }: { children: ReactNode }) {
+export function ErrorText({ children, ref }: { children: ReactNode; ref?: Ref<HTMLParagraphElement> }) {
   if (!children) return null;
-  return <p className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">{children}</p>;
+  return (
+    <p ref={ref} className="scroll-mb-4 rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+      {children}
+    </p>
+  );
 }
 
 /** What went wrong with something that has no place of its own to say so. It's above the page until it's tapped. */

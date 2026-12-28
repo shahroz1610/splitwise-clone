@@ -114,7 +114,7 @@ export function ExpenseForm({
   /** Null once they turn out to be gone. */
   const [picks, setPicks] = useState(initialPicks ?? null);
   const [error, setError] = useState<string | null>(null);
-  const errorBox = useRef<HTMLDivElement>(null);
+  const errorBox = useRef<HTMLParagraphElement>(null);
   /** How often it was tried, so that the same error is scrolled to again. */
   const [tries, setTries] = useState(0);
   // It's at the end, which on a phone is most likely out of sight: then it would look as if nothing had happened.
@@ -665,11 +665,7 @@ export function ExpenseForm({
 
           {!canScan && photoSection}
 
-          {error && (
-            <div ref={errorBox} className="scroll-mb-4">
-              <ErrorText>{error}</ErrorText>
-            </div>
-          )}
+          <ErrorText ref={errorBox}>{error}</ErrorText>
         </form>
       </Locked>
     </Modal>

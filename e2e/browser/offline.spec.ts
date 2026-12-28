@@ -379,6 +379,35 @@ test("a refused one stays and says why, the others go on, and it can be correcte
   expect(await saved(group)).toEqual(["SecretDinner", "Without", "WithoutCleo"]);
 });
 
+test("a refused one with someone who has been deleted shows them until they're replaced", async ({ page, connection, context }) => {
+  const { anna, group } = await flat(page);
+  const { Anna, Ben, Cleo } = group.people;
+  await open(page, group);
+  await connection.cut(context);
+  await fill(page, "Lamp", "9");
+  await dialog(page).getByLabel("Paid by").selectOption(Cleo);
+  await dialog(page).getByRole("button", { name: "Ben" }).click();
+  await save(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await anna.must("DELETE", group.path(`/members/${Cleo}`));
+  await connection.restore(context);
+  await expect(waiting(page)).toContainText("Not saved: One of the selected people no longer exists.");
+
+  await waiting(page).getByRole("button", { name: "Correct" }).click();
+  await expect(dialog(page).getByLabel("Paid by").locator("option:checked")).toHaveText("Deleted person (former member)");
+  await expect(dialog(page).getByRole("button", { name: "Deleted person", pressed: true })).toBeVisible();
+  // Saving it as it is can't work, and says so in the form.
+  await save(page).click();
+  await expect(dialog(page).getByText("One of the selected people no longer exists.", { exact: true })).toBeInViewport({ ratio: 0.95 });
+  await dialog(page).getByLabel("Paid by").selectOption(Ben);
+  await dialog(page).getByRole("button", { name: "Deleted person" }).click();
+  await save(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(waiting(page)).toHaveCount(0);
+  const lamp = (await group.state()).expenses.find((x) => x.description === "Lamp")!;
+  expect([lamp.payers, lamp.splits].map((list) => list.map((x) => x.member_id))).toEqual([[Ben], [Anna]]);
+});
+
 test("removed from a group: nothing of it stays, except what was waiting, which says so", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   const ben = await newUser("Ben");
