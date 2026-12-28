@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { cx, Input } from "./ui";
 
@@ -37,7 +37,7 @@ export function AmountInput({
   placeholder?: string;
   autoFocus?: boolean;
   "aria-invalid"?: boolean;
-}) {
+} & Pick<ComponentProps<"input">, "onKeyDown" | "enterKeyHint">) {
   const input = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(false);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);

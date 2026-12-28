@@ -12,6 +12,8 @@ const TABLES = [
   "expenses",
   "expense_payers",
   "expense_splits",
+  "expense_items",
+  "expense_item_people",
   "comments",
   "receipt_photos",
   "schedules",
@@ -125,6 +127,25 @@ describe("rows that mix two groups are refused", () => {
     expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
   });
 
+  test("an item on an expense in another group, or with someone in another group on it", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [
+      await a.addItemized({ paidBy: a.people.Anna, items: [["Tea", 100, [a.people.Ann]]] }),
+      await b.addItemized({ paidBy: b.people.Ben, items: [["Soup", 100, [b.people.Bea]]] }),
+    ];
+    const itemOf = async (id: string) => (await sql`select id from expense_items where expense_id = ${id}`)[0].id as string;
+    const [myItem, theirItem] = [await itemOf(mine), await itemOf(theirs)];
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const add = sql`insert into expense_items (group_id, expense_id, position, name, amount_cents) values (${a.id}, ${theirs}, 2, 'x', 1)`;
+    expect(await refusal(add)).toContain("expense_items_expense_fkey");
+    const put = (group: string, item: string, member: string) => sql`insert into expense_item_people (group_id, item_id, member_id) values (${group}, ${item}, ${member})`;
+    expect(await refusal(put(a.id, theirItem, a.people.Anna))).toContain("expense_item_people_item_fkey");
+    expect(await refusal(put(a.id, myItem, b.people.Ben))).toContain("expense_item_people_member_fkey");
+    expect(await refusal(put(b.id, myItem, b.people.Ben))).toContain("expense_item_people_item_fkey");
+    expect([...(await sql`select expense_bill(${a.id}, ${theirs}) as bill`)]).toEqual([{ bill: null }]);
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
+  });
+
   test("a photo on an expense in another group", async () => {
     const { a, b } = await twoGroups();
     const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
@@ -177,6 +198,87 @@ test("shares or payers that don't add up to the total are refused", async () => 
   expect(await refusal(save([], [1000]))).toContain("Payers (0) do not add up");
   expect(await refusal(save([1000, 0], [1000]))).toContain("expense_payers_paid_cents_check");
   expect(await groupRows(a.id)).toEqual(before);
+});
+
+describe("items", () => {
+  type Item = { id?: string; name?: string; amount_cents: number; member_ids: string[] };
+  const save = (groupId: string, split: string, shares: Record<string, number>, items: Item[] | null, { tax = 0, kind = "expense", id = null as string | null } = {}) => {
+    const cents = Object.values(shares).reduce((x, y) => x + y, 0);
+    const [payer] = Object.keys(shares);
+    const bill = items && JSON.stringify({ items: items.map((i) => ({ name: "x", ...i })), tax_cents: tax });
+    return sql`
+      select save_expense(${groupId}, ${id}, ${kind}, 'x', ${cents}, ${JSON.stringify([{ member_id: payer, paid_cents: cents }])}::text::jsonb, 'food', ${split}, '2026-01-01', null,
+        ${JSON.stringify(Object.entries(shares).map(([member_id, share_cents]) => ({ member_id, share_cents })))}::text::jsonb, p_bill => ${bill}::text::jsonb) as id`;
+  };
+
+  test("have to match the shares and the total, or nothing is saved", async () => {
+    const { a } = await twoGroups();
+    const { Anna, Ann } = a.people;
+    const [{ id }] = await save(a.id, "itemized", { [Anna]: 60, [Ann]: 50 }, [{ amount_cents: 100, member_ids: [Anna, Ann] }], { tax: 10 });
+    const before = await groupRows(a.id);
+    const both = [{ amount_cents: 100, member_ids: [Anna, Ann] }];
+    const half = { [Anna]: 50, [Ann]: 50 };
+    for (const [statement, reason] of [
+      [save(a.id, "itemized", { [Anna]: 50, [Ann]: 49 }, both), "Items (100) do not add up"],
+      [save(a.id, "itemized", half, both, { tax: 1, id }), "Items (101) do not add up"],
+      [save(a.id, "itemized", { [Anna]: 100 }, both), "not between the people on the items"],
+      [save(a.id, "itemized", half, [{ amount_cents: 100, member_ids: [Anna] }]), "not between the people on the items"],
+      [save(a.id, "itemized", half, [...both, { amount_cents: 0, member_ids: [Anna] }]), "expense_items_amount_cents_check"],
+      [save(a.id, "itemized", { [Anna]: 101, [Ann]: 0 }, [...both, { amount_cents: 1, member_ids: [] }]), "nobody on it"],
+      [save(a.id, "itemized", half, [{ amount_cents: 100, member_ids: [Anna, Ann, Ann] }]), "expense_item_people_pkey"],
+      [save(a.id, "itemized", half, [{ ...both[0], name: "" }]), "expense_items_name_check"],
+      [save(a.id, "itemized", half, [{ ...both[0], amount_cents: 101 }], { tax: -1 }), "expenses_tax_cents_check"],
+      [
+        save(
+          a.id,
+          "itemized",
+          { [Anna]: 101 },
+          Array.from({ length: 101 }, () => ({ amount_cents: 1, member_ids: [Anna] })),
+        ),
+        "expense_items_position_check",
+      ],
+      [save(a.id, "itemized", half, both, { kind: "income" }), "expenses_itemized_check"],
+      [save(a.id, "itemized", half, null, { id }), "Items have to come with"],
+      [save(a.id, "equal", half, both, { id }), "Items have to come with"],
+    ] as const)
+      expect(await refusal(statement)).toContain(reason);
+    expect(await refusal(sql`update expenses set split_type = 'equal' where id = ${id}`)).toContain("expenses_itemized_check");
+    expect(
+      await refusal(sql`insert into schedules (group_id, kind, description, amount_cents, category, split_type, frequency, start_date, time_zone)
+      values (${a.id}, 'expense', 'x', 1, 'food', 'itemized', 'weekly', '2026-01-01', 'UTC')`),
+    ).toContain("schedules_split_type_check");
+    expect(await groupRows(a.id)).toEqual(before);
+  });
+
+  test("go when an app version that doesn't know about them changes the expense", async () => {
+    const { a } = await twoGroups();
+    const { Anna, Ann } = a.people;
+    const id = await a.addItemized({ paidBy: Anna, items: [["Soup", 700, [Anna, Ann]]], tax: 10, tip: 70, discount: 20 });
+    // Exactly the names that version sends, over the same API.
+    const res = await fetch(`${stack.apiUrl}/rest/v1/rpc/save_expense`, {
+      method: "POST",
+      headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        p_group_id: a.id,
+        p_id: id,
+        p_kind: "expense",
+        p_description: "Dinner",
+        p_amount_cents: 1000,
+        p_payers: [{ member_id: Anna, paid_cents: 1000 }],
+        p_category: "food",
+        p_split_type: "exact",
+        p_expense_date: "2026-01-01",
+        p_notes: null,
+        p_splits: [{ member_id: Ann, share_cents: 1000, input_value: 10 }],
+        p_activity_kind: "expense_updated",
+        p_activity_message: "Updated",
+        p_actor_name: "Anna",
+        p_activity_amount_cents: 1000,
+      }),
+    });
+    expect([res.status, await res.json()]).toEqual([200, id]);
+    expect(await groupRows(a.id)).toMatchObject({ items: null, item_people: null, expenses: [{ split_type: "exact", tax_cents: 0, tip_cents: 0, discount_cents: 0 }] });
+  });
 });
 
 test("an expense is either an expense or income, and its amount is positive", async () => {
@@ -285,6 +387,7 @@ describe("only the server's role gets in", () => {
       "create_due_expenses",
       "create_group",
       "deleted_items",
+      "expense_bill",
       "expense_sign",
       "group_by_invite",
       "groups_with_due_expenses",

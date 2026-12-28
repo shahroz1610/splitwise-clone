@@ -1,0 +1,328 @@
+"use client";
+
+import { Check, Plus, Trash2, Users } from "lucide-react";
+import { type KeyboardEvent, memo, type ReactNode, useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
+import { billTotal, itemLabel, MAX_ITEM_NAME, MAX_ITEMS, splitBill } from "@/lib/bill";
+import { readAmount } from "@/lib/calculator";
+import { centsToInput } from "@/lib/money";
+import { isVisible } from "@/lib/text";
+import type { Bill, Member } from "@/lib/types";
+import { AmountInput } from "./AmountInput";
+import { personName, useGroup } from "./store";
+import { Avatar, Button, cx, Input } from "./ui";
+
+interface ItemDraft {
+  /** Tells it apart from the others in the list, also while it has no id. */
+  key: string;
+  id: string | null;
+  name: string;
+  amount: string;
+  people: ReadonlySet<string>;
+}
+
+/** A bill while it's being filled in. */
+export interface BillDraft {
+  items: ItemDraft[];
+  tax: string;
+  tip: string;
+  discount: string;
+}
+
+const EXTRAS = [
+  { id: "tax", label: "Tax" },
+  { id: "tip", label: "Tip" },
+  { id: "discount", label: "Discount" },
+] as const;
+
+let made = 0;
+const newKey = () => `item-${made++}`;
+const blankItem = (): ItemDraft => ({ key: newKey(), id: null, name: "", amount: "", people: new Set() });
+
+/** Open a bill that was saved earlier, or start a new one. */
+export function draftBill(bill?: Bill): BillDraft {
+  const typed = (cents = 0) => (cents ? centsToInput(cents) : "");
+  return {
+    items: bill?.items.map((i) => ({ key: newKey(), id: i.id, name: i.name, amount: centsToInput(i.amount_cents), people: new Set(i.member_ids) })) ?? [blankItem()],
+    tax: typed(bill?.tax_cents),
+    tip: typed(bill?.tip_cents),
+    discount: typed(bill?.discount_cents),
+  };
+}
+
+/** The items without the empty ones at the end, which are only there to be filled in. */
+export function usedItems({ items }: BillDraft): ItemDraft[] {
+  return items.slice(0, items.findLastIndex((i) => i.name.trim() || i.amount.trim() || i.people.size) + 1);
+}
+
+/** What's filled in, in words: "2 items", "tip". */
+export function onBill(draft: BillDraft): string[] {
+  const items = usedItems(draft).length;
+  return [...(items ? [items === 1 ? "item" : `${items} items`] : []), ...EXTRAS.filter(({ id }) => centsOf(draft[id]) !== 0).map(({ id }) => id)];
+}
+
+const centsOf = (text: string) => (text.trim() ? readAmount(text).cents : 0);
+
+/** What's typed as a bill: amounts are 0 when blank, and NaN when they can't be read. */
+export function readBill(draft: BillDraft): Bill {
+  return {
+    items: usedItems(draft).map((i) => ({ id: i.id, name: i.name.trim(), amount_cents: centsOf(i.amount), member_ids: [...i.people] })),
+    tax_cents: centsOf(draft.tax),
+    tip_cents: centsOf(draft.tip),
+    discount_cents: centsOf(draft.discount),
+  };
+}
+
+/** What to say about the first amount on it that can't be read. */
+export function unclearBill(draft: BillDraft): string | undefined {
+  return [...usedItems(draft).map((i, n) => [itemLabel(i.name, n), i.amount]), ...EXTRAS.map((e) => [e.label, draft[e.id]])]
+    .filter(([, text]) => Number.isNaN(centsOf(text)))
+    .map(([what, text]) => `${what}: ${readAmount(text).error ?? `“${text.trim()}” isn't an amount.`}`)[0];
+}
+
+/** What's on a bill, who had what, and what that comes to for each person. */
+export function BillEditor({
+  people,
+  draft,
+  onChange,
+  notice,
+}: {
+  people: Member[];
+  draft: BillDraft;
+  /** Has to stay the same function, or every item is drawn again with each key. */
+  onChange: (change: (d: BillDraft) => BillDraft) => void;
+  /** Shown next to the total. */
+  notice?: ReactNode;
+}) {
+  const { state, fmt } = useGroup();
+  const currency = state!.settings.currency;
+  const list = useRef<HTMLUListElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const { items } = draft;
+  const full = items.length >= MAX_ITEMS;
+  const bill = readBill(draft);
+  const total = billTotal(bill);
+  // Names don't matter for the preview, and may well come last.
+  const preview = splitBill({ ...bill, items: bill.items.map((i, n) => ({ ...i, name: isVisible(i.name) ? i.name : `Item ${n + 1}` })) });
+  const shareOf = new Map(preview.ok ? preview.shares.map((s) => [s.member_id, s.share_cents]) : []);
+  const former = people.filter((p) => p.archived && items.some((i) => i.people.has(p.id)));
+
+  const change = useCallback(
+    (key: string, changes: Partial<ItemDraft>) => onChange((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, ...changes } : i)) })),
+    [onChange],
+  );
+
+  /** Its name, or what's typed for it. */
+  const focusItem = useCallback((index: number, field: 0 | 1 = 0) => list.current?.children[index]?.querySelectorAll("input")[field]?.focus(), []);
+
+  // Both change the page before moving the focus: phones only keep the keyboard open if that happens during the tap.
+  const add = useCallback(() => {
+    if (full) return;
+    flushSync(() => onChange((d) => ({ ...d, items: [...d.items, blankItem()] })));
+    focusItem(list.current!.children.length - 1);
+  }, [full, onChange, focusItem]);
+
+  const remove = useCallback(
+    (key: string, index: number) => {
+      flushSync(() => onChange((d) => ({ ...d, items: d.items.filter((i) => i.key !== key) })));
+      if (index < list.current!.children.length) focusItem(index);
+      else addButton.current?.focus();
+    },
+    [onChange, focusItem],
+  );
+
+  return (
+    <div className="space-y-3">
+      <ul ref={list} aria-label="Items" className={cx("divide-y divide-border rounded-lg border border-border", items.length === 0 && "hidden")}>
+        {items.map((item, n) => (
+          <ItemRow key={item.key} item={item} index={n} isLast={n === items.length - 1} people={people} fmt={fmt} change={change} focusItem={focusItem} add={add} remove={remove} />
+        ))}
+      </ul>
+      <Button ref={addButton} type="button" onClick={add} disabled={full} className="w-full">
+        <Plus size={16} /> {full ? `${MAX_ITEMS} items is the most there can be` : "Add item"}
+      </Button>
+      {former.length > 0 && <p className="text-xs text-muted">No longer in the group: {former.map((p) => p.name).join(", ")}.</p>}
+
+      <div className="divide-y divide-border rounded-lg border border-border text-sm">
+        {EXTRAS.map(({ id, label }) => {
+          const unclear = Number.isNaN(centsOf(draft[id]));
+          return (
+            <div key={id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+              <span className="flex-1">
+                {label} <span className="text-xs text-muted">(optional)</span>
+              </span>
+              <AmountInput
+                label={label}
+                value={draft[id]}
+                onChange={(value) => onChange((d) => ({ ...d, [id]: value }))}
+                onKeyDown={(e) => onEnter(e, () => focusNext(e.currentTarget))}
+                enterKeyHint="next"
+                fmt={fmt}
+                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{currency}</span>}
+                placeholder="0"
+                className={cx("pr-11 text-right tabular", unclear && "border-owe text-owe")}
+                wrapperClassName="w-32 shrink-0"
+                aria-invalid={unclear}
+              />
+            </div>
+          );
+        })}
+        <div className="space-y-2 px-3 py-3">
+          <p className="flex justify-between font-semibold">
+            Total <span className="tabular">{Number.isNaN(total) ? "—" : fmt(total)}</span>
+          </p>
+          {notice}
+        </div>
+      </div>
+
+      {preview.ok ? (
+        <div>
+          <p className="mb-1.5 text-[13px] font-medium text-muted">What each person owes</p>
+          <ul aria-label="What each person owes" className="space-y-1.5 text-sm">
+            {people
+              .filter((p) => shareOf.has(p.id))
+              .map((p) => (
+                <li key={p.id} className="flex items-center gap-2.5">
+                  <Avatar member={p} size={22} />
+                  <span className="min-w-0 flex-1 break-words">{personName(p)}</span>
+                  <span className="tabular">{fmt(shareOf.get(p.id)!)}</span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-xs text-muted">To see what each person owes: {preview.error}</p>
+      )}
+    </div>
+  );
+}
+
+/** Enter goes to the next field, and after the last item there's a new one. It would send the form otherwise. */
+function onEnter(e: KeyboardEvent, next: () => void) {
+  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  next();
+}
+
+/** Go to the next field of the form, past any buttons. */
+function focusNext(field: HTMLInputElement) {
+  const fields = [...field.form!.elements].filter((el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
+  fields[fields.indexOf(field) + 1]?.focus();
+}
+
+/** One item. With many of them and many people there's a lot to draw, so it only happens for the ones that change. */
+const ItemRow = memo(function ItemRow({
+  item,
+  index,
+  isLast,
+  people,
+  fmt,
+  change,
+  focusItem,
+  add,
+  remove,
+}: {
+  item: ItemDraft;
+  index: number;
+  isLast: boolean;
+  people: Member[];
+  fmt: (cents: number) => string;
+  change: (key: string, changes: Partial<ItemDraft>) => void;
+  focusItem: (index: number, field?: 0 | 1) => void;
+  add: () => void;
+  remove: (key: string, index: number) => void;
+}) {
+  const unclear = Number.isNaN(centsOf(item.amount));
+  return (
+    <li className="space-y-2 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={item.name}
+          onChange={(e) => change(item.key, { name: e.target.value })}
+          onKeyDown={(e) => onEnter(e, () => focusItem(index, 1))}
+          enterKeyHint="next"
+          maxLength={MAX_ITEM_NAME}
+          aria-label={`Item ${index + 1} name`}
+          placeholder={`Item ${index + 1}`}
+          className="min-w-0 flex-1"
+        />
+        <AmountInput
+          label={`Item ${index + 1} amount`}
+          value={item.amount}
+          onChange={(amount) => change(item.key, { amount })}
+          onKeyDown={(e) => onEnter(e, () => (isLast ? add() : focusItem(index + 1)))}
+          enterKeyHint="next"
+          fmt={fmt}
+          placeholder="0.00"
+          className={cx("text-right tabular", unclear && "border-owe text-owe")}
+          wrapperClassName="w-24 shrink-0"
+          aria-invalid={unclear}
+        />
+        <button
+          type="button"
+          onClick={() => remove(item.key, index)}
+          aria-label={`Remove ${itemLabel(item.name, index)}`}
+          className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
+        >
+          <Trash2 size={16} />
+        </button>
+      </div>
+      <Faces label={`Who had ${itemLabel(item.name, index)}`} people={people} chosen={item.people} onChange={(chosen) => change(item.key, { people: chosen })} />
+    </li>
+  );
+});
+
+/** People to tap, and everyone at once. */
+function Faces({ label, people, chosen, onChange }: { label: string; people: Member[]; chosen: ReadonlySet<string>; onChange: (chosen: ReadonlySet<string>) => void }) {
+  // Whoever left can be on something they had, but isn't put on it along with the others.
+  const active = people.filter((p) => !p.archived).map((p) => p.id);
+  const all = active.every((id) => chosen.has(id));
+
+  function toggle(ids: string[], on: boolean) {
+    onChange(new Set(on ? [...chosen, ...ids] : [...chosen].filter((id) => !ids.includes(id))));
+  }
+
+  return (
+    <fieldset className="-mx-1 flex min-w-0 flex-wrap gap-y-1">
+      <legend className="sr-only">{label}</legend>
+      {active.length > 1 && (
+        <Face name="Everyone" label="Everyone" on={all} onClick={() => toggle(active, !all)}>
+          <span className={cx("flex h-8 w-8 items-center justify-center rounded-full border", all ? "border-fg bg-fg text-bg" : "border-border text-muted")}>
+            <Users size={15} aria-hidden />
+          </span>
+        </Face>
+      )}
+      {people.map((p) => {
+        const on = chosen.has(p.id);
+        return (
+          <Face key={p.id} name={p.name} label={personName(p)} on={on} onClick={() => toggle([p.id], !on)}>
+            <span className={cx("flex rounded-full transition-opacity", !on && "opacity-40")}>
+              <Avatar member={p} size={32} />
+            </span>
+            {on && (
+              <span className="absolute -right-1 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-surface bg-fg text-bg">
+                <Check size={9} strokeWidth={4} aria-hidden />
+              </span>
+            )}
+          </Face>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function Face({ name, label, on, onClick, children }: { name: string; label: string; on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      aria-label={label}
+      title={label}
+      className="flex w-12 touch-manipulation flex-col items-center gap-1 rounded-lg py-1 hover:bg-subtle focus-visible:outline-2 focus-visible:outline-fg"
+    >
+      <span className="relative flex">{children}</span>
+      <span className={cx("max-w-full truncate text-[11px] tracking-tight leading-4", on ? "font-medium" : "text-muted")}>{name}</span>
+    </button>
+  );
+}

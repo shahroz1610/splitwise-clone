@@ -10,9 +10,28 @@ export function allocate(total: number, weights: number[]): number[] {
   const sum = weights.reduce((a, b) => a + b, 0);
   if (sum <= 0) return weights.map(() => 0);
   const raw = weights.map((w) => (total * w) / sum);
-  const parts = raw.map(Math.floor);
+  return giveRemainder(
+    total,
+    raw.map(Math.floor),
+    raw.map((r) => r - Math.floor(r)),
+  );
+}
+
+/** The same for weights that are whole numbers of any size. Nothing is rounded but the parts, so equal weights always tie. */
+export function allocateExactly(total: number, weights: bigint[]): number[] {
+  const sum = weights.reduce((a, b) => a + b);
+  const raw = weights.map((w) => BigInt(total) * w);
+  return giveRemainder(
+    total,
+    raw.map((r) => Number(r / sum)),
+    raw.map((r) => r % sum),
+  );
+}
+
+/** Give the cents that are left after rounding down to whoever lost most by it, and on a tie to who comes first. */
+function giveRemainder(total: number, parts: number[], lost: number[] | bigint[]): number[] {
   let remainder = total - parts.reduce((a, b) => a + b, 0);
-  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+  const order = [...lost].map((frac, i) => ({ i, frac })).sort((a, b) => (a.frac === b.frac ? a.i - b.i : a.frac < b.frac ? 1 : -1));
   for (let k = 0; remainder > 0; k = (k + 1) % order.length, remainder--) {
     parts[order[k].i] += 1;
   }

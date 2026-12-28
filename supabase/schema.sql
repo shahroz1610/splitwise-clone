@@ -132,7 +132,7 @@ create table if not exists expenses (
   description text not null check (char_length(description) between 1 and 120),
   amount_cents bigint not null check (amount_cents > 0),
   category text not null default 'general',
-  split_type text not null check (split_type in ('equal', 'exact', 'percent', 'shares')),
+  split_type text not null check (split_type in ('equal', 'exact', 'percent', 'shares', 'itemized')),
   expense_date date not null default current_date,
   notes text,
   created_at timestamptz not null default now(),
@@ -147,10 +147,15 @@ create table if not exists expenses (
   -- deletes it, so an occurrence is only ever created once.
   schedule_id uuid,
   occurrence_date date,
+  -- What a bill that's split by item has besides its items, see expense_items. All of it is in amount_cents.
+  tax_cents bigint not null default 0 check (tax_cents >= 0),
+  tip_cents bigint not null default 0 check (tip_cents >= 0),
+  discount_cents bigint not null default 0 check (discount_cents >= 0),
   constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id),
   constraint expenses_schedule_fkey foreign key (group_id, schedule_id) references schedules (group_id, id),
   constraint expenses_occurrence_check check ((schedule_id is null) = (occurrence_date is null)),
   constraint expenses_occurrence_key unique (schedule_id, occurrence_date),
+  constraint expenses_itemized_check check (case when split_type = 'itemized' then kind = 'expense' else tax_cents = 0 and tip_cents = 0 and discount_cents = 0 end),
   -- Target for the composite foreign keys that keep what belongs to an expense inside its group.
   unique (group_id, id)
 );
@@ -174,6 +179,35 @@ create table if not exists expense_splits (
   -- What the user typed (exact amount, percent or share count) so the form can be re-opened for editing.
   input_value numeric,
   primary key (expense_id, member_id)
+);
+
+-- What's on a bill that's split by item. The shares are in expense_splits, as for any other expense: they're worked out from this by the app, and
+-- save_expense checks that the two belong together. Kept while the expense is deleted, and back when it's restored.
+create table if not exists expense_items (
+  -- Stays the same when the expense is changed.
+  id uuid primary key default gen_random_uuid(),
+  -- The expense's group, here so that the foreign key can include it.
+  group_id uuid not null,
+  expense_id uuid not null,
+  -- The order they're listed in. Also what limits an expense to 100.
+  position smallint not null check (position between 1 and 100),
+  name text not null check (char_length(name) between 1 and 100),
+  amount_cents bigint not null check (amount_cents > 0),
+  constraint expense_items_expense_fkey foreign key (group_id, expense_id) references expenses (group_id, id) on delete cascade,
+  -- Checked once all of them are in their new places. Its index is also the one for the foreign key.
+  constraint expense_items_position_key unique (group_id, expense_id, position) deferrable,
+  -- Target for the composite foreign key below.
+  unique (group_id, id)
+);
+
+-- Who had each item. Several people share it equally.
+create table if not exists expense_item_people (
+  group_id uuid not null,
+  item_id uuid not null,
+  member_id uuid not null,
+  primary key (item_id, member_id),
+  constraint expense_item_people_item_fkey foreign key (group_id, item_id) references expense_items (group_id, id) on delete cascade,
+  constraint expense_item_people_member_fkey foreign key (group_id, member_id) references members (group_id, id)
 );
 
 -- What people say about an expense. Kept while it's deleted, and back when it's restored.
@@ -292,6 +326,8 @@ create index if not exists schedule_splits_member_idx on schedule_splits (group_
 create index if not exists expenses_category_idx on expenses (group_id, category);
 create index if not exists expense_payers_member_idx on expense_payers (group_id, member_id);
 create index if not exists expense_splits_member_idx on expense_splits (member_id);
+create index if not exists expense_item_people_item_idx on expense_item_people (group_id, item_id);
+create index if not exists expense_item_people_member_idx on expense_item_people (group_id, member_id);
 create index if not exists comments_expense_idx on comments (group_id, expense_id);
 create index if not exists comments_member_idx on comments (group_id, member_id);
 create index if not exists receipt_photos_expense_idx on receipt_photos (group_id, expense_id);
@@ -313,6 +349,8 @@ alter table schedule_splits enable row level security;
 alter table expenses enable row level security;
 alter table expense_payers enable row level security;
 alter table expense_splits enable row level security;
+alter table expense_items enable row level security;
+alter table expense_item_people enable row level security;
 alter table comments enable row level security;
 alter table receipt_photos enable row level security;
 alter table payments enable row level security;
@@ -322,9 +360,9 @@ alter table push_subscriptions enable row level security;
 alter table activity enable row level security;
 
 -- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
-revoke all on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity from anon, authenticated;
+revoke all on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity from anon, authenticated;
 revoke all on sequence activity_id_seq from anon, authenticated;
-grant select, insert, update, delete on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity to service_role;
+grant select, insert, update, delete on table settings, groups, members, categories, schedules, schedule_payers, schedule_splits, expenses, expense_payers, expense_splits, expense_items, expense_item_people, comments, receipt_photos, payments, splitwise_rows, reminders, push_subscriptions, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
 
 -- Where the files are. Private and without policies, so only the server (service role) can get at them.
@@ -342,9 +380,12 @@ as $$
   select case p_kind when 'income' then -1 else 1 end;
 $$;
 
--- Create or update an expense together with its payers and splits (and its activity entry) in one transaction.
+-- Create or update an expense together with its payers, splits and items (and its activity entry) in one transaction.
 -- Everything is scoped to p_group_id: an expense that's deleted or in another group is "not found", and splits may only
--- name members of the same group (payers are covered by the composite foreign key).
+-- name members of the same group (payers and the people on items are covered by composite foreign keys).
+-- p_bill is for one that's split by item, and has to be there for those: {"items": [{"id": "…", "name": "…", "amount_cents": 1, "member_ids": ["…"]}, …],
+-- "tax_cents": 0, "tip_cents": 0, "discount_cents": 0}. Anything else has no items, also if it had some before. App versions that don't know about
+-- them don't send it, so what they change never keeps items that no longer match.
 create or replace function save_expense(
   p_group_id uuid,
   p_id uuid,
@@ -360,14 +401,23 @@ create or replace function save_expense(
   p_activity_kind text default null,
   p_activity_message text default null,
   p_actor_name text default null,
-  p_activity_amount_cents bigint default null
+  p_activity_amount_cents bigint default null,
+  p_bill jsonb default null
 ) returns uuid
 language plpgsql
 as $$
 declare
   v_id uuid;
   v_total bigint;
+  v_tax bigint := coalesce((p_bill ->> 'tax_cents')::bigint, 0);
+  v_tip bigint := coalesce((p_bill ->> 'tip_cents')::bigint, 0);
+  v_discount bigint := coalesce((p_bill ->> 'discount_cents')::bigint, 0);
+  v_kept uuid[];
 begin
+  if (p_split_type = 'itemized') <> (p_bill is not null) then
+    raise exception 'Items have to come with an expense that''s split by item, and only with one';
+  end if;
+
   -- The category may have been removed while someone was filling in the form. Its other expenses went to 'general', so this
   -- one does too. The lock keeps it from being removed before this is saved.
   perform 1 from categories where group_id = p_group_id and id = p_category for key share;
@@ -376,8 +426,8 @@ begin
   end if;
 
   if p_id is null then
-    insert into expenses (group_id, kind, description, amount_cents, category, split_type, expense_date, notes)
-    values (p_group_id, p_kind, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes)
+    insert into expenses (group_id, kind, description, amount_cents, category, split_type, expense_date, notes, tax_cents, tip_cents, discount_cents)
+    values (p_group_id, p_kind, p_description, p_amount_cents, p_category, p_split_type, p_expense_date, p_notes, v_tax, v_tip, v_discount)
     returning id into v_id;
   else
     update expenses
@@ -388,6 +438,9 @@ begin
            split_type = p_split_type,
            expense_date = p_expense_date,
            notes = p_notes,
+           tax_cents = v_tax,
+           tip_cents = v_tip,
+           discount_cents = v_discount,
            updated_at = now()
      where id = p_id
        and group_id = p_group_id
@@ -398,6 +451,11 @@ begin
     end if;
     delete from expense_payers where expense_id = v_id;
     delete from expense_splits where expense_id = v_id;
+    -- Items that are still on it keep their ids. An id that isn't one of its own counts as a new item, so nothing of another expense can be changed.
+    v_kept := array(select i.id from expense_items i, jsonb_array_elements(p_bill -> 'items') as n
+                     where i.group_id = p_group_id and i.expense_id = v_id and i.id::text = n ->> 'id');
+    delete from expense_items where group_id = p_group_id and expense_id = v_id and id <> all (v_kept);
+    delete from expense_item_people where item_id = any (v_kept);
   end if;
 
   insert into expense_payers (group_id, expense_id, member_id, paid_cents)
@@ -428,6 +486,34 @@ begin
   select coalesce(sum(share_cents), 0) into v_total from expense_splits where expense_id = v_id;
   if v_total <> p_amount_cents then
     raise exception 'Splits (%) do not add up to the total (%)', v_total, p_amount_cents;
+  end if;
+
+  if p_bill is not null then
+    with given as (
+      select case when (n ->> 'id')::uuid = any (v_kept) then (n ->> 'id')::uuid else gen_random_uuid() end as id,
+             place, n ->> 'name' as name, (n ->> 'amount_cents')::bigint as amount_cents, n -> 'member_ids' as people
+        from jsonb_array_elements(p_bill -> 'items') with ordinality as listed (n, place)
+    ), saved as (
+      insert into expense_items (id, group_id, expense_id, position, name, amount_cents)
+      select id, p_group_id, v_id, place, name, amount_cents from given
+      on conflict (id) do update set position = excluded.position, name = excluded.name, amount_cents = excluded.amount_cents
+    )
+    insert into expense_item_people (group_id, item_id, member_id)
+    select p_group_id, given.id, person::uuid from given, jsonb_array_elements_text(given.people) as person;
+
+    select coalesce(sum(amount_cents), 0) + v_tax + v_tip - v_discount into v_total from expense_items where group_id = p_group_id and expense_id = v_id;
+    if v_total <> p_amount_cents then
+      raise exception 'Items (%) do not add up to the total (%)', v_total, p_amount_cents;
+    end if;
+    if exists (select 1 from expense_items i where i.group_id = p_group_id and i.expense_id = v_id
+                                               and not exists (select 1 from expense_item_people where item_id = i.id)) then
+      raise exception 'An item has nobody on it';
+    end if;
+    -- Whoever is on an item has a share too, if only of 0, and nobody else does. So looking at the shares is enough to know who's on an expense.
+    if array(select distinct p.member_id from expense_item_people p join expense_items i on i.id = p.item_id where i.group_id = p_group_id and i.expense_id = v_id order by 1)
+       <> array(select member_id from expense_splits where expense_id = v_id order by 1) then
+      raise exception 'The splits are not between the people on the items';
+    end if;
   end if;
 
   if p_activity_kind is not null then
@@ -720,6 +806,24 @@ stable
 as $$
   select coalesce(jsonb_object_agg(expense_id, n), '{}')
     from (select expense_id, count(*) as n from comments where group_id = p_group_id group by expense_id) as counted;
+$$;
+
+-- What's on the bill of an expense, for when someone opens it: its items in order, who's on each, and the tax, tip and discount. updated_at says which version
+-- of the expense it belongs to. Null if the group doesn't have the expense, or it's deleted. One value, as for comment_counts.
+create or replace function expense_bill(p_group_id uuid, p_expense_id uuid)
+returns jsonb
+language sql
+stable
+as $$
+  select jsonb_build_object(
+           'updated_at', e.updated_at, 'tax_cents', e.tax_cents, 'tip_cents', e.tip_cents, 'discount_cents', e.discount_cents,
+           'items', (select coalesce(jsonb_agg(jsonb_build_object(
+                              'id', i.id, 'name', i.name, 'amount_cents', i.amount_cents,
+                              'member_ids', (select coalesce(jsonb_agg(p.member_id order by p.member_id), '[]') from expense_item_people p where p.item_id = i.id)
+                            ) order by i.position), '[]')
+                       from expense_items i where i.group_id = p_group_id and i.expense_id = e.id))
+    from expenses e
+   where e.group_id = p_group_id and e.id = p_expense_id and e.deleted_at is null;
 $$;
 
 -- Add a photo, whose file is already stored, to an expense, together with its activity entry. Returns 'added', 'repeated' if the expense
@@ -1287,13 +1391,13 @@ end;
 $$;
 
 -- Only the server (service role) may call these.
-revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
+revoke execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) from public, anon, authenticated;
 revoke execute on function expense_sign(text) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function my_groups(uuid) from public, anon, authenticated;
 revoke execute on function group_by_invite(text) from public, anon, authenticated;
 revoke execute on function regenerate_invite(uuid, text) from public, anon, authenticated;
-grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint) to service_role;
+grant execute on function save_expense(uuid, uuid, text, text, bigint, jsonb, text, text, date, text, jsonb, text, text, text, bigint, jsonb) to service_role;
 grant execute on function expense_sign(text) to service_role;
 grant execute on function create_group(text, text, text, text, uuid, text, text, text) to service_role;
 grant execute on function my_groups(uuid) to service_role;
@@ -1363,3 +1467,5 @@ grant execute on function is_live_session(uuid, uuid) to service_role;
 grant execute on function save_push_subscription(uuid, uuid, text, text, text, boolean, text) to service_role;
 grant execute on function push_targets(uuid, uuid[]) to service_role;
 grant execute on function claim_reminder(uuid, uuid, uuid) to service_role;
+revoke execute on function expense_bill(uuid, uuid) from public, anon, authenticated;
+grant execute on function expense_bill(uuid, uuid) to service_role;

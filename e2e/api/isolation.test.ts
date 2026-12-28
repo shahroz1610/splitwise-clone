@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "../support/client";
 import { groupRows, userId } from "../support/database";
-import { expense, type Group, NO_SUCH_ID, newGroup, newUser, payment, schedule, type User } from "../support/fixtures";
+import { expense, type Group, itemized, NO_SUCH_ID, newGroup, newUser, payment, schedule, type User } from "../support/fixtures";
 import { PNG } from "../support/images";
 
 const photo = () => new Blob([PNG], { type: "image/png" });
@@ -19,7 +19,9 @@ async function twoGroups() {
   const photoId = crypto.randomUUID();
   await olivia.must("PUT", target.path(`/expenses/${expenseId}/photos/${photoId}`), photo());
   const scheduleId = await target.addSchedule({ paidBy: target.people.Olivia, among: [target.people.Oscar] });
-  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId, scheduleId };
+  const itemizedId = await target.addItemized({ paidBy: target.people.Olivia, items: [["Soup", 700, [target.people.Olivia, target.people.Oscar]]], tip: 70 });
+  const [{ id: itemId }] = (await olivia.must("GET", target.path(`/expenses/${itemizedId}/bill`))).items;
+  return { mallory, olivia, own, target, expenseId, paymentId, categoryId, deletionId, commentId, photoId, scheduleId, itemizedId, itemId };
 }
 const SPLITWISE = "Date,Description,Category,Cost,Currency,A,B\n2026-07-04,Imported,General,20.00,USD,10.00,-10.00\n";
 type World = Awaited<ReturnType<typeof twoGroups>>;
@@ -37,6 +39,9 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["read comments", ({ expenseId }) => ["GET", `/expenses/${expenseId}/comments`]],
   ["add a comment", ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Changed" }]],
   ["delete a comment", ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
+  ["read the items", ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/bill`]],
+  ["add an expense by item", ({ target: { people: p } }) => ["POST", "/expenses", itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
+  ["edit an expense by item", ({ target: { people: p }, itemizedId }) => ["PUT", `/expenses/${itemizedId}`, itemized({ paidBy: p.Olivia, items: [["Tea", 100, [p.Oscar]]] })]],
   ["see a photo", ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
   ["add a photo", ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
   ["remove a photo", ({ expenseId, photoId }) => ["DELETE", `/expenses/${expenseId}/photos/${photoId}`]],
@@ -118,6 +123,22 @@ describe("someone else's ids, sent through my own group", () => {
     ["comment on their expense", 404, ({ expenseId }) => ["POST", `/expenses/${expenseId}/comments`, { body: "Hello" }]],
     ["delete their comment", 404, ({ expenseId, commentId }) => ["DELETE", `/expenses/${expenseId}/comments/${commentId}`]],
     ["delete their comment through my expense", 404, ({ commentId }, id) => ["DELETE", `/expenses/${id}/comments/${commentId}`]],
+    ["read their items", 404, ({ itemizedId }) => ["GET", `/expenses/${itemizedId}/bill`]],
+    [
+      "edit their expense by item",
+      404,
+      ({ own: { people: p }, itemizedId }) => ["PUT", `/expenses/${itemizedId}`, itemized({ paidBy: p.Mallory, items: [["Tea", 100, [p.Mike]]] })],
+    ],
+    [
+      "put them on an item",
+      400,
+      ({ own: { people: p }, target }) => ["POST", "/expenses", itemized({ paidBy: p.Mallory, items: [["Tea", 100, [p.Mallory, target.people.Oscar]]] })],
+    ],
+    [
+      "put them on an item of my expense",
+      400,
+      ({ own: { people: p }, target }, id) => ["PUT", `/expenses/${id}`, itemized({ paidBy: p.Mallory, items: [["Tea", 100, [target.people.Oscar]]] })],
+    ],
     ["see their photo", 404, ({ expenseId, photoId }) => ["GET", `/expenses/${expenseId}/photos/${photoId}`]],
     ["see their photo through my expense", 404, ({ photoId }, id) => ["GET", `/expenses/${id}/photos/${photoId}`]],
     ["add a photo to their expense", 404, ({ expenseId }) => ["PUT", `/expenses/${expenseId}/photos/${NO_SUCH_ID}`, photo()]],
@@ -175,6 +196,19 @@ describe("someone else's ids, sent through my own group", () => {
     expect(await Promise.all([groupRows(target.id), groupRows(own.id)])).toEqual(before);
   });
 
+  test("the id of their item is just a new item in mine", async () => {
+    const { mallory, own, target, itemId } = await twoGroups();
+    const before = await groupRows(target.id);
+    const body = itemized({ paidBy: own.people.Mallory, items: [["Mine", 100, [own.people.Mike]]] });
+    body.bill.items[0].id = itemId;
+    const { id } = await mallory.must("POST", own.path("/expenses"), body);
+    await mallory.must("PUT", own.path(`/expenses/${id}`), body);
+    const { items } = await mallory.must("GET", own.path(`/expenses/${id}/bill`));
+    expect(items).toMatchObject([{ name: "Mine", member_ids: [own.people.Mike] }]);
+    expect(items[0].id).not.toBe(itemId);
+    expect(await groupRows(target.id)).toEqual(before);
+  });
+
   test("a group id in the body is ignored", async () => {
     const { mallory, own, target } = await twoGroups();
     const before = await groupRows(target.id);
@@ -187,9 +221,10 @@ describe("someone else's ids, sent through my own group", () => {
 
 describe("what the browser is sent", () => {
   test("one group's data has nothing from another", async () => {
-    const { mallory, own, target, expenseId, paymentId, categoryId, commentId, photoId, scheduleId } = await twoGroups();
+    const { mallory, own, target, expenseId, paymentId, categoryId, commentId, photoId, scheduleId, itemizedId, itemId } = await twoGroups();
     const { text } = await mallory.send("GET", own.path("/state"));
-    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, photoId, scheduleId, ...Object.values(target.people)]) expect(text).not.toContain(id);
+    for (const id of [target.id, expenseId, paymentId, categoryId, commentId, photoId, scheduleId, itemizedId, itemId, ...Object.values(target.people)])
+      expect(text).not.toContain(id);
   });
 
   test("never an account id", async () => {

@@ -1,3 +1,6 @@
+/** The largest amount that can be saved. A bill of those still adds up exactly. */
+export const MAX_CENTS = 1e13;
+
 const formatters = new Map<string, Intl.NumberFormat>();
 
 export function formatMoney(cents: number, currency: string): string {

@@ -5,7 +5,7 @@ import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
-import type { Category, Expense, GroupState, Member, Payment, Schedule } from "@/lib/types";
+import type { Bill, Category, Expense, GroupState, Member, Payment, Schedule } from "@/lib/types";
 
 export interface SettlePrefill {
   from?: string;
@@ -14,7 +14,8 @@ export interface SettlePrefill {
 }
 
 type Dialog =
-  | { kind: "expense"; expense: Expense | null }
+  // An expense that's split by item needs its bill to be edited.
+  | { kind: "expense"; expense: Expense | null; bill?: Bill }
   | { kind: "expense-detail"; expense: Expense }
   | { kind: "schedule"; schedule: Schedule }
   | { kind: "settle"; prefill: SettlePrefill }

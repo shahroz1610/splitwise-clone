@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { LOCAL_CRON_SECRET } from "../../scripts/local-stack";
 import type { Frequency } from "../../src/lib/types";
 import { Client } from "../support/client";
-import { groupRows, sql, untilWaitingFor } from "../support/database";
+import { addMeanwhile, groupRows, sql, untilWaitingFor } from "../support/database";
 import { expense, NO_SUCH_ID, newGroup, newUser, schedule, utcDate } from "../support/fixtures";
 
 async function flat() {
@@ -207,12 +207,12 @@ describe("creating what's due", () => {
 });
 
 /** Have the database refuse every expense with this description, until the returned function is called. */
-async function breakExpenses(description: string, code = "P0001") {
-  const name = `broken_${crypto.randomUUID().replaceAll("-", "")}`;
-  await sql.unsafe(`create function ${name}() returns trigger language plpgsql as 'begin raise exception ''broken for a test'' using errcode = ''${code}''; end'`);
-  await sql.unsafe(`create trigger ${name} before insert on expenses for each row when (new.description = '${description}') execute function ${name}()`);
-  return () => sql.unsafe(`drop function ${name}() cascade`);
-}
+const breakExpenses = (description: string, code = "P0001") =>
+  addMeanwhile(
+    (schema) => `
+      create function ${schema}.refuse() returns trigger language plpgsql as 'begin raise exception ''broken for a test'' using errcode = ''${code}''; end';
+      create trigger ${schema} before insert on public.expenses for each row when (new.description = '${description}') execute function ${schema}.refuse()`,
+  );
 
 describe("one that can't be created", () => {
   const daily = () => new Client().send("GET", "/api/cron/daily", undefined, { authorization: `Bearer ${LOCAL_CRON_SECRET}` });

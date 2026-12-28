@@ -1,12 +1,14 @@
 "use client";
 
 import { ArrowRight, Pencil, Repeat, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { categoryIcon } from "@/lib/categories";
 import { centsToInput } from "@/lib/money";
+import { joinNames } from "@/lib/names";
+import { ApiError, request, useLatest } from "@/lib/request";
 import { frequencyLabel } from "@/lib/schedules";
-import type { Expense, Payment } from "@/lib/types";
+import type { Bill, Expense, Payment, SavedBill } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { Comments } from "./Comments";
 import { ExpenseForm } from "./ExpenseForm";
@@ -20,7 +22,7 @@ export function Dialogs() {
   if (!dialog) return null;
   switch (dialog.kind) {
     case "expense":
-      return <ExpenseForm expense={dialog.expense} onClose={close} />;
+      return <ExpenseForm expense={dialog.expense} bill={dialog.bill} onClose={close} />;
     case "schedule":
       return <ExpenseForm expense={null} schedule={dialog.schedule} onClose={close} />;
     case "expense-detail":
@@ -140,12 +142,94 @@ function PaymentForm({ payment, prefill, onClose }: { payment: Payment | null; p
   );
 }
 
+const DELETED = "This was deleted in the meantime.";
+const NOT_LOADED = "Couldn't load the items.";
+
+/** The bill of an expense that's split by item, once it's loaded. If the expense has been changed since it was, its details go on with the new version. */
+function useBill(expense: Expense) {
+  const { groupId, state, loadError, reload, setDialog } = useGroup();
+  const [bill, setBill] = useState<Bill | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** Whether the items are of another version than this, and the group has been loaded again because of it, or that failed. */
+  const [changed, setChanged] = useState(false);
+  const { id, updated_at } = expense;
+  const itemized = expense.split_type === "itemized";
+
+  const start = useLatest();
+  const load = useCallback(async () => {
+    if (!itemized) return;
+    const isLatest = start();
+    setError(null);
+    setChanged(false);
+    try {
+      // Not `api`, for the same reason as with comments.
+      const saved = await request<SavedBill>("GET", `/api/groups/${groupId}/expenses/${id}/bill`);
+      if (!isLatest()) return;
+      const isSame = saved.updated_at === updated_at;
+      setBill(isSame ? saved : null);
+      if (isSame) return;
+      await reload();
+      if (isLatest()) setChanged(true);
+    } catch (err) {
+      if (!isLatest()) return;
+      setError(err instanceof ApiError && err.status === 404 ? DELETED : NOT_LOADED);
+    }
+  }, [groupId, id, itemized, updated_at, reload, start]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const latest = state!.expenses.find((e) => e.id === id);
+  useEffect(() => {
+    if (changed && latest && latest.updated_at !== updated_at) setDialog({ kind: "expense-detail", expense: latest });
+  }, [changed, latest, updated_at, setDialog]);
+
+  // Another reload can take over from the one above, so this goes by how the last one went.
+  const notReloaded = changed && (!latest ? DELETED : loadError ? NOT_LOADED : null);
+  return { bill, error: error ?? (notReloaded || null), load };
+}
+
+/** What's on a bill and who had it. */
+function BillItems({ bill }: { bill: Bill }) {
+  const { state, meId, fmt } = useGroup();
+  // In the order of the group, but you first.
+  const names = (ids: string[]) => [...(ids.includes(meId!) ? ["You"] : []), ...state!.members.filter((m) => m.id !== meId && ids.includes(m.id)).map((m) => m.name)];
+  const extras = [
+    ["Tax", bill.tax_cents],
+    ["Tip", bill.tip_cents],
+    ["Discount", -bill.discount_cents],
+  ] as const;
+  return (
+    <ul className="mt-2 space-y-2.5 text-sm">
+      {bill.items.map((i) => (
+        <li key={i.id} className="flex justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block break-words">{i.name}</span>
+            <span className="block text-xs break-words text-muted">{joinNames(names(i.member_ids))}</span>
+          </span>
+          <span className="shrink-0 tabular">{fmt(i.amount_cents)}</span>
+        </li>
+      ))}
+      {extras.map(
+        ([label, cents]) =>
+          cents !== 0 && (
+            <li key={label} className="flex justify-between gap-3 text-muted">
+              {label} <span className="tabular">{fmt(cents)}</span>
+            </li>
+          ),
+      )}
+    </ul>
+  );
+}
+
 function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => void }) {
   const { state, member, category, fmt, meId, api, setDialog } = useGroup();
   const schedule = state!.schedules.find((s) => s.id === expense.schedule_id);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const income = expense.kind === "income";
+  const itemized = expense.split_type === "itemized";
+  const { bill, error: billError, load: loadBill } = useBill(expense);
   const cat = category(expense.category);
   const Icon = categoryIcon(cat.icon);
 
@@ -158,7 +242,9 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
     }
   }
 
-  const splitLabel = { equal: "split equally", exact: "split by exact amounts", percent: "split by percentage", shares: "split by shares" }[expense.split_type];
+  const splitLabel = { equal: "split equally", exact: "split by exact amounts", percent: "split by percentage", shares: "split by shares", itemized: "split by item" }[
+    expense.split_type
+  ];
 
   return (
     <Modal
@@ -181,7 +267,7 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
             <Button variant="danger" onClick={() => setConfirming(true)}>
               <Trash2 size={15} /> Delete
             </Button>
-            <Button variant="primary" onClick={() => setDialog({ kind: "expense", expense })}>
+            <Button variant="primary" onClick={() => setDialog({ kind: "expense", expense, bill: bill ?? undefined })} disabled={itemized && !bill}>
               <Pencil size={15} /> Edit
             </Button>
           </>
@@ -224,6 +310,24 @@ function ExpenseDetail({ expense, onClose }: { expense: Expense; onClose: () => 
           ))}
         </ul>
       </div>
+
+      {itemized && (
+        <section className="mt-5 border-t border-border pt-4" aria-label="Items">
+          <h3 className="text-[13px] font-medium text-muted">Items</h3>
+          {bill ? (
+            <BillItems bill={bill} />
+          ) : billError ? (
+            <div className="mt-3 space-y-2">
+              <ErrorText>{billError}</ErrorText>
+              <Button size="sm" onClick={loadBill}>
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-muted">Loading…</p>
+          )}
+        </section>
+      )}
 
       {expense.notes && <p className="mt-4 rounded-lg bg-subtle px-3 py-2 text-sm whitespace-pre-wrap">{expense.notes}</p>}
       {expense.schedule_id && (
