@@ -292,7 +292,8 @@ export interface GroupSummary {
 }
 
 export interface GroupList {
-  viewer: Account;
+  /** `account` is as in GroupState. */
+  viewer: Account & { account: string };
   groups: GroupSummary[];
   /** What the viewer needs to create a group: nothing, the passcode, or it's switched off for them. */
   create: "open" | "passcode" | "disabled";
@@ -323,6 +324,18 @@ export interface ExpenseInput {
   entries: { member_id: string; value: number }[];
   /** For "itemized", null for anything else. */
   bill: Bill | null;
+}
+
+/** Goes along with a new expense, so that it's only saved once, however often it's sent. */
+export interface SentAs {
+  /** Made on the device when it was entered. */
+  id: string;
+  /** Who entered it, see `viewer.account`. It's never saved for anyone else. */
+  account: string;
+  /** What the group counted in. */
+  currency: string;
+  /** Whether it was kept on the device and is sent by itself now. Then it's only saved if everyone on it and its category are still there. */
+  waited: boolean;
 }
 
 /** The same for one that repeats. */

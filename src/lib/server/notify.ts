@@ -44,12 +44,12 @@ export async function peopleOnExpense(groupId: string, expenseId: string): Promi
   return e ? peopleOn(e) : [];
 }
 
-/** An expense was added, or changed if `before` says who was on it. */
-export function expenseSaved(viewer: Viewer, id: string, e: Described, before: string[] | null) {
+/** An expense was added, or changed if `before` says who was on it. `dated` goes after it, and can say which day it's for. */
+export function expenseSaved(viewer: Viewer, id: string, e: Described, before: string[] | null, dated = "") {
   if (!pushKeys()) return;
   const group = groupOf(viewer);
   const now = new Set(peopleOn(e));
-  const what = `${viewer.member.name} ${before ? "changed" : "added"} ${describeExpense(e, group.currency)}.`;
+  const what = `${viewer.member.name} ${before ? "changed" : "added"} ${describeExpense(e, group.currency)}${dated}.`;
   const text = (m: string) => what + (now.has(m) ? part(e, m, group.currency) : " You're no longer on it.");
   later(() => tell(group, [...now, ...(before ?? [])], viewer.member.id, text, `?expense=${id}`, `expense-${id}`));
 }
