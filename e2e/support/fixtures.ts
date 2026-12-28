@@ -83,8 +83,8 @@ export class Group {
     return (await this.owner.must("POST", this.path("/schedules"), schedule(s))).id;
   }
 
-  async addPayment(from: string, to: string, cents: number): Promise<string> {
-    return (await this.owner.must("POST", this.path("/payments"), payment(from, to, cents))).id;
+  async addPayment(from: string, to: string, cents: number, parts?: Record<string, number>): Promise<string> {
+    return (await this.owner.must("POST", this.path("/payments"), payment(from, to, cents, parts))).id;
   }
 }
 
@@ -167,6 +167,14 @@ export function schedule({
 /** The date in UTC, some days from now. */
 export const utcDate = (days = 0) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
-export function payment(from: string, to: string, cents = 100) {
-  return { from_member: from, to_member: to, amount_cents: cents, payment_date: "2026-06-02", note: null };
+/** Request body for a payment. `parts` is how much of it is for which expenses, by id. Without, nothing is said about that. */
+export function payment(from: string, to: string, cents = 100, parts?: Record<string, number>) {
+  return {
+    from_member: from,
+    to_member: to,
+    amount_cents: cents,
+    payment_date: "2026-06-02",
+    note: null,
+    ...(parts && { parts: Object.entries(parts).map(([expense_id, amount_cents]) => ({ expense_id, amount_cents })) }),
+  };
 }

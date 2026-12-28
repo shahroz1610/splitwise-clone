@@ -145,6 +145,12 @@ export interface Comment {
   created_at: string;
 }
 
+/** How much of a payment is for an expense. Only says what the money was for: no balance looks at it. */
+export interface PaymentPart {
+  expense_id: string;
+  amount_cents: number;
+}
+
 export interface Payment {
   id: string;
   from_member: string;
@@ -153,6 +159,10 @@ export interface Payment {
   payment_date: string;
   note: string | null;
   created_at: string;
+  /** What it's for, if anyone said so. Together at most the amount, and on no expense more than what's owed. */
+  parts: PaymentPart[];
+  /** The same for expenses that are deleted. They don't count, unless those are restored. */
+  deleted_parts: { description: string; amount_cents: number }[];
 }
 
 export interface Activity {
@@ -281,6 +291,8 @@ export interface PaymentInput {
   amount_cents: number;
   payment_date: string;
   note: string | null;
+  /** Left out to keep what it's for as it is. */
+  parts?: PaymentPart[];
 }
 
 /** A row of an imported file that's left out, and why. */

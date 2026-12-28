@@ -52,6 +52,8 @@ const ROUTES: [name: string, (w: World) => Request][] = [
   ["scan a photo", () => ["POST", "/scan", photo()]],
   ["scan a photo that's there", ({ expenseId, photoId }) => ["POST", "/scan", { expense_id: expenseId, photo_id: photoId }]],
   ["add a payment", ({ target: { people: p } }) => ["POST", "/payments", payment(p.Oscar, p.Olivia)]],
+  ["add a payment for an expense", ({ target: { people: p }, expenseId }) => ["POST", "/payments", payment(p.Oscar, p.Olivia, 100, { [expenseId]: 100 })]],
+  ["say what a payment is for", ({ target: { people: p }, expenseId, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Oscar, p.Olivia, 100, { [expenseId]: 100 })]],
   ["edit a payment", ({ target: { people: p }, paymentId }) => ["PATCH", `/payments/${paymentId}`, payment(p.Olivia, p.Oscar, 1)]],
   ["delete a payment", ({ paymentId }) => ["DELETE", `/payments/${paymentId}`]],
   ["add a repeating expense", ({ target: { people: p } }) => ["POST", "/schedules", schedule({ paidBy: p.Olivia, among: [p.Oscar] })]],
@@ -187,6 +189,9 @@ describe("someone else's ids, sent through my own group", () => {
     ["record a payment to them", 400, ({ own, target }) => ["POST", "/payments", payment(own.people.Mallory, target.people.Olivia)]],
     ["record a payment from them", 400, ({ own, target }) => ["POST", "/payments", payment(target.people.Olivia, own.people.Mallory)]],
     ["record a payment between them", 400, ({ target }) => ["POST", "/payments", payment(target.people.Oscar, target.people.Olivia)]],
+    ["record a payment for their expense", 400, ({ own: { people: p }, expenseId }) => ["POST", "/payments", payment(p.Mike, p.Mallory, 100, { [expenseId]: 100 })]],
+    ["say my payment is for their expense", 400, ({ own: { people: p }, expenseId }, _, id) => ["PATCH", `/payments/${id}`, payment(p.Mallory, p.Mike, 100, { [expenseId]: 100 })]],
+    ["say their payment is for my expense", 404, ({ own: { people: p }, paymentId }, id) => ["PATCH", `/payments/${paymentId}`, payment(p.Mike, p.Mallory, 100, { [id]: 100 })]],
     ["make my payment one to them", 400, ({ own, target }, _, id) => ["PATCH", `/payments/${id}`, payment(own.people.Mallory, target.people.Olivia)]],
     ["make my payment one from them", 400, ({ own, target }, _, id) => ["PATCH", `/payments/${id}`, payment(target.people.Olivia, own.people.Mallory)]],
   ];

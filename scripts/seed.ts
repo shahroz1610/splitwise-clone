@@ -44,7 +44,15 @@ interface SeedGroup {
   }[];
   /** Expenses that repeat, the first one some days from now. */
   schedules?: { inDays: number; frequency: Frequency; description: string; category: string; cents: number; paidBy: string; split: SplitType; entries: Record<string, number> }[];
-  payments: { daysAgo: number; from: string; to: string; cents: number; note?: string }[];
+  payments: {
+    daysAgo: number;
+    from: string;
+    to: string;
+    cents: number;
+    note?: string;
+    /** How much of it is for which expenses, by their description. */
+    parts?: Record<string, number>;
+  }[];
 }
 
 const GROUPS: SeedGroup[] = [
@@ -94,8 +102,9 @@ const GROUPS: SeedGroup[] = [
       { inDays: 4, frequency: "fortnightly", description: "Cleaner", category: "general", cents: 4500, paidBy: "Ben", split: "equal", entries: { Anna: 0, Ben: 0, Dora: 0 } },
     ],
     payments: [
-      { daysAgo: 58, from: "Emil", to: "Anna", cents: 2000, note: "Internet" },
-      { daysAgo: 30, from: "Ben", to: "Anna", cents: 40000, note: "Bank transfer" },
+      { daysAgo: 58, from: "Emil", to: "Anna", cents: 2000, note: "Internet", parts: { "Internet setup": 2000 } },
+      { daysAgo: 30, from: "Ben", to: "Anna", cents: 40000, note: "Bank transfer", parts: { "Internet setup": 2000, Rent: 38000 } },
+      { daysAgo: 1, from: "Dora", to: "Ben", cents: 1200, parts: { "Pizza night": 1200 } },
     ],
   },
   {
@@ -180,6 +189,7 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
     return split.shares;
   }
 
+  const expenseIds = new Map<string, string>();
   for (const e of group.expenses) {
     const shares = splitOf(e);
     const paid = Object.entries(typeof e.paidBy === "string" ? { [e.paidBy]: e.cents } : e.paidBy);
@@ -189,6 +199,7 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
       select save_expense(${group.id}, null, ${e.kind ?? "expense"}, ${e.description}, ${e.cents}, ${JSON.stringify(payers)}::text::jsonb, ${e.category}, ${e.split},
         current_date - ${e.daysAgo}::int, ${e.notes ?? null}, ${JSON.stringify(shares)}::text::jsonb,
         'expense_added', ${`Added ${e.kind === "income" ? "money back " : ""}“${e.description}” — ${formatMoney(e.cents, group.currency)} ${e.kind === "income" ? "received" : "paid"} by ${joinNames(payerNames)}`}, ${payerNames[0]}, ${e.cents}) as id`;
+    expenseIds.set(e.description, id);
     if (e.photoId) {
       // The file first, as the app does it: see src/lib/server/photo.ts.
       const files = createClient(stack.apiUrl, stack.serviceRoleKey).storage.from("receipts");
@@ -210,8 +221,10 @@ async function addLedger(tx: SQL, group: SeedGroup, accountId: Map<string, strin
         ${`Added the repeating “${s.description}” — ${formatMoney(s.cents, group.currency)}, ${frequencyLabel(s.frequency).toLowerCase()}`})`;
   }
   for (const p of group.payments) {
-    await tx`
+    const [{ id }] = await tx`
       insert into payments (group_id, from_member, to_member, amount_cents, payment_date, note)
-      values (${group.id}, ${ids.get(p.from)!}, ${ids.get(p.to)!}, ${p.cents}, current_date - ${p.daysAgo}::int, ${p.note ?? null})`;
+      values (${group.id}, ${ids.get(p.from)!}, ${ids.get(p.to)!}, ${p.cents}, current_date - ${p.daysAgo}::int, ${p.note ?? null}) returning id`;
+    for (const [description, cents] of Object.entries(p.parts ?? {}))
+      await tx`insert into payment_parts (group_id, payment_id, expense_id, amount_cents) values (${group.id}, ${id}, ${expenseIds.get(description)!}, ${cents})`;
   }
 }

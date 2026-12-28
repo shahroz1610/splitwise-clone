@@ -22,6 +22,7 @@ const TABLES = [
   "schedule_payers",
   "schedule_splits",
   "payments",
+  "payment_parts",
   "splitwise_rows",
   "reminders",
   "push_subscriptions",
@@ -96,6 +97,23 @@ describe("rows that mix two groups are refused", () => {
     const pay = (from: string, to: string) => sql`insert into payments (group_id, from_member, to_member, amount_cents) values (${a.id}, ${from}, ${to}, 1)`;
     expect(await refusal(pay(b.people.Ben, a.people.Anna))).toContain("payments_from_fkey");
     expect(await refusal(pay(a.people.Anna, b.people.Ben))).toContain("payments_to_fkey");
+  });
+
+  test("a payment for an expense in another group", async () => {
+    const { a, b } = await twoGroups();
+    const [mine, theirs] = [await a.addExpense({ paidBy: a.people.Anna, among: [a.people.Ann] }), await b.addExpense({ paidBy: b.people.Ben, among: [b.people.Bea] })];
+    const [myPayment, theirPayment] = [await a.addPayment(a.people.Ann, a.people.Anna, 1000), await b.addPayment(b.people.Bea, b.people.Ben, 1000)];
+    const before = await Promise.all([groupRows(a.id), groupRows(b.id)]);
+    const insert = (group: string, payment: string, expense: string) =>
+      sql`insert into payment_parts (group_id, payment_id, expense_id, amount_cents) values (${group}, ${payment}, ${expense}, 1)`;
+    expect(await refusal(insert(a.id, myPayment, theirs))).toContain("payment_parts_expense_fkey");
+    expect(await refusal(insert(b.id, myPayment, theirs))).toContain("payment_parts_payment_fkey");
+    expect(await refusal(insert(a.id, theirPayment, mine))).toContain("payment_parts_payment_fkey");
+    const save = (id: string | null, expense: string) =>
+      sql`select save_payment(${a.id}, ${id}, ${a.people.Ann}, ${a.people.Anna}, 1000, '2026-01-01', null, ${JSON.stringify([{ expense_id: expense, amount_cents: 1 }])}::text::jsonb, 'x', 'x') as id`;
+    expect(await refusal(save(null, theirs))).toContain("payment_parts_expense_fkey");
+    expect([...(await save(theirPayment, mine))]).toEqual([{ id: null }]);
+    expect(await Promise.all([groupRows(a.id), groupRows(b.id)])).toEqual(before);
   });
 
   test("an expense under another group's category", async () => {
@@ -404,17 +422,22 @@ describe("only the server's role gets in", () => {
       "add_comment",
       "add_default_categories",
       "add_receipt_photo",
+      "check_part",
       "claim_reminder",
       "claim_scan",
       "comment_counts",
       "create_due_expenses",
       "create_group",
+      "cut_part",
       "deleted_items",
       "drop_item_picks",
       "end_pick_link",
       "expense_bill",
+      "expense_debts",
       "expense_picks",
       "expense_sign",
+      "fit_changed_payment",
+      "fit_parts",
       "group_by_invite",
       "groups_with_due_expenses",
       "has_due_expenses",
@@ -423,6 +446,7 @@ describe("only the server's role gets in", () => {
       "is_live_session",
       "list_schedules",
       "local_date",
+      "lock_expenses",
       "lock_pickers",
       "lock_pickers_first",
       "make_pick_link",
@@ -433,8 +457,10 @@ describe("only the server's role gets in", () => {
       "next_occurrence",
       "occurrence_date",
       "open_pick_link",
+      "part_room",
       "picks_by_person",
       "push_targets",
+      "quoted_list",
       "receipt_photo_ids",
       "regenerate_invite",
       "remove_category",
@@ -442,6 +468,7 @@ describe("only the server's role gets in", () => {
       "remove_receipt_photo",
       "require_created",
       "save_expense",
+      "save_payment",
       "save_picked_expense",
       "save_picks",
       "save_push_subscription",

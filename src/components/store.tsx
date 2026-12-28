@@ -4,6 +4,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { type Debt, groupDebts, type MemberStats } from "@/lib/balances";
 import { GENERAL } from "@/lib/categories";
 import { formatMoney } from "@/lib/money";
+import { coveredBy, debtsOn, type ExpenseDebt, stillOwed } from "@/lib/payback";
 import { ApiError, type RequestBody, request, useLatest } from "@/lib/request";
 import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 
@@ -11,6 +12,8 @@ export interface SettlePrefill {
   from?: string;
   to?: string;
   amount?: number;
+  /** An expense it's for. Then the amount is what's open on that. */
+  expense?: string;
 }
 
 /** Which picks a form was filled in from, and for which version of the expense. */
@@ -45,6 +48,12 @@ interface Store {
   category: (id: string) => Category;
   stats: Map<string, MemberStats>;
   debts: Debt[];
+  /** Who owes whom on one expense, and how much of it payments say they're for. */
+  debtsOn: (e: Expense) => ExpenseDebt[];
+  /** What someone still owes someone else for what was between the two, whatever payments say they were for. */
+  stillOwed: ReturnType<typeof stillOwed>;
+  /** Whether any payment says it's for this expense. */
+  hasParts: (expenseId: string) => boolean;
   dialog: Dialog;
   /** Another number each time one is opened. */
   dialogId: number;
@@ -118,12 +127,10 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     const byId = new Map(members.map((m) => [m.id, m]));
     const categories = new Map(state?.categories.map((c) => [c.id, c]));
     const currency = state?.settings.currency ?? "USD";
-    const { stats, debts } = groupDebts(
-      members.map((m) => m.id),
-      state?.expenses ?? [],
-      state?.payments ?? [],
-      state?.settings.simplify_debts ?? true,
-    );
+    const memberIds = members.map((m) => m.id);
+    const covered = coveredBy(state?.payments ?? []);
+    const simplify = state?.settings.simplify_debts ?? true;
+    const { stats, debts } = groupDebts(memberIds, state?.expenses ?? [], state?.payments ?? [], simplify);
     const meId = state?.viewer.member_id ?? null;
     return {
       groupId,
@@ -140,6 +147,9 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
       activeMembers: members.filter((m) => !m.archived),
       stats,
       debts,
+      debtsOn: (e) => debtsOn(memberIds, e, covered),
+      stillOwed: stillOwed(memberIds, state?.expenses ?? [], state?.payments ?? [], simplify),
+      hasParts: (id) => covered.has(id),
       dialog,
       dialogId,
       setDialog,

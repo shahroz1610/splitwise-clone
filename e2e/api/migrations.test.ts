@@ -260,6 +260,67 @@ test.serial("017 can't be run twice, and counts scans right however many come at
   });
 });
 
+// By itself, for the same reason.
+test.serial("018 leaves what's there alone, can't be run twice, and the version before it can still change, delete and restore everything", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("018_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const nets = async () => [...(await db`select id, member_net(group_id, id) as net from members order by id`)];
+    const before = [await contents(db), await nets()];
+    await migrate(db, [files[at]]);
+    expect([await contents(db), await nets()]).toEqual(before);
+    expect([...(await db`select count(*)::int as n from payment_parts`)]).toEqual([{ n: 0 }]);
+
+    const people: { id: string; group_id: string }[] = await db`select id, group_id from members order by name limit 3`;
+    const [payer, debtor, other] = people.map((p) => p.id);
+    const group = people[0].group_id;
+    // All of these as the version before this one does them.
+    const save = async (id: string | null, cents: number): Promise<string> =>
+      (
+        await db`
+      select save_expense(p_group_id => ${group}, p_id => ${id}, p_kind => 'expense', p_description => 'Dinner', p_amount_cents => ${cents},
+        p_payers => ${JSON.stringify([{ member_id: payer, paid_cents: cents }])}::text::jsonb, p_category => 'food', p_split_type => 'exact', p_expense_date => '2026-01-01', p_notes => null,
+        p_splits => ${JSON.stringify([{ member_id: debtor, share_cents: cents }])}::text::jsonb, p_bill => null) as id`
+      )[0].id;
+    const setDeleted = async (expense: string | null, payment: string | null, deleted: boolean) =>
+      (
+        await db`select set_deleted(p_group_id => ${group}, p_expense_id => ${expense}, p_payment_id => ${payment}, p_deleted => ${deleted}, p_actor_name => 'x', p_activity_message => 'x') as done`
+      )[0].done;
+    const pay = async (cents: number, parts: Record<string, number>): Promise<string> =>
+      (
+        await db`select save_payment(${group}, null, ${debtor}, ${payer}, ${cents}, '2026-01-02', null,
+          ${JSON.stringify(Object.entries(parts).map(([expense_id, amount_cents]) => ({ expense_id, amount_cents })))}::text::jsonb, 'x', 'x') as id`
+      )[0].id;
+    const parts = async () => [...(await db`select payment_id, expense_id, amount_cents::int as cents from payment_parts order by cents desc`)];
+
+    const expense = await save(null, 1000);
+    const payment = await pay(800, { [expense]: 800 });
+    const filled = [await contents(db), await schemaOf(db), await parts()];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db), await parts()]).toEqual(filled);
+
+    await save(expense, 700);
+    expect(await parts()).toEqual([{ payment_id: payment, expense_id: expense, cents: 700 }]);
+    expect(await setDeleted(expense, null, true)).toBe(true);
+    expect(await setDeleted(expense, null, false)).toBe(true);
+    expect(await setDeleted(null, payment, true)).toBe(true);
+    const second = await pay(500, { [expense]: 500 });
+    expect(await setDeleted(null, payment, false)).toBe(true);
+    expect(await parts()).toEqual([
+      { payment_id: second, expense_id: expense, cents: 500 },
+      { payment_id: payment, expense_id: expense, cents: 200 },
+    ]);
+    await db`update payments set amount_cents = 100 where id = ${second}`;
+    await db`update payments set from_member = ${other} where id = ${payment}`;
+    expect(await parts()).toEqual([{ payment_id: second, expense_id: expense, cents: 100 }]);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

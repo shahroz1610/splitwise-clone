@@ -25,7 +25,7 @@ function expense(paid: string | Record<string, number>, shares: Record<string, n
 }
 
 function payment(from_member: string, to_member: string, amount_cents: number): Payment {
-  return { id: "p", from_member, to_member, amount_cents, payment_date: "2026-01-01", note: null, created_at: "" };
+  return { id: "p", from_member, to_member, amount_cents, payment_date: "2026-01-01", note: null, created_at: "", parts: [], deleted_parts: [] };
 }
 
 /** Random but reproducible history between `ids`. */
