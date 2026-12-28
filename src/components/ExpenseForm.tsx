@@ -1,22 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { billError, billTotal, splitBill } from "@/lib/bill";
+import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { usableDefault } from "@/lib/default-split";
 import { hasAgreedToLeave } from "@/lib/leave";
 import { centsToInput } from "@/lib/money";
+import { joinNames } from "@/lib/names";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
+import { ApiError } from "@/lib/request";
 import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
 import { computeSplits, payersError } from "@/lib/splits";
+import { isVisible } from "@/lib/text";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { readBill, unclearBill, usedItems } from "./BillEditor";
 import { draftPayers, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadError, uploadPhotos } from "./Photos";
 import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry } from "./SplitEditor";
-import { personName, useGroup, usePeople } from "./store";
+import { type PicksUsed, personName, useGroup, usePeople } from "./store";
 import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Modal, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
@@ -24,14 +27,29 @@ const SEVERAL = "several";
 /** The choice for an expense that doesn't repeat. */
 const ONCE = "once";
 
-/** To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. */
-export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { expense: Expense | null; bill?: Bill; schedule?: Schedule; onClose: () => void }) {
+/**
+ * To add an expense, change one, or change what a repeating one will be like from now on. `bill` is what's on an expense that's split by item. If the people
+ * on it are the ones who picked it through a link, `picks` says which those are. Saving uses them up.
+ */
+export function ExpenseForm({
+  expense,
+  bill: savedBill,
+  picks: initialPicks,
+  schedule,
+  onClose,
+}: {
+  expense: Expense | null;
+  bill?: Bill;
+  picks?: PicksUsed;
+  schedule?: Schedule;
+  onClose: () => void;
+}) {
   /** What the form starts out with. */
   const source = expense ?? schedule ?? null;
   const { activeMembers, state, category: categoryOf, meId, api, fmt } = useGroup();
   const currency = state?.settings.currency ?? "USD";
 
-  const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id) : []);
+  const people = usePeople(source ? [...source.splits, ...source.payers].map((x) => x.member_id).concat(savedBill?.items.flatMap((i) => i.member_ids) ?? []) : []);
 
   const [kind, setKind] = useState<ExpenseKind>(source?.kind ?? "expense");
   const income = kind === "income";
@@ -60,6 +78,8 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     const usual = usableDefault(state!.default_split, activeMembers);
     return usual ? draftSplit(usual.split_type, usual.entries) : equalDraft(activeMembers);
   });
+  /** Null once they turn out to be gone. */
+  const [picks, setPicks] = useState(initialPicks ?? null);
   const [error, setError] = useState<string | null>(null);
   /** What's being sent at the moment. */
   const [sending, setSending] = useState<"expense" | "photos" | null>(null);
@@ -69,13 +89,6 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
   const [savedId, setSavedId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   // What closing this would lose. What was typed for another split or for several payers counts as well, because it's kept.
   const { items, ...extras } = split.bill;
@@ -108,13 +121,10 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
-  /** Close this once everything is saved, unless someone already did: they may have another dialog open by now. */
-  const finish = () => {
-    if (mounted.current) onClose();
-  };
 
   const typed = readAmount(amount);
   const bill = split.type === "itemized" ? readBill(split.bill) : null;
+  const notPicked = bill ? bill.items.flatMap((i, n) => (i.member_ids.length ? [] : [isVisible(i.name) ? `“${i.name}”` : itemLabel("", n)])) : [];
   const amountCents = bill ? billTotal(bill) : typed.cents;
   const notByItem = income ? "Money back can't be split by item." : repeats ? "An expense that repeats can't be split by item." : null;
   /** How the items differ from an amount that was typed before, if they do. */
@@ -181,11 +191,19 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input });
-        return finish();
+        return onClose();
       }
-      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { ...payload, expense_date: date });
+      const { id } = await api<{ id: string }>(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", {
+        ...payload,
+        expense_date: date,
+        ...(picks && { picks }),
+      });
       await addPhotos(id);
     } catch (err) {
+      if (err instanceof ApiError && err.details.code === "picks_changed") {
+        const { picks_version: version, updated_at } = err.details as { picks_version: string | null; updated_at: string };
+        setPicks(version ? { version, updated_at } : null);
+      }
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
       setSending(null);
@@ -195,7 +213,7 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
   async function addPhotos(id: string) {
     if (photos.length) setSending("photos");
     const { failed, reason } = await uploadPhotos(api, id, photos);
-    if (!failed.length) return finish();
+    if (!failed.length) return onClose();
     setPhotos(failed);
     setSavedId(id);
     setError(uploadError(failed, reason));
@@ -353,6 +371,17 @@ export function ExpenseForm({ expense, bill: savedBill, schedule, onClose }: { e
 
         {several && (
           <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amountCents={amountCents} income={income} />
+        )}
+
+        {initialPicks && bill && (
+          <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
+            {notPicked.length > 0 && (
+              <p className="font-medium break-words text-owe">
+                Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
+              </p>
+            )}
+          </div>
         )}
 
         <SplitEditor

@@ -1,8 +1,24 @@
 "use client";
 
-import { Activity as ActivityIcon, Banknote, FileUp, Image as ImageIcon, MessageCircle, Pencil, Plus, Repeat, RotateCcw, Settings, Tag, Trash2, UserCog } from "lucide-react";
+import {
+  Activity as ActivityIcon,
+  Banknote,
+  FileUp,
+  Image as ImageIcon,
+  Link as LinkIcon,
+  ListChecks,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Repeat,
+  RotateCcw,
+  Settings,
+  Tag,
+  Trash2,
+  UserCog,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "@/lib/request";
+import { ApiError, useLatest } from "@/lib/request";
 import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
 import { useGroup } from "../store";
 import { Button, Card, Empty, ErrorText, Segmented, TimeAgo } from "../ui";
@@ -21,6 +37,9 @@ const ICONS: Record<string, typeof Plus> = {
   schedule_stopped: Trash2,
   comment_added: MessageCircle,
   photo_added: ImageIcon,
+  picks_link_made: LinkIcon,
+  picks_link_removed: LinkIcon,
+  picks_used: ListChecks,
   photo_removed: Trash2,
   payment_added: Banknote,
   payment_updated: Pencil,
@@ -84,21 +103,25 @@ function DeletedItems() {
   /** Why something couldn't be restored, when its entry was out of date and may be gone from the list by now. */
   const [outdated, setOutdated] = useState<string | null>(null);
 
+  const start = useLatest();
   const load = useCallback(
     async (after?: number) => {
+      const isLatest = start();
       setBusy(true);
       setError(null);
       try {
         const page = await api<DeletedPage>("GET", after ? `/deleted?before=${after}` : "/deleted");
+        // The list was started over since.
+        if (!isLatest()) return;
         setItems((list) => (after ? [...list, ...page.items] : page.items));
         setNext(page.next);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load the deleted items.");
+        if (isLatest()) setError(err instanceof Error ? err.message : "Could not load the deleted items.");
       } finally {
-        setBusy(false);
+        if (isLatest()) setBusy(false);
       }
     },
-    [api],
+    [api, start],
   );
   useEffect(() => {
     load();

@@ -8,11 +8,14 @@ import { ApiError, request } from "@/lib/request";
 import type { Account, InviteDetails } from "@/lib/types";
 import { AuthScreen, BrandPage, CenteredCard } from "./AuthScreen";
 import { useSignOut } from "./SignOut";
-import { Avatar, Button, Card, cx, ErrorText, Field, Input, LoadFailed, Loading } from "./ui";
+import { Avatar, Button, Card, cx, ErrorText, Field, Input, LoadFailed, Loading, useOnScreen } from "./ui";
 
 /** The page behind an invite link: sign in if needed, then claim a person or join as a new one. */
 export function JoinGroup({ code }: { code: string }) {
   const router = useRouter();
+  const onScreen = useOnScreen();
+  /** Unless someone went elsewhere while this was waiting for an answer. */
+  const openGroup = useCallback((id: string) => onScreen.current && router.replace(`/groups/${id}`), [onScreen, router]);
   const [invite, setInvite] = useState<InviteDetails | null>(null);
   const [problem, setProblem] = useState<{ kind: "signed_out" | "invalid" | "failed"; message: string } | null>(null);
 
@@ -21,7 +24,7 @@ export function JoinGroup({ code }: { code: string }) {
       const details = await request<InviteDetails>("POST", "/api/join/check", { code });
       setInvite(details);
       setProblem(null);
-      if (details.status === "member") router.replace(`/groups/${details.group_id}`);
+      if (details.status === "member") openGroup(details.group_id);
     } catch (err) {
       const status = err instanceof ApiError ? err.status : 0;
       setProblem({
@@ -29,7 +32,7 @@ export function JoinGroup({ code }: { code: string }) {
         message: err instanceof Error ? err.message : "Could not open the invite.",
       });
     }
-  }, [code, router]);
+  }, [code, openGroup]);
 
   useEffect(() => {
     // load() only sets state after the fetch resolves, so this doesn't cascade renders.
@@ -61,7 +64,7 @@ export function JoinGroup({ code }: { code: string }) {
             <p className="text-sm text-muted">Ask someone in the group to restore you from the People tab, then open this link again.</p>
           </div>
         ) : (
-          <JoinForm code={code} invite={invite} onJoined={(id) => router.replace(`/groups/${id}`)} />
+          <JoinForm code={code} invite={invite} onJoined={openGroup} />
         )}
       </Card>
     </BrandPage>

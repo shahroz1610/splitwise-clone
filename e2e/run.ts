@@ -1,5 +1,5 @@
 /** Builds the app, starts it against the local Supabase stack, and runs `api`, `browser` or both suites on it. */
-import { mkdirSync, openSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
@@ -9,8 +9,18 @@ import { startFakePush } from "./support/fake-push";
 const OUTPUT = join(ROOT, "e2e/.output");
 const SERVER_LOG = join(OUTPUT, "server.log");
 
+/** The app's logs of runs that failed, which the next run would overwrite. */
+const FAILED_LOG = /^server-failed-.*\.log$/;
+const KEEP_FAILED = 5;
+
+/**
+ * Longer than any run. By default the app closes a connection that wasn't used for 5 seconds, and when a test sends something on it
+ * at that very moment, that fails with ECONNRESET. Even the first request of a file can: its process may have run another one before.
+ */
+const KEEP_ALIVE_MS = 60 * 60 * 1000;
+
 const SUITES: Record<string, { command: string[] }> = {
-  // Each file in its own process, and the tests in it side by side: they mostly wait for the server.
+  // The files share four processes, and the tests in each run side by side: they mostly wait for the server.
   api: { command: ["bun", "--config=e2e/bunfig.toml", "test", "--timeout=30000", "--parallel=4", "--concurrent", "--max-concurrency=4", "./e2e/api"] },
   // Playwright's runner only supports Node. The app it tests still runs on Bun.
   browser: { command: [join(ROOT, "node_modules/.bin/playwright"), "test", "--config=e2e/playwright.config.ts"] },
@@ -23,13 +33,22 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 
 /** The stack can be up but unusable, for example after switching to a branch with other migrations. */
 async function checkSchema(stack: LocalStack) {
-  const res = await fetch(`${stack.apiUrl}/rest/v1/expense_items?select=id&limit=1`, {
+  const res = await fetch(`${stack.apiUrl}/rest/v1/pick_links?select=expense_id&limit=1`, {
     headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` },
   }).catch(() => null);
   if (!res?.ok)
     throw new SetupError(
       "The local database isn't ready or doesn't have the current schema. Try `bun run db:stop`, `bun run db:start`, then `bun run db:reset` (this deletes local data).",
     );
+}
+
+/** Set the app's log aside, and return where it is. Only the last few stay. */
+function keepLog() {
+  const kept = join(OUTPUT, `server-failed-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
+  copyFileSync(SERVER_LOG, kept);
+  const all = readdirSync(OUTPUT).filter((name) => FAILED_LOG.test(name));
+  for (const name of all.toSorted().slice(0, -KEEP_FAILED)) rmSync(join(OUTPUT, name));
+  return kept;
 }
 
 async function startApp(env: Record<string, string | undefined>) {
@@ -46,7 +65,13 @@ async function startApp(env: Record<string, string | undefined>) {
   }
 
   const log = openSync(SERVER_LOG, "w");
-  const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(PORT)], { cwd: ROOT, env, stdin: "ignore", stdout: log, stderr: log });
+  const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(PORT), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
+    cwd: ROOT,
+    env,
+    stdin: "ignore",
+    stdout: log,
+    stderr: log,
+  });
   const deadline = Date.now() + 30_000;
   // 401 is the healthy answer when signed out. It means the app is up and has its Supabase settings.
   while (
@@ -105,6 +130,6 @@ await main(async () => {
     await server.exited;
     await push.stop(true);
   }
-  if (failed.length) console.log(`What the app printed: ${SERVER_LOG}`);
+  if (failed.length) console.log(`What the app printed: ${keepLog()}`);
   return failed.length ? 1 : 0;
 });

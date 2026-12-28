@@ -17,7 +17,14 @@ export { expect };
  */
 export const INTERCEPT = { serviceWorkers: "block" } as const;
 
-/** Hold back the next request like this one until the returned function is called, which waits for the page to have the answer. */
+/** For React to have acted on an answer. */
+export const twoFrames = (page: Page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+/**
+ * Hold back the next request like this one until the returned function is called, which waits for the page to have the answer.
+ * After that they all go through. To stop intercepting something else, wait for what's under way, with `page.unrouteAll({ behavior: "wait" })`:
+ * a handler that's still fetching when it's taken away fails with "Route is already handled!".
+ */
 export async function holdNext(page: Page, method: string, path: string) {
   let letGo = () => {};
   const held = new Promise<void>((resolve) => (letGo = resolve));
@@ -33,8 +40,7 @@ export async function holdNext(page: Page, method: string, path: string) {
     const answer = page.waitForResponse((r) => matches(r.request()));
     letGo();
     await (await answer).finished();
-    // Two frames, for React to have acted on it.
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await twoFrames(page);
   };
 }
 

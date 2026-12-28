@@ -32,7 +32,7 @@ export function PeopleTab({ onOpenSettings }: { onOpenSettings: () => void }) {
     <div className="space-y-5">
       <Card className="p-4">
         <form onSubmit={add} className="flex gap-2">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a person by name" maxLength={60} />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a person by name" maxLength={60} readOnly={busy} />
           <Button type="submit" variant="primary" className="shrink-0" disabled={busy || !name.trim()}>
             <UserPlus size={16} /> Add
           </Button>
@@ -91,6 +91,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
   const m = member(id)!;
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(m.name);
+  const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const referenced = state!.with_history.includes(id);
@@ -113,14 +114,15 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
             className="flex flex-1 gap-1.5"
             onSubmit={(e) => {
               e.preventDefault();
+              setRenaming(true);
               run(async () => {
                 await api("PATCH", `/members/${id}`, { name });
                 setEditing(false);
-              });
+              }).finally(() => setRenaming(false));
             }}
           >
-            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="h-9" maxLength={60} />
-            <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="h-9" maxLength={60} readOnly={renaming} />
+            <Button size="sm" type="submit" variant="primary" className="h-9" aria-label="Save name" disabled={renaming}>
               <Check size={15} />
             </Button>
             <Button
@@ -132,6 +134,7 @@ function PersonCard({ id, isMe, net, paid, share, fmt }: { id: string; isMe: boo
                 setEditing(false);
                 setName(m.name);
               }}
+              disabled={renaming}
               aria-label="Cancel"
             >
               <X size={15} />

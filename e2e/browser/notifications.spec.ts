@@ -248,10 +248,30 @@ test("the service worker shows a message, and a tap opens the expense, but never
   await tap();
   await expect(page.getByRole("dialog", { name: "Expense details" })).toContainText("Lamp");
   // Leaving the page doesn't ask again.
-  expect(questions).toEqual([
-    "Open what the notification is about? What you haven't saved here will be lost.",
-    "Open what the notification is about? What you haven't saved here will be lost.",
-  ]);
+  const question = "Open what the notification is about? What you haven't saved here will be lost.";
+  expect(questions).toEqual([question, question]);
+
+  // Nor does a link to the page that's already open: without a # that loads it again.
+  await page.goto(`/groups/${group.id}`);
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  await form.getByLabel("Description").fill("Half typed");
+  await deliver(JSON.stringify({ title: "Flat", body: "2 expenses that repeat were added.", url: `/groups/${group.id}` }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect(form).toBeHidden();
+  expect(questions).toEqual([question, question, question]);
+
+  // With a # it stays, with what was typed, so that's asked about when someone really leaves.
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  await form.getByLabel("Description").fill("Half typed");
+  await deliver(JSON.stringify({ title: "Flat", body: "x", url: `/groups/${group.id}#balances` }));
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  await tap();
+  await expect(page).toHaveURL(`/groups/${group.id}#balances`);
+  await expect(form.getByLabel("Description")).toHaveValue("Half typed");
+  await page.evaluate(() => setTimeout(() => location.reload()));
+  await expect.poll(() => questions).toEqual([question, question, question, question, ""]);
+  await expect(form).toBeHidden();
 
   // A page that's hidden and couldn't be focused leaves it to a new window.
   const opened = () => worker.evaluate(() => (globalThis as unknown as Scope).opened);

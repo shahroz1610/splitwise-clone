@@ -181,6 +181,59 @@ test.serial("015 leaves expenses alone, can't be run twice, and takes calls from
   });
 });
 
+// By itself, for the same reason.
+test.serial("016 leaves what's there alone, can't be run twice, and the version before it can still change and delete everything", async () => {
+  await withEmptyProjects(async (create) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("016_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const people: { id: string; group_id: string }[] = await db`select id, group_id from members order by name limit 2`;
+    const group = people[0].group_id;
+    const [{ id }] = await db`select id from expenses order by id limit 1`;
+    // As the version before this one calls it.
+    const save = (split: string, bill: object | null) => db`
+      select save_expense(p_group_id => ${group}, p_id => ${id}, p_kind => 'expense', p_description => 'x', p_amount_cents => 100,
+        p_payers => ${JSON.stringify([{ member_id: people[0].id, paid_cents: 100 }])}::text::jsonb, p_category => 'food', p_split_type => ${split}, p_expense_date => '2026-01-01', p_notes => null,
+        p_splits => ${JSON.stringify([{ member_id: people[0].id, share_cents: 100 }])}::text::jsonb, p_bill => ${bill && JSON.stringify(bill)}::text::jsonb)`;
+    const bill = { items: [{ name: "Soup", amount_cents: 100, member_ids: [people[0].id] }] };
+    await save("itemized", bill);
+    const before = await contents(db);
+    await migrate(db, [files[at]]);
+    expect(await contents(db)).toEqual(before);
+
+    const [{ id: extra }] = await db`insert into members (group_id, name) values (${group}, 'Extra') returning id`;
+    const counts = async () => (await db`select (select count(*)::int from pick_links) as links, (select count(*)::int from picks) as picks`)[0];
+    const share = async () => {
+      await db`select make_pick_link(${group}, ${id}, ${extra}, 'Extra', false)`;
+      await db`insert into picks (group_id, expense_id, item_id, member_id)
+               select ${group}, ${id}, i.id, m.id from expense_items i, members m where i.expense_id = ${id} and m.group_id = ${group} and m.id in (${people[1].id}, ${extra})`;
+    };
+    await share();
+    expect(await counts()).toEqual({ links: 1, picks: 2 });
+
+    const filled = [await contents(db), await schemaOf(db)];
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db)]).toEqual(filled);
+    expect(await counts()).toEqual({ links: 1, picks: 2 });
+
+    // Someone with nothing but a link and picks can be deleted, and an item that goes takes its picks along.
+    await db`delete from members where id = ${extra}`;
+    expect(await counts()).toEqual({ links: 1, picks: 1 });
+    await save("itemized", bill);
+    expect(await counts()).toEqual({ links: 1, picks: 0 });
+    await save("equal", null);
+    expect(await counts()).toEqual({ links: 0, picks: 0 });
+    await save("itemized", bill);
+    await db`select make_pick_link(${group}, ${id}, ${people[0].id}, 'x', false)`;
+    await db`select set_deleted(p_group_id => ${group}, p_expense_id => ${id}, p_payment_id => null, p_deleted => true, p_actor_name => 'x', p_activity_message => 'x')`;
+    expect(await counts()).toEqual({ links: 0, picks: 0 });
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;

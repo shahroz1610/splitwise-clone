@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { receiptImage } from "../../scripts/receipt-image";
-import { expect, INTERCEPT, openTab, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
 import { type Group, newGroup, newUser } from "../support/fixtures";
 import { EXIF, SECRET, withSegments } from "../support/images";
 
@@ -179,6 +179,46 @@ test("photos aren't left behind in the browser", async ({ page }) => {
   expect(left).toEqual({ fromHttpCache: false, fromWorker: false, status: 401 });
 });
 
+test.describe("a photo that takes a while to remove", () => {
+  test.use(INTERCEPT);
+
+  test("leaves the focus and what's open alone once the viewer is closed", async ({ page }) => {
+    const { anna, group } = await flat(page);
+    const id = await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Lamp" });
+    const add = () => anna.must("PUT", group.path(`/expenses/${id}/photos/${crypto.randomUUID()}`), new Blob([Buffer.from(receiptImage())]));
+    await add();
+    await page.goto(`/groups/${group.id}`);
+    await page.getByRole("button", { name: /Lamp/ }).click();
+    const details = page.getByRole("dialog", { name: "Expense details" });
+    const viewer = page.getByRole("dialog", { name: "Photo", exact: true });
+    const comment = details.getByRole("textbox", { name: /comment/i });
+    const removeSlowly = async () => {
+      await details.getByRole("button", { name: "Open photo 1 of 1" }).click();
+      await viewer.getByRole("button", { name: "Remove photo" }).click();
+      const letGo = await holdNext(page, "DELETE", "/photos/");
+      await viewer.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(viewer.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
+      await viewer.getByRole("button", { name: "Close photo" }).click();
+      await expect(viewer).toBeHidden();
+      return letGo;
+    };
+
+    let letGo = await removeSlowly();
+    await comment.fill("Which lamp?");
+    await letGo();
+    await expect(details.getByRole("button", { name: /Open photo/ })).toHaveCount(0);
+    await expect(comment).toBeFocused();
+
+    // Nor does it close the viewer if that was opened again.
+    await add();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    letGo = await removeSlowly();
+    await details.getByRole("button", { name: "Open photo 1 of 1" }).click();
+    await letGo();
+    await expect(viewer.getByText("This photo was removed.")).toBeVisible();
+  });
+});
+
 test.describe("when an upload fails", () => {
   test.use(INTERCEPT);
 
@@ -237,7 +277,7 @@ test.describe("when an upload fails", () => {
     await photos.getByLabel("Choose photos").setInputFiles(screenshot());
     await expect(photos.getByText(/^1 photo couldn't be added\./)).toBeVisible();
     expect((await savedPhotos(group)).ids).toHaveLength(1);
-    await page.unroute("**/photos/*");
+    await page.unrouteAll({ behavior: "wait" });
     await photos.getByRole("button", { name: "Try again" }).click();
     await expect(photos.getByRole("button", { name: "Open photo 1 of 1" })).toBeVisible();
     await expect(photos.getByText(/couldn't be added/)).toHaveCount(0);

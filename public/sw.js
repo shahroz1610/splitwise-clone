@@ -1,4 +1,4 @@
-const CACHE = "splitwisely-v3";
+const CACHE = "splitwisely-v4";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {
@@ -41,8 +41,8 @@ async function networkFirst(request) {
   const cache = await caches.open(CACHE);
   try {
     const response = await fetch(request);
-    // Invite links are secrets, so their addresses are never written to disk.
-    if (response.ok && !new URL(request.url).pathname.startsWith("/join/")) cache.put(request, response.clone());
+    // Invite links and links for picking are secrets, so their addresses are never written to disk.
+    if (response.ok && !/^\/(join\/|pick\/?$)/.test(new URL(request.url).pathname)) cache.put(request, response.clone());
     return response;
   } catch {
     const cached = await cache.match(request);

@@ -281,6 +281,8 @@ function PhotoViewer({
     const next = ids[index + 1] ?? ids[index - 1];
     try {
       await remove(id);
+      // Closed in the meantime: the focus is somewhere else by now, and another photo may be open.
+      if (!dialog.current) return;
       if (!next) return onClose(null);
       setId(next);
       setConfirming(false);

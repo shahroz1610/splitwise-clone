@@ -19,7 +19,7 @@ interface Opened {
 }
 
 export function ImportCard() {
-  const { groupId } = useGroup();
+  const { groupId, dialog } = useGroup();
   const input = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +69,8 @@ export function ImportCard() {
       />
       <ErrorText>{error}</ErrorText>
       {done && <p className="text-sm text-owed">{done}</p>}
-      {opened && (
+      {/* Reading it can take a while. It waits for a dialog that was opened since. */}
+      {opened && !dialog && (
         <PreviewDialog
           {...opened}
           onClose={() => setOpened(null)}

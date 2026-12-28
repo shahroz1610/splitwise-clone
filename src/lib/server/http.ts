@@ -33,8 +33,11 @@ export async function requireMember(groupId: string): Promise<Viewer> {
   return viewer;
 }
 
+/** Whether a request says it's JSON. Other sites can't send that from a browser without asking first, unlike "text/plain; x=application/json". */
+export const isJson = (req: Request) => req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json";
+
 export async function readBody(req: Request): Promise<Record<string, unknown>> {
-  if (!req.headers.get("content-type")?.includes("application/json")) return {};
+  if (!isJson(req)) return {};
   const body: unknown = await req.json().catch(() => null);
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
