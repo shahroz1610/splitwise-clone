@@ -15,10 +15,11 @@ export class ApiError extends Error {
 export type RequestBody = Record<string, unknown> | Blob;
 
 /** Call one of our JSON endpoints from the browser. Throws ApiError with the server's message when it fails. */
-export async function request<T = unknown>(method: string, path: string, body?: RequestBody): Promise<T> {
+export async function request<T = unknown>(method: string, path: string, body?: RequestBody, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method,
     cache: "no-store",
+    signal,
     ...(method !== "GET" &&
       (body instanceof Blob ? { headers: { "content-type": body.type }, body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })),
   });

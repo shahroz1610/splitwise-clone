@@ -19,7 +19,8 @@
     "db:stop": "bun scripts/db.ts stop",
     "db:reset": "bun scripts/db.ts reset",
     "db:seed": "bun scripts/db.ts seed",
-    "dev:local": "bun scripts/db.ts dev"
+    "dev:local": "bun scripts/db.ts dev",
+    "try-scan": "bun scripts/try-scan.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

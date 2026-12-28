@@ -197,7 +197,26 @@ export interface GroupState {
     notifications: boolean;
     /** Whether the app can send any at all. */
     push: boolean;
+    /** Whether it can read receipts. */
+    scan: boolean;
   };
+}
+
+/** What was read from a photo of a receipt, to fill in a bill with. Nobody is on the items yet. */
+export interface Scan {
+  description: string | null;
+  date: string | null;
+  /** The amount is null, or the name empty, if it couldn't be read. */
+  items: { name: string; amount_cents: number | null }[];
+  tax_cents: number;
+  tip_cents: number;
+  discount_cents: number;
+  /** What the receipt says it all comes to. */
+  total_cents: number | null;
+  /** Whether everything only comes to that total if the tax isn't what it says it is. Then the total can be the one that's wrong. */
+  total_doubtful: boolean;
+  /** What couldn't be read, or needs a look, in sentences. */
+  notes: string[];
 }
 
 /** The signed-in account, as shown in the UI. */

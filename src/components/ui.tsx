@@ -1,13 +1,20 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ComponentProps, type ReactNode, type SelectHTMLAttributes, useEffect, useRef, useState } from "react";
+import { type ComponentProps, createContext, type ReactNode, type SelectHTMLAttributes, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Member } from "@/lib/types";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
+
+/**
+ * Put `<Locked value>` around a form's fields while it's being saved, so nothing that's typed by then is dropped. Fields become read-only rather than
+ * disabled, because that keeps the focus if it fails.
+ */
+export const Locked = createContext(false);
+export const useLocked = () => useContext(Locked);
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -25,21 +32,25 @@ export function buttonClass(variant: Variant = "secondary", size: Size = "md") {
   );
 }
 
-export function Button({ variant, size, className, ...props }: ComponentProps<"button"> & { variant?: Variant; size?: Size }) {
-  return <button {...props} className={cx(buttonClass(variant, size), className)} />;
+export function Button({ variant, size, className, disabled, ...props }: ComponentProps<"button"> & { variant?: Variant; size?: Size }) {
+  const locked = useLocked();
+  return <button {...props} disabled={disabled || locked} className={cx(buttonClass(variant, size), className)} />;
 }
 
 export const inputClass =
   "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base outline-none transition-colors placeholder:text-muted focus:border-fg/40 focus:ring-2 focus:ring-fg/10 md:h-10 md:text-sm";
 
-export function Input({ className, ...props }: ComponentProps<"input">) {
-  return <input {...props} className={cx(inputClass, className)} />;
+export function Input({ className, readOnly, ...props }: ComponentProps<"input">) {
+  const locked = useLocked();
+  return <input {...props} readOnly={readOnly || locked} className={cx(inputClass, className)} />;
 }
 
-export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ className, children, disabled, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const locked = useLocked();
   return (
     <select
       {...props}
+      disabled={disabled || locked}
       className={cx(inputClass, "appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-8", className)}
       style={{
         backgroundImage:
@@ -203,12 +214,14 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 
 /** A choice between a few things, all of them visible. */
 export function Segmented({ options, value, onChange }: { options: { id: string; label: string }[]; value: string; onChange: (v: string) => void }) {
+  const locked = useLocked();
   return (
     <div className="inline-flex shrink-0 rounded-lg bg-subtle p-1 text-[13px]">
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
+          disabled={locked}
           onClick={() => onChange(o.id)}
           aria-pressed={value === o.id}
           className={cx("min-h-9 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors", value === o.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}

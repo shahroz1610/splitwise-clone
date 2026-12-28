@@ -7,10 +7,10 @@ import { billTotal, itemLabel, MAX_ITEM_NAME, MAX_ITEMS, splitBill } from "@/lib
 import { readAmount } from "@/lib/calculator";
 import { centsToInput } from "@/lib/money";
 import { isVisible } from "@/lib/text";
-import type { Bill, Member } from "@/lib/types";
+import type { Bill, Member, Scan } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, Input } from "./ui";
+import { Avatar, Button, cx, Input, useLocked } from "./ui";
 
 interface ItemDraft {
   /** Tells it apart from the others in the list, also while it has no id. */
@@ -47,6 +47,19 @@ export function draftBill(bill?: Bill): BillDraft {
     tax: typed(bill?.tax_cents),
     tip: typed(bill?.tip_cents),
     discount: typed(bill?.discount_cents),
+  };
+}
+
+/** Put what was read from a receipt on a bill, in place of what's there or added to it. */
+export function fillBill(draft: BillDraft, scan: Scan, add: boolean): BillDraft {
+  const typed = (cents: number | null) => (cents ? centsToInput(cents) : "");
+  // As a sum, so that what was there can still be seen.
+  const extra = (before: string, cents: number) => (add && before.trim() ? [before.trim(), typed(cents)].filter(Boolean).join(" + ") : typed(cents));
+  return {
+    items: [...(add ? usedItems(draft) : []), ...scan.items.map((i) => ({ ...blankItem(), name: i.name, amount: typed(i.amount_cents) }))],
+    tax: extra(draft.tax, scan.tax_cents),
+    tip: extra(draft.tip, scan.tip_cents),
+    discount: extra(draft.discount, scan.discount_cents),
   };
 }
 
@@ -112,6 +125,19 @@ export function BillEditor({
     [onChange],
   );
 
+  const used = usedItems(draft);
+  /** Whoever is on every item. */
+  const onAll = new Set(people.map((p) => p.id).filter((id) => used.every((i) => i.people.has(id))));
+
+  /** Put people on every item or take them off, and leave the others on each as they are. */
+  function changeAll(chosen: ReadonlySet<string>) {
+    onChange((d) => {
+      const last = usedItems(d).length;
+      const change = (on: ReadonlySet<string>) => new Set([...[...on].filter((id) => chosen.has(id) || !onAll.has(id)), ...[...chosen].filter((id) => !onAll.has(id))]);
+      return { ...d, items: d.items.map((i, n) => (n < last ? { ...i, people: change(i.people) } : i)) };
+    });
+  }
+
   /** Its name, or what's typed for it. */
   const focusItem = useCallback((index: number, field: 0 | 1 = 0) => list.current?.children[index]?.querySelectorAll("input")[field]?.focus(), []);
 
@@ -133,6 +159,12 @@ export function BillEditor({
 
   return (
     <div className="space-y-3">
+      {used.length > 1 && (
+        <div className="space-y-1 rounded-lg border border-border px-3 py-2">
+          <p className="text-xs text-muted">Tap who had all of it, then change single items below.</p>
+          <Faces label="Who had all of it" people={people} chosen={onAll} onChange={changeAll} />
+        </div>
+      )}
       <ul ref={list} aria-label="Items" className={cx("divide-y divide-border rounded-lg border border-border", items.length === 0 && "hidden")}>
         {items.map((item, n) => (
           <ItemRow key={item.key} item={item} index={n} isLast={n === items.length - 1} people={people} fmt={fmt} change={change} focusItem={focusItem} add={add} remove={remove} />
@@ -232,6 +264,7 @@ const ItemRow = memo(function ItemRow({
   add: () => void;
   remove: (key: string, index: number) => void;
 }) {
+  const locked = useLocked();
   const unclear = Number.isNaN(centsOf(item.amount));
   return (
     <li className="space-y-2 px-3 py-3">
@@ -260,6 +293,7 @@ const ItemRow = memo(function ItemRow({
         />
         <button
           type="button"
+          disabled={locked}
           onClick={() => remove(item.key, index)}
           aria-label={`Remove ${itemLabel(item.name, index)}`}
           className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
@@ -312,9 +346,11 @@ function Faces({ label, people, chosen, onChange }: { label: string; people: Mem
 }
 
 function Face({ name, label, on, onClick, children }: { name: string; label: string; on: boolean; onClick: () => void; children: ReactNode }) {
+  const locked = useLocked();
   return (
     <button
       type="button"
+      disabled={locked}
       onClick={onClick}
       aria-pressed={on}
       aria-label={label}

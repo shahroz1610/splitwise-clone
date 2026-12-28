@@ -1,12 +1,12 @@
 "use client";
 
 import { Camera, ChevronLeft, ChevronRight, ImagePlus, Trash2, X } from "lucide-react";
-import { type ChangeEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_PHOTOS, type NewPhoto, newPhoto } from "@/lib/photos";
 import { scalePhoto } from "@/lib/scale-photo";
 import { useGroup } from "./store";
-import { Button, ErrorText } from "./ui";
+import { Button, cx, ErrorText } from "./ui";
 
 type Api = ReturnType<typeof useGroup>["api"];
 
@@ -100,15 +100,15 @@ export function AddPhotos({
   );
 }
 
-const thumbnail = "h-16 w-16 rounded-lg border border-border bg-subtle object-cover";
+export const thumbnail = "h-16 w-16 rounded-lg border border-border bg-subtle object-cover";
 
-/** Photos that are still only in this browser. */
-export function PendingPhotos({ photos, onRemove }: { photos: NewPhoto[]; onRemove?: (photo: NewPhoto) => void }) {
+/** Photos that are still only in this browser, each with an `action` under it if there is one. */
+export function PendingPhotos({ photos, onRemove, action }: { photos: NewPhoto[]; onRemove?: (photo: NewPhoto) => void; action?: (photo: NewPhoto, index: number) => ReactNode }) {
   if (!photos.length) return null;
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul className={cx("flex flex-wrap", action ? "gap-3" : "gap-2")}>
       {photos.map((photo, i) => (
-        <li key={photo.id} className="relative">
+        <li key={photo.id} className="relative space-y-1.5">
           <LocalImage blob={photo.blob} alt={`New photo ${i + 1}`} />
           {onRemove && (
             <button
@@ -120,6 +120,7 @@ export function PendingPhotos({ photos, onRemove }: { photos: NewPhoto[]; onRemo
               <X size={14} />
             </button>
           )}
+          {action?.(photo, i)}
         </li>
       ))}
     </ul>

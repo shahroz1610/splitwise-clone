@@ -10,7 +10,7 @@ import type { Bill, Member, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { type BillDraft, BillEditor, draftBill, onBill, usedItems } from "./BillEditor";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, ErrorText, Input } from "./ui";
+import { Avatar, Button, cx, ErrorText, Input, useLocked } from "./ui";
 
 /** A split while it's being filled in. */
 export interface SplitDraft {
@@ -41,6 +41,15 @@ export const equalDraft = (people: Member[]) =>
     "equal",
     people.map((p) => ({ member_id: p.id, value: null })),
   );
+
+/** Choose another way to split. What's typed for this one is kept, to come back to. */
+export function withType(d: SplitDraft, type: SplitType, people: Member[]): SplitDraft {
+  if (type === d.type) return d;
+  const kept = { ...d.kept, [d.type]: d.values };
+  if (type === "equal" || type === "itemized") return { ...d, type, kept };
+  const fresh = type === "shares" ? Object.fromEntries(people.map((p) => [p.id, d.selected.has(p.id) ? "1" : ""])) : {};
+  return { ...d, type, kept, values: kept[type] ?? fresh };
+}
 
 const SPLIT_TABS: { id: SplitType; label: string; hint: string }[] = [
   { id: "equal", label: "Equally", hint: "Split evenly between the selected people." },
@@ -110,6 +119,7 @@ export function SplitEditor({
   };
 }) {
   const { state, fmt } = useGroup();
+  const locked = useLocked();
   const currency = state!.settings.currency;
   const tabs = SPLIT_TABS.filter((t) => (t.id === "itemized" ? byItem && !byItem.refused : t.id !== "exact" || amountCents !== undefined));
   const { type: splitType, selected, values } = draft;
@@ -125,12 +135,7 @@ export function SplitEditor({
     // Tapping the current one must not reset what's typed.
     if (type === splitType) return;
     byItem?.onType(type);
-    onChange((d) => {
-      const kept = { ...d.kept, [d.type]: d.values };
-      if (type === "equal" || type === "itemized") return { ...d, type, kept };
-      const fresh = type === "shares" ? Object.fromEntries(people.map((p) => [p.id, d.selected.has(p.id) ? "1" : ""])) : {};
-      return { ...d, type, kept, values: kept[type] ?? fresh };
-    });
+    onChange((d) => withType(d, type, people));
   }
 
   const remaining = (() => {
@@ -158,6 +163,7 @@ export function SplitEditor({
           <button
             key={t.id}
             type="button"
+            disabled={locked}
             onClick={() => changeType(t.id)}
             aria-pressed={splitType === t.id}
             className={cx("min-h-9 rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
@@ -194,6 +200,7 @@ export function SplitEditor({
                   {splitType === "equal" ? (
                     <button
                       type="button"
+                      disabled={locked}
                       onClick={() =>
                         onChange((d) => {
                           const n = new Set(d.selected);

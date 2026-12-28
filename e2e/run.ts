@@ -3,7 +3,8 @@ import { copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } 
 import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 import { appEnv, type LocalStack, main, parseStack, ROOT, SetupError, STACK_ENV, statusJson } from "../scripts/local-stack";
-import { BASE_URL, PORT, PUSH_URL } from "./support/app";
+import { BASE_URL, OPENROUTER_KEY, OPENROUTER_URL, PORT, PORT_WITHOUT_KEY, PUSH_URL, URL_WITHOUT_KEY } from "./support/app";
+import { startFakeOpenRouter } from "./support/fake-openrouter";
 import { startFakePush } from "./support/fake-push";
 
 const OUTPUT = join(ROOT, "e2e/.output");
@@ -31,9 +32,13 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
   return Bun.spawn(command, { cwd: ROOT, env, stdin: "ignore", stdout: out, stderr: out }).exited;
 }
 
-/** The stack can be up but unusable, for example after switching to a branch with other migrations. */
+/**
+ * The stack can be up but unusable, for example after switching to a branch with other migrations. This also gives back the day's receipt scans, which
+ * would run out after a few runs.
+ */
 async function checkSchema(stack: LocalStack) {
-  const res = await fetch(`${stack.apiUrl}/rest/v1/pick_links?select=expense_id&limit=1`, {
+  const res = await fetch(`${stack.apiUrl}/rest/v1/scans?count=gt.0`, {
+    method: "DELETE",
     headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` },
   }).catch(() => null);
   if (!res?.ok)
@@ -51,21 +56,17 @@ function keepLog() {
   return kept;
 }
 
-async function startApp(env: Record<string, string | undefined>) {
-  const taken = await fetch(BASE_URL).then(
-    () => true,
-    () => false,
-  );
-  if (taken) throw new SetupError(`Something is already using ${BASE_URL}, where the tests run the app. Stop it and try again.`);
-
+async function buildApp(env: Record<string, string | undefined>) {
   const buildLog = join(OUTPUT, "build.log");
   if ((await exec(["bun", "--bun", "next", "build"], env, buildLog)) !== 0) {
     console.error(readFileSync(buildLog, "utf8"));
     throw new SetupError("The app didn't build. The output is above.");
   }
+}
 
-  const log = openSync(SERVER_LOG, "w");
-  const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(PORT), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
+async function startApp(env: Record<string, string | undefined>, port: number, url: string, logFile: string) {
+  const log = openSync(logFile, "w");
+  const server = Bun.spawn(["bun", "--bun", "next", "start", "-p", String(port), "--keepAliveTimeout", String(KEEP_ALIVE_MS)], {
     cwd: ROOT,
     env,
     stdin: "ignore",
@@ -75,14 +76,14 @@ async function startApp(env: Record<string, string | undefined>) {
   const deadline = Date.now() + 30_000;
   // 401 is the healthy answer when signed out. It means the app is up and has its Supabase settings.
   while (
-    (await fetch(`${BASE_URL}/api/groups`).then(
+    (await fetch(`${url}/api/groups`).then(
       (r) => r.status,
       () => 0,
     )) !== 401
   ) {
     if (server.exitCode !== null || Date.now() > deadline) {
       server.kill();
-      console.error(readFileSync(SERVER_LOG, "utf8"));
+      console.error(readFileSync(logFile, "utf8"));
       throw new SetupError("The app didn't start. Its output is above.");
     }
     await Bun.sleep(100);
@@ -100,18 +101,39 @@ await main(async () => {
   await checkSchema(stack);
   mkdirSync(OUTPUT, { recursive: true });
 
+  for (const url of [BASE_URL, URL_WITHOUT_KEY]) {
+    const taken = await fetch(url).then(
+      () => true,
+      () => false,
+    );
+    if (taken) throw new SetupError(`Something is already using ${url}, where the tests run the app. Stop it and try again.`);
+  }
+
   const push = startFakePush();
-  // New ones each time. The app only sends to PUSH_TEST_ORIGIN while its database is local, see src/lib/server/push-address.ts.
+  const openRouter = startFakeOpenRouter();
+  // New ones each time. The app only sends to PUSH_TEST_ORIGIN and OPENROUTER_TEST_ORIGIN while its database is local, see src/lib/server/test-origin.ts.
   const { publicKey, privateKey } = generateVAPIDKeys();
-  const server = await startApp({
+  const env = {
     ...appEnv(stack),
     VAPID_PUBLIC_KEY: publicKey,
     VAPID_PRIVATE_KEY: privateKey,
     VAPID_SUBJECT: "mailto:nobody@example.com",
     PUSH_TEST_ORIGIN: PUSH_URL,
-  });
+    OPENROUTER_TEST_ORIGIN: OPENROUTER_URL,
+  };
+  await buildApp(env);
+  const starting = await Promise.allSettled([
+    startApp({ ...env, OPENROUTER_API_KEY: OPENROUTER_KEY }, PORT, BASE_URL, SERVER_LOG),
+    startApp(env, PORT_WITHOUT_KEY, URL_WITHOUT_KEY, join(OUTPUT, "server-without-key.log")),
+  ]);
+  const servers = starting.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+  const broken = starting.find((s) => s.status === "rejected");
+  if (broken) {
+    for (const server of servers) server.kill();
+    throw broken.reason;
+  }
   const stop = () => {
-    server.kill();
+    for (const server of servers) server.kill();
     process.exit(130);
   };
   process.on("SIGINT", stop);
@@ -126,9 +148,9 @@ await main(async () => {
       console.log(`\n${name} tests ${code === 0 ? "passed" : "FAILED"} in ${((performance.now() - started) / 1000).toFixed(1)}s\n`);
     }
   } finally {
-    server.kill();
-    await server.exited;
-    await push.stop(true);
+    for (const server of servers) server.kill();
+    await Promise.all(servers.map((server) => server.exited));
+    await Promise.all([push.stop(true), openRouter.stop(true)]);
   }
   if (failed.length) console.log(`What the app printed: ${keepLog()}`);
   return failed.length ? 1 : 0;

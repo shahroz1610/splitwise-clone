@@ -165,6 +165,69 @@ test("a payment can't be changed while it's being saved, and can again if that f
   await expect(form.getByLabel("Who paid")).toBeEnabled();
 });
 
+test("an expense can't be changed while it's being saved, and can again if that fails", async ({ page }) => {
+  const { group, Anna } = await flat(page);
+  await page.goto(`/groups/${group.id}`);
+  let fail = () => {};
+  await page.route("**/expenses", async (route) => {
+    await new Promise<void>((resolve) => (fail = resolve));
+    await route.fulfill({ status: 500, json: { error: "Not today." } });
+  });
+  await page.getByRole("button", { name: "Add expense" }).first().click();
+  const form = page.getByRole("dialog");
+  const save = async (from: string) => {
+    await field(page, from).press("Enter");
+    await expect(form.getByRole("button", { name: "Saving…" })).toBeVisible();
+  };
+  /** Everything to tap or type in, but for closing it. */
+  const open = () =>
+    form
+      .locator("form")
+      .evaluate((f: HTMLFormElement) =>
+        [...f.elements]
+          .filter((el) => el.tagName !== "FIELDSET" && !(el as HTMLInputElement).hidden && !(el as HTMLInputElement).readOnly && !(el as HTMLButtonElement).disabled)
+          .map((el) => el.outerHTML),
+      );
+  const failed = async (from: string, value: string) => {
+    expect(await open()).toEqual([]);
+    await page.keyboard.type("7");
+    fail();
+    await expect(form.getByText("Not today.")).toBeVisible();
+    await expect(field(page, from)).toHaveValue(value);
+    await expect(field(page, from)).toBeFocused();
+    await page.keyboard.type("7");
+    await expect(field(page, from)).toHaveValue(`${value}7`);
+    await field(page, from).fill(value);
+    expect((await open()).length).toBeGreaterThan(15);
+  };
+
+  await field(page, "Description").fill("Dinner");
+  await field(page, "Amount (EUR)").fill("20");
+  await form.getByLabel("Paid by").selectOption("Several people…");
+  await field(page, "Anna paid").fill("20");
+  // The ones of the field before go a moment later.
+  await expect(form.getByRole("button", { name: "Plus" })).toHaveCount(1);
+  await save("Anna paid");
+  await expect(form.getByRole("button", { name: "Plus" })).toHaveCount(0);
+  await failed("Anna paid", "20");
+
+  await form.getByLabel("Paid by").selectOption(Anna);
+  await form.getByRole("button", { name: "Exact" }).click();
+  await field(page, "Ben exact").fill("20");
+  await save("Ben exact");
+  await failed("Ben exact", "20");
+
+  await field(page, "Amount (EUR)").fill("");
+  await form.getByRole("button", { name: "By item" }).click();
+  await field(page, "Item 1 name").fill("Soup");
+  await field(page, "Item 1 amount").fill("20");
+  await form.getByRole("button", { name: "Everyone" }).click();
+  // Again, so that typing goes on at the end.
+  await field(page, "Description").fill("Dinner");
+  await save("Description");
+  await failed("Description", "Dinner");
+});
+
 test("a group that's created after cancelling is only added to the list", async ({ page }) => {
   await flat(page);
   await page.goto("/");

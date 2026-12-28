@@ -25,6 +25,7 @@ const TABLES = [
   "splitwise_rows",
   "reminders",
   "push_subscriptions",
+  "scans",
   "activity",
 ];
 const ROLES = ["anon", "authenticated"];
@@ -404,6 +405,7 @@ describe("only the server's role gets in", () => {
       "add_default_categories",
       "add_receipt_photo",
       "claim_reminder",
+      "claim_scan",
       "comment_counts",
       "create_due_expenses",
       "create_group",
