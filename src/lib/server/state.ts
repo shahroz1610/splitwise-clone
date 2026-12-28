@@ -1,5 +1,5 @@
 import "server-only";
-import type { Activity, Expense, GroupState, Payment } from "../types";
+import type { Activity, Category, Expense, GroupState, Payment } from "../types";
 import { publicAccount, type Viewer } from "./auth";
 import { check } from "./check";
 import { allGroupRows, compare } from "./rows";
@@ -32,10 +32,16 @@ export async function loadLedger(groupId: string): Promise<{ expenses: Expense[]
   };
 }
 
+/** The group's categories, in the order they're listed. */
+export async function loadCategories(groupId: string): Promise<Category[]> {
+  return check(await db().from("categories").select("id, label, icon, color").eq("group_id", groupId).order("position").order("id")) ?? [];
+}
+
 /** Everything the group screen shows. The viewer already carries the group's settings and members. */
 export async function loadState({ user, member, group }: Viewer): Promise<GroupState> {
-  const [ledger, activity] = await Promise.all([
+  const [ledger, categories, activity] = await Promise.all([
     loadLedger(group.id),
+    loadCategories(group.id),
     db()
       .from("activity")
       .select("id, kind, message, actor_name, amount_cents, created_at")
@@ -46,7 +52,9 @@ export async function loadState({ user, member, group }: Viewer): Promise<GroupS
   ]);
   return {
     settings: group.settings,
+    default_split: group.defaultSplit,
     members: [...group.members.values()],
+    categories,
     ...ledger,
     activity: ((check(activity) ?? []) as Activity[]).map((a) => ({
       ...a,

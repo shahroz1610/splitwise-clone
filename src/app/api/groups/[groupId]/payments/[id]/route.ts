@@ -1,9 +1,12 @@
 import { formatMoney } from "@/lib/money";
 import { check, HttpError, logActivity, mutation } from "@/lib/server/http";
+import { savePayment } from "@/lib/server/payment";
 import { isUuid } from "@/lib/server/rows";
 import { db } from "@/lib/server/supabase";
 
 type Ctx = RouteContext<"/api/groups/[groupId]/payments/[id]">;
+
+export const PATCH = mutation<Ctx>(async (body, ctx, viewer) => savePayment((await ctx.params).id, body, viewer));
 
 export const DELETE = mutation<Ctx>(async (_body, ctx, { group, member }) => {
   const { id } = await ctx.params;

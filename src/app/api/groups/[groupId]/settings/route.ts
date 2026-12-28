@@ -1,4 +1,6 @@
+import { describeSplit } from "@/lib/default-split";
 import { CURRENCIES } from "@/lib/money";
+import { readDefaultSplit } from "@/lib/server/default-split";
 import { check, HttpError, logActivity, mutation, str } from "@/lib/server/http";
 import { db } from "@/lib/server/supabase";
 
@@ -19,6 +21,14 @@ export const PATCH = mutation(async (body, _ctx, { group, member }) => {
     if (typeof body.simplify_debts !== "boolean") throw new HttpError(400, "simplify_debts must be true or false.");
     update.simplify_debts = body.simplify_debts;
     changes.push(`turned ${body.simplify_debts ? "on" : "off"} simplify debts`);
+  }
+  if (body.default_split === null) {
+    update.default_split = null;
+    changes.push("cleared the default split");
+  } else if (body.default_split !== undefined) {
+    const split = readDefaultSplit(body.default_split, group.members);
+    update.default_split = split;
+    changes.push(`set the default split to ${describeSplit(split, (id) => group.members.get(id)!.name)}`);
   }
   if (changes.length === 0) return { ok: true };
 

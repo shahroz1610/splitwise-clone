@@ -9,12 +9,23 @@ export async function groupRows(groupId: string) {
   const [row] = await sql`
     select (select to_jsonb(g) from groups g where g.id = ${groupId}) as "group",
            (select jsonb_agg(to_jsonb(m) order by m.id) from members m where m.group_id = ${groupId}) as members,
+           (select jsonb_agg(to_jsonb(c) order by c.id) from categories c where c.group_id = ${groupId}) as categories,
            (select jsonb_agg(to_jsonb(e) order by e.id) from expenses e where e.group_id = ${groupId}) as expenses,
            (select jsonb_agg(to_jsonb(s) order by s.expense_id, s.member_id)
               from expense_splits s join expenses e on e.id = s.expense_id where e.group_id = ${groupId}) as splits,
            (select jsonb_agg(to_jsonb(p) order by p.id) from payments p where p.group_id = ${groupId}) as payments,
            (select jsonb_agg(to_jsonb(a) order by a.id) from activity a where a.group_id = ${groupId}) as activity`;
   return row as Record<string, unknown>;
+}
+
+/** Wait until some statement is held up by the transaction `tx`. */
+export async function untilWaitingFor(tx: typeof sql) {
+  const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
+    const [{ waiting }] = await sql`select exists (select 1 from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))) as waiting`;
+    if (waiting) return;
+  }
+  throw new Error("Nothing had to wait.");
 }
 
 export async function userId(email: string): Promise<string> {

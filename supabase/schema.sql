@@ -24,7 +24,13 @@ create table if not exists groups (
   -- Whoever has this can join the group at /join/<invite_code>. 128 random bits.
   invite_code text not null unique default encode(gen_random_bytes(16), 'hex'),
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- How new expenses start out: {"split_type": "percent", "entries": [{"member_id": "…", "value": 60}, …]}. The app checks
+  -- the people and values when it's saved, and ignores it while someone in it isn't active.
+  default_split jsonb constraint groups_default_split_check check (
+    default_split is null
+    or coalesce(default_split ->> 'split_type' in ('equal', 'percent', 'shares') and jsonb_typeof(default_split -> 'entries') = 'array', false)
+  )
 );
 
 -- A person is a separate row in each group they belong to.
@@ -44,6 +50,19 @@ create table if not exists members (
   unique (group_id, id)
 );
 
+-- What expenses can be filed under. Each group has its own list.
+create table if not exists categories (
+  group_id uuid not null references groups (id),
+  -- The ones every group starts with have fixed ids, like 'food'.
+  id text not null default gen_random_uuid()::text,
+  label text not null check (char_length(label) between 1 and 40),
+  -- A key of CATEGORY_ICONS in src/lib/categories.ts.
+  icon text not null,
+  color text not null,
+  position int not null,
+  primary key (group_id, id)
+);
+
 create table if not exists expenses (
   id uuid primary key default gen_random_uuid(),
   description text not null check (char_length(description) between 1 and 120),
@@ -56,7 +75,8 @@ create table if not exists expenses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   group_id uuid not null references groups (id),
-  constraint expenses_payer_fkey foreign key (group_id, paid_by) references members (group_id, id)
+  constraint expenses_payer_fkey foreign key (group_id, paid_by) references members (group_id, id),
+  constraint expenses_category_fkey foreign key (group_id, category) references categories (group_id, id)
 );
 
 create table if not exists expense_splits (
@@ -93,8 +113,10 @@ create table if not exists activity (
 );
 
 create index if not exists members_auth_user_idx on members (auth_user_id);
+create unique index if not exists categories_label_idx on categories (group_id, lower(label));
 create index if not exists expenses_group_idx on expenses (group_id, id);
 create index if not exists expenses_payer_idx on expenses (group_id, paid_by);
+create index if not exists expenses_category_idx on expenses (group_id, category);
 create index if not exists expense_splits_member_idx on expense_splits (member_id);
 create index if not exists payments_group_idx on payments (group_id, id);
 create index if not exists payments_from_idx on payments (group_id, from_member);
@@ -104,15 +126,16 @@ create index if not exists activity_group_idx on activity (group_id, created_at 
 alter table settings enable row level security;
 alter table groups enable row level security;
 alter table members enable row level security;
+alter table categories enable row level security;
 alter table expenses enable row level security;
 alter table expense_splits enable row level security;
 alter table payments enable row level security;
 alter table activity enable row level security;
 
 -- Newer Supabase projects don't give the API roles access to new tables. The server needs it; browsers never do.
-revoke all on table settings, groups, members, expenses, expense_splits, payments, activity from anon, authenticated;
+revoke all on table settings, groups, members, categories, expenses, expense_splits, payments, activity from anon, authenticated;
 revoke all on sequence activity_id_seq from anon, authenticated;
-grant select, insert, update, delete on table settings, groups, members, expenses, expense_splits, payments, activity to service_role;
+grant select, insert, update, delete on table settings, groups, members, categories, expenses, expense_splits, payments, activity to service_role;
 grant usage, select on sequence activity_id_seq to service_role;
 
 -- Create or update an expense together with its splits (and its activity entry) in one transaction.
@@ -140,6 +163,13 @@ declare
   v_id uuid;
   v_total bigint;
 begin
+  -- The category may have been removed while someone was filling in the form. Its other expenses went to 'general', so this
+  -- one does too. The lock keeps it from being removed before this is saved.
+  perform 1 from categories where group_id = p_group_id and id = p_category for key share;
+  if not found then
+    p_category := 'general';
+  end if;
+
   if p_id is null then
     insert into expenses (group_id, description, amount_cents, paid_by, category, split_type, expense_date, notes)
     values (p_group_id, p_description, p_amount_cents, p_paid_by, p_category, p_split_type, p_expense_date, p_notes)
@@ -193,7 +223,26 @@ begin
 end;
 $$;
 
--- Create a group with its first member and activity entry, so a group can never exist with nobody in it.
+-- What every group starts with. 'general' has to exist: it's where expenses go when their category is removed.
+create or replace function add_default_categories(p_group_id uuid)
+returns void
+language sql
+as $$
+  insert into categories (group_id, id, label, icon, color, position)
+  values (p_group_id, 'general', 'General', 'receipt', '#71717a', 1),
+         (p_group_id, 'food', 'Food & drink', 'utensils', '#f59e0b', 2),
+         (p_group_id, 'groceries', 'Groceries', 'shopping-cart', '#84cc16', 3),
+         (p_group_id, 'rent', 'Rent & home', 'home', '#6366f1', 4),
+         (p_group_id, 'utilities', 'Utilities', 'lightbulb', '#eab308', 5),
+         (p_group_id, 'transport', 'Transport', 'car', '#0ea5e9', 6),
+         (p_group_id, 'travel', 'Travel', 'plane', '#14b8a6', 7),
+         (p_group_id, 'entertainment', 'Entertainment', 'film', '#ec4899', 8),
+         (p_group_id, 'shopping', 'Shopping', 'shopping-bag', '#a855f7', 9),
+         (p_group_id, 'health', 'Health', 'heart-pulse', '#ef4444', 10),
+         (p_group_id, 'gifts', 'Gifts', 'gift', '#f97316', 11);
+$$;
+
+-- Create a group with its first member, categories and activity entry, so a group can never exist with nobody in it.
 create or replace function create_group(
   p_name text,
   p_currency text,
@@ -212,6 +261,7 @@ begin
   insert into groups (name, currency) values (p_name, p_currency) returning id into v_id;
   insert into members (group_id, name, color, auth_user_id, email, avatar_url)
   values (v_id, p_member_name, p_member_color, p_auth_user_id, p_email, p_avatar_url);
+  perform add_default_categories(v_id);
   insert into activity (group_id, kind, message, actor_name)
   values (v_id, 'group_created', p_activity_message, p_member_name);
   return v_id;
@@ -269,6 +319,39 @@ begin
 end;
 $$;
 
+-- Remove a category and move its expenses to 'general', in one transaction. Returns how many moved.
+create or replace function remove_category(p_group_id uuid, p_id text, p_actor_name text)
+returns int
+language plpgsql
+as $$
+declare
+  v_label text;
+  v_moved int;
+begin
+  if p_id = 'general' then
+    raise exception 'The general category can''t be removed';
+  end if;
+  -- Waits for expenses being saved with this category, and makes later ones wait for this.
+  select label into v_label from categories where group_id = p_group_id and id = p_id for update;
+  if v_label is null then
+    raise exception 'Category % not found', p_id;
+  end if;
+  update expenses set category = 'general' where group_id = p_group_id and category = p_id;
+  get diagnostics v_moved = row_count;
+  delete from categories where group_id = p_group_id and id = p_id;
+  insert into activity (group_id, kind, message, actor_name)
+  select p_group_id,
+         'category_deleted',
+         'Removed the category “' || v_label || '”'
+           || case v_moved when 0 then '' when 1 then ' and moved 1 expense to “' || g.label || '”'
+                           else ' and moved ' || v_moved || ' expenses to “' || g.label || '”' end,
+         p_actor_name
+    from categories g
+   where g.group_id = p_group_id and g.id = 'general';
+  return v_moved;
+end;
+$$;
+
 -- Only the server (service role) may call these.
 revoke execute on function save_expense(uuid, uuid, text, bigint, uuid, text, text, date, text, jsonb, text, text, text, bigint) from public, anon, authenticated;
 revoke execute on function create_group(text, text, text, text, uuid, text, text, text) from public, anon, authenticated;
@@ -280,3 +363,7 @@ grant execute on function create_group(text, text, text, text, uuid, text, text,
 grant execute on function my_groups(uuid) to service_role;
 grant execute on function group_by_invite(text) to service_role;
 grant execute on function regenerate_invite(uuid, text) to service_role;
+revoke execute on function add_default_categories(uuid) from public, anon, authenticated;
+revoke execute on function remove_category(uuid, text, text) from public, anon, authenticated;
+grant execute on function add_default_categories(uuid) to service_role;
+grant execute on function remove_category(uuid, text, text) to service_role;

@@ -3,7 +3,6 @@
 import { BarChart3 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { CATEGORIES } from "@/lib/categories";
 import { useGroup } from "../store";
 import { Card, cx, Empty, formatDate } from "../ui";
 
@@ -45,11 +44,12 @@ export function InsightsTab() {
   // When looking at "me", count only my share of each expense.
   const amountOf = (e: (typeof expenses)[number]) => (mine ? (e.splits.find((s) => s.member_id === meId)?.share_cents ?? 0) : e.amount_cents);
 
-  const byCategory = CATEGORIES.map((c) => ({
-    name: c.label,
-    color: c.color,
-    value: expenses.filter((e) => e.category === c.id).reduce((a, e) => a + amountOf(e), 0),
-  }))
+  const byCategory = state!.categories
+    .map((c) => ({
+      name: c.label,
+      color: c.color,
+      value: expenses.filter((e) => e.category === c.id).reduce((a, e) => a + amountOf(e), 0),
+    }))
     .filter((c) => c.value > 0)
     .sort((a, b) => b.value - a.value);
   const total = byCategory.reduce((a, c) => a + c.value, 0);

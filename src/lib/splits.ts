@@ -19,6 +19,34 @@ export function allocate(total: number, weights: number[]): number[] {
   return parts;
 }
 
+export type RemainingResult = { ok: true; left: number; values: Map<string, number> } | { ok: false; error: string };
+
+/**
+ * Share what's left of an exact or percent split. It goes to the people with nothing typed yet (`value` is null) or, when
+ * everyone has something, evenly on top of what they have; a typed 0 leaves someone out. `left` and `values` are in the
+ * unit people type: money or percent.
+ */
+export function splitRemaining(type: "exact" | "percent", amountCents: number, entries: { member_id: string; value: number | null }[]): RemainingResult {
+  if (type === "exact" && !(amountCents > 0)) return { ok: false, error: "Enter the amount first." };
+  if (entries.some((e) => Number.isNaN(e.value))) return { ok: false, error: "Correct what can't be read first." };
+  if (entries.some((e) => (e.value ?? 0) < 0)) return { ok: false, error: `${type === "exact" ? "Amounts" : "Percentages"} can't be negative.` };
+
+  // Whole cents or hundredths of a percent, or smaller steps if someone typed one: 33.333 can't be topped up to 100 in hundredths.
+  let steps = 100;
+  const isWhole = (n: number) => Math.abs(n - Math.round(n)) < 1e-6;
+  while (type === "percent" && steps < 1e6 && !entries.every((e) => isWhole((e.value ?? 0) * steps))) steps *= 10;
+  const typed = entries.map((e) => Math.round((e.value ?? 0) * steps));
+  const left = (type === "exact" ? amountCents : 100 * steps) - typed.reduce((a, b) => a + b, 0);
+  if (left < 0) return { ok: false, error: `Already over ${type === "exact" ? "the total" : "100%"}, so there's nothing left to split.` };
+  if (left === 0) return { ok: true, left, values: new Map() };
+
+  const anyBlank = entries.some((e) => e.value === null);
+  const weights = entries.map((e) => Number(anyBlank ? e.value === null : e.value !== 0));
+  if (!weights.includes(1)) return { ok: false, error: "Clear someone's 0 to give them the rest." };
+  const parts = allocate(left, weights);
+  return { ok: true, left: left / steps, values: new Map(entries.flatMap((e, i) => (weights[i] ? [[e.member_id, (typed[i] + parts[i]) / steps] as const] : []))) };
+}
+
 /** Turn the form's per-person inputs into exact cent shares for an expense. */
 export function computeSplits(amountCents: number, type: SplitType, entries: { member_id: string; value: number }[]): SplitResult {
   if (!Number.isInteger(amountCents) || amountCents <= 0) {

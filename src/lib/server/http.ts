@@ -38,14 +38,15 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
 
 type GroupCtx = { params: Promise<{ groupId: string }> };
 
-/** Wrap a route handler that reads group data: require an active member of the group in the URL. */
+/** Wrap a route handler that reads group data: require an active member of the group in the URL. Sends JSON, unless it returns a Response. */
 export function query<Ctx extends GroupCtx>(handler: (viewer: Viewer, ctx: Ctx) => Promise<unknown>) {
   return async (_req: Request, ctx: Ctx) => {
     // Always run at request time; never prerender group data at build.
     // Must stay outside the try so the prerender bail-out isn't swallowed.
     await connection();
     try {
-      return json(await handler(await requireMember((await ctx.params).groupId), ctx));
+      const result = await handler(await requireMember((await ctx.params).groupId), ctx);
+      return result instanceof Response ? result : json(result);
     } catch (err) {
       return errorResponse(err);
     }

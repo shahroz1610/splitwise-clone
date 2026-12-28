@@ -110,6 +110,7 @@ export async function seed(stack: LocalStack): Promise<string[]> {
           values (${group.id}, ${group.name}, ${group.currency}, ${group.simplify})
           on conflict (id) do nothing returning id`;
         if (inserted.length === 0) return;
+        await tx`select add_default_categories(${group.id})`;
         await addLedger(tx, group, accountId);
         added.push(`"${group.name}"`);
       });
