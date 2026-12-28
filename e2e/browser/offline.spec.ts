@@ -699,6 +699,39 @@ test("storage that takes too long doesn't keep it later after all, so entering i
   expect(await saved(group)).toEqual(["SecretDinner", "Taxi"]);
 });
 
+test("what's waiting is sent soon after, if the device didn't say what that is while the page was loading", async ({ page, connection, context }) => {
+  test.setTimeout(60_000);
+  const { group } = await flat(page);
+  await open(page, group);
+  await connection.cut(context);
+  await add(page, "Taxi");
+  await connection.restore(context);
+  // Not by the page that's open now.
+  connection.happens = (method, path) => (isAdding(method, path) ? "breaks" : null);
+  const other = await context.newPage();
+  await other.goto("/sw.js");
+  await other.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const asked = indexedDB.open("splitwisely");
+      asked.onsuccess = () => resolve(asked.result);
+    });
+    const store = db.transaction(["waiting", "since"], "readwrite").objectStore("since");
+    const until = Date.now() + 8000;
+    const goOn = () => {
+      if (Date.now() < until) store.get("now").onsuccess = goOn;
+      else db.close();
+    };
+    goOn();
+  });
+  await page.reload();
+  await expect(page.getByText("SecretDinner")).toBeVisible();
+  connection.happens = () => null;
+  await page.waitForTimeout(6500);
+  expect(await saved(group)).toEqual(["SecretDinner"]);
+  await expect.poll(() => saved(group), { timeout: 30_000 }).toEqual(["SecretDinner", "Taxi"]);
+  await expect(waiting(page)).toHaveCount(0);
+});
+
 test("storage that doesn't answer doesn't hold up loading and saving", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   await context.addInitScript(() => {

@@ -142,43 +142,54 @@ test("nor a default split, and of a category only what's changed here changes", 
   expect(after).toMatchObject({ label: "Eating", icon });
 });
 
-test("a default split can be changed twice in a row, and cleared, also after someone else's change is on the card", async ({ page }) => {
-  const { ben, group, Anna, Ben } = await flat(page);
-  const percent = (value: number) => ({ default_split: { split_type: "percent", entries: [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 100 - value : value })) } });
-  const card = page.getByText("Default split", { exact: true }).locator("xpath=ancestor::div[2]");
-  const set = async (button: string, value: number) => {
-    await card.getByRole("button", { name: button }).click();
-    await card.getByRole("button", { name: "Percent" }).click();
-    await card.getByLabel("Anna percent").fill(String(value));
-    await card.getByLabel("Ben percent").fill(String(100 - value));
-    await card.getByRole("button", { name: "Save default" }).click();
-    await expect(card.getByText(`Anna ${value}%, Ben ${100 - value}%`, { exact: true })).toBeVisible();
-  };
+const percent = (Anna: string, Ben: string, value: number) => ({
+  default_split: { split_type: "percent", entries: [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 100 - value : value })) },
+});
+const card = (page: Page) => page.getByText("Default split", { exact: true }).locator("xpath=ancestor::div[2]");
+async function setSplit(page: Page, button: string, value: number) {
+  await card(page).getByRole("button", { name: button }).click();
+  await card(page).getByRole("button", { name: "Percent" }).click();
+  await card(page).getByLabel("Anna percent").fill(String(value));
+  await card(page)
+    .getByLabel("Ben percent")
+    .fill(String(100 - value));
+  await card(page).getByRole("button", { name: "Save default" }).click();
+  await expect(card(page).getByText(`Anna ${value}%, Ben ${100 - value}%`, { exact: true })).toBeVisible();
+}
+
+test("one's own default split can be changed again without leaving the tab", async ({ page }) => {
+  const { group } = await flat(page);
   await page.goto(`/groups/${group.id}#settings`);
-  await set("Set a default", 60);
-  await set("Change", 70);
+  await setSplit(page, "Set a default", 60);
+  await setSplit(page, "Change", 70);
+  await setSplit(page, "Change", 80);
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  await expect(card(page).getByText("Equally between everyone")).toBeVisible();
+});
 
-  await ben.must("PATCH", group.path("/settings"), percent(20));
+test("the default split that's on the card can be cleared, also if someone else set it since, and another one only after saying so", async ({ page }) => {
+  const { ben, group, Anna, Ben } = await flat(page);
+  await page.goto(`/groups/${group.id}#settings`);
+  await expect(card(page).getByText("Equally between everyone")).toBeVisible();
+  await ben.must("PATCH", group.path("/settings"), percent(Anna, Ben, 20));
   await focus(page);
-  await expect(card.getByText("Anna 20%, Ben 80%", { exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "Clear" }).click();
-  await expect(card.getByText("Equally between everyone")).toBeVisible();
+  await expect(card(page).getByText("Anna 20%, Ben 80%", { exact: true })).toBeVisible();
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  await expect(card(page).getByText("Equally between everyone")).toBeVisible();
 
-  // One that isn't on the card yet is only cleared after it was said what it is.
-  await set("Set a default", 60);
-  await ben.must("PATCH", group.path("/settings"), percent(30));
-  await card.getByRole("button", { name: "Clear" }).click();
-  await expect(card.getByText("Now it's Anna 30%, Ben 70%. Clear it again to do that anyway.")).toBeVisible();
-  expect((await group.state()).default_split).toMatchObject(percent(30).default_split);
-  await card.getByRole("button", { name: "Clear" }).click();
-  await expect(card.getByText("Equally between everyone")).toBeVisible();
+  await setSplit(page, "Set a default", 60);
+  await ben.must("PATCH", group.path("/settings"), percent(Anna, Ben, 30));
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  await expect(card(page).getByText("Now it's Anna 30%, Ben 70%. Clear it again to do that anyway.")).toBeVisible();
+  expect((await group.state()).default_split).toMatchObject(percent(Anna, Ben, 30).default_split);
+  await card(page).getByRole("button", { name: "Clear" }).click();
+  await expect(card(page).getByText("Equally between everyone")).toBeVisible();
   expect((await group.state()).default_split).toBeNull();
 });
 
 test("a default split that was first shown from a copy is changed and cleared from what's new", async ({ page, connection, context }) => {
   const { ben, group, Anna, Ben } = await flat(page);
-  const percent = (value: number) => ({ default_split: { split_type: "percent", entries: [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 100 - value : value })) } });
-  await ben.must("PATCH", group.path("/settings"), percent(10));
+  await ben.must("PATCH", group.path("/settings"), percent(Anna, Ben, 10));
   await page.goto(`/groups/${group.id}#settings`);
   await expect(page.getByText("Anna 10%, Ben 90%")).toBeVisible();
   await untilKept(page, group.path("/state"));
@@ -186,10 +197,28 @@ test("a default split that was first shown from a copy is changed and cleared fr
   await page.reload();
   await expect(note(page)).toBeVisible();
   await expect(page.getByText("Anna 10%, Ben 90%")).toBeVisible();
-  await ben.must("PATCH", group.path("/settings"), percent(20));
+  await ben.must("PATCH", group.path("/settings"), percent(Anna, Ben, 20));
   await connection.restore(context);
   await expect(page.getByText("Anna 20%, Ben 80%")).toBeVisible();
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.getByText("Equally between everyone", { exact: true })).toBeVisible();
   expect((await group.state()).default_split).toBeNull();
+});
+
+test("a change whose answer got lost may be saved, and trying again says that without blaming anyone", async ({ page, connection }) => {
+  const { group } = await flat(page);
+  await page.goto(`/groups/${group.id}`);
+  await row(page).click();
+  await dialog(page).getByRole("button", { name: "Edit" }).click();
+  await dialog(page).getByLabel("Notes (optional)").fill("With tip");
+  connection.happens = (method) => (method === "PUT" ? "lost" : null);
+  await save(page);
+  await expect(dialog(page).getByText("There was no answer, so this may be saved or not. Try again once you're online.")).toBeVisible();
+  expect((await group.state()).expenses).toMatchObject([{ notes: "With tip" }]);
+  connection.happens = () => null;
+  await save(page);
+  await expect(dialog(page).getByText("This was changed after you opened it. Now it's “Dinner” — €10.00, the same as here, but other things")).toBeInViewport({ ratio: 0.95 });
+  await save(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await group.state()).expenses).toMatchObject([{ amount_cents: 1000, notes: "With tip" }]);
 });

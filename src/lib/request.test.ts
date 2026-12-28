@@ -29,6 +29,18 @@ test("no connection, one that breaks off, and a page of something in between are
   }
 });
 
+test("a change that wasn't answered may be saved, unless there was no network at all", async () => {
+  answer(async () => Promise.reject(new TypeError("Failed to fetch")));
+  const says = (method: string) => request(method, "/api/groups").catch((err) => err.message);
+  const [none, saved] = ["There's no connection. Try again once you're online.", "There was no answer, so this may be saved or not. Try again once you're online."];
+  expect(await Promise.all(["GET", "POST", "PUT", "PATCH", "DELETE"].map(says))).toEqual([none, none, saved, saved, saved.replace("saved", "done")]);
+  const online = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  expect(await says("PUT")).toBe(none);
+  if (online) Object.defineProperty(navigator, "onLine", online);
+  else Reflect.deleteProperty(navigator, "onLine");
+});
+
 test("taking too long is none either, but giving up on purpose is something else", async () => {
   globalThis.fetch = ((_path: string, { signal }: RequestInit) =>
     new Promise((_, reject) => {

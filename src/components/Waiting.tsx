@@ -12,17 +12,29 @@ import type { AsOf } from "./useLoaded";
 
 const NONE: Waiting[] = [];
 
+/** How long to leave the device alone when it didn't say what's waiting. */
+const STORAGE_RETRY_MS = 10_000;
+
 /** What an account has waiting on this device, kept up to date. */
 export function useWaiting(account: string | undefined): Waiting[] {
   const [found, setFound] = useState<{ account: string; list: Waiting[] } | null>(null);
   useEffect(() => {
     if (!account) return;
     let open = true;
-    const read = () => waitingOf(account).then((list) => open && list && setFound({ account, list }));
-    read();
+    let again: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      const list = await waitingOf(account);
+      if (!open) return;
+      clearTimeout(again);
+      if (list) setFound({ account, list });
+      // The device doesn't say. Nobody would know about them, and they wouldn't be sent.
+      else again = setTimeout(read, STORAGE_RETRY_MS);
+    };
+    void read();
     const stop = onNews("waiting", read);
     return () => {
       open = false;
+      clearTimeout(again);
       stop();
     };
   }, [account]);
@@ -45,6 +57,8 @@ export function useSending(latest: { viewer: { account: string } } | null, waiti
   const isLeft = waiting.some((w) => !w.refused);
   useEffect(() => {
     if (!isLeft) return;
+    // They may have turned up only after something new was loaded.
+    send();
     const timer = setInterval(() => !document.hidden && send(), RETRY_MS);
     return () => clearInterval(timer);
   }, [isLeft, send]);

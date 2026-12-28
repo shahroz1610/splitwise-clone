@@ -13,8 +13,8 @@ export class ApiError extends Error {
 
 /** There was no answer: no connection, one that broke off, or it took too long. What was sent may have arrived all the same. */
 export class NoAnswer extends Error {
-  constructor() {
-    super("There's no connection. Try again once you're online.");
+  constructor(message = "There's no connection. Try again once you're online.") {
+    super(message);
   }
 }
 
@@ -58,7 +58,12 @@ export async function request<T = unknown>(method: string, path: string, body?: 
 }
 
 async function send<T>(method: string, path: string, body: RequestBody | undefined, signal: AbortSignal | undefined, stop: AbortSignal): Promise<T> {
-  const noAnswer = (err: unknown) => (signal?.aborted && signal.reason?.name !== "TimeoutError" ? err : new NoAnswer());
+  // Browsers are right about there being no network at all: then it surely didn't get through. A new one is up to whoever adds it.
+  const maybe = navigator.onLine !== false && { PUT: "saved", PATCH: "saved", DELETE: "done" }[method];
+  const noAnswer = (err: unknown) => {
+    if (signal?.aborted && signal.reason?.name !== "TimeoutError") return err;
+    return new NoAnswer(maybe ? `There was no answer, so this may be ${maybe} or not. Try again once you're online.` : undefined);
+  };
   const res = await fetch(path, {
     method,
     cache: "no-store",
