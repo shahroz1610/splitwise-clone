@@ -1,10 +1,10 @@
 import { Suspense } from "react";
 import App from "@/components/App";
-import { Loading } from "@/components/ui";
+import { ShellSkeleton } from "@/components/ShellSkeleton";
 
 export default function Page({ params }: PageProps<"/groups/[groupId]">) {
   return (
-    <Suspense fallback={<Loading />}>
+    <Suspense fallback={<ShellSkeleton />}>
       {params.then(({ groupId }) => (
         <App key={groupId} groupId={groupId} />
       ))}

@@ -9,9 +9,9 @@ import { type Unit, unitToInput } from "@/lib/currency";
 import { centsToInput, formatMoney } from "@/lib/money";
 import { isVisible } from "@/lib/text";
 import type { Bill, Member, Scan } from "@/lib/types";
-import { AmountInput } from "./AmountInput";
+import { AmountInput, suffixClass } from "./AmountInput";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, Input, useLocked } from "./ui";
+import { Avatar, Button, cx, IconButton, Input, useLocked } from "./ui";
 
 interface ItemDraft {
   /** Tells it apart from the others in the list, also while it has no id. */
@@ -95,6 +95,17 @@ export function unclearBill(draft: BillDraft, { decimals }: Unit): string | unde
     .map(([what, text]) => `${what}: ${readAmount(text, decimals).error ?? `“${text.trim()}” isn't an amount.`}`)[0];
 }
 
+/** Go to what has to be corrected or filled in before a bill can be saved: first what can't be read, then what's missing on an item. */
+export function goToProblem(split: HTMLElement, { items }: Bill) {
+  const n = items.findIndex((i) => !isVisible(i.name) || !(i.amount_cents > 0) || !i.member_ids.length);
+  const row = split.querySelectorAll('[aria-label="Items"] > li')[items.length ? n : 0];
+  const [name, amount] = row?.querySelectorAll("input") ?? [];
+  const missing = !items[n] || !isVisible(items[n].name) ? name : items[n].amount_cents > 0 ? row.querySelector("fieldset button") : amount;
+  // With nothing wrong on the items, the discount is too much.
+  const problem = split.querySelector("[aria-invalid=true]") ?? missing ?? split.querySelector('[aria-label="Discount"]');
+  (problem as HTMLElement | null)?.focus();
+}
+
 /** What's on a bill, who had what, and what that comes to for each person. */
 export function BillEditor({
   people,
@@ -108,7 +119,7 @@ export function BillEditor({
   draft: BillDraft;
   /** Has to stay the same function, or every item is drawn again with each key. */
   onChange: (change: (d: BillDraft) => BillDraft) => void;
-  /** Shown next to the total. */
+  /** Shown next to the total, which stays in sight. */
   notice?: ReactNode;
   /** What's on the bill is in this. */
   unit: Unit;
@@ -127,6 +138,7 @@ export function BillEditor({
   const preview = split.ok && converted !== undefined && !(converted > 0) ? { ok: false as const, error: "Enter the exchange rate." } : split;
   const shareOf = new Map(preview.ok ? preview.shares.map((s) => [s.member_id, s.share_cents]) : []);
   const former = people.filter((p) => p.archived && items.some((i) => i.people.has(p.id)));
+  const nobodys = bill.items.reduce((a, i) => a + (i.member_ids.length || !(i.amount_cents > 0) ? 0 : i.amount_cents), 0);
 
   const change = useCallback(
     (key: string, changes: Partial<ItemDraft>) => onChange((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, ...changes } : i)) })),
@@ -166,14 +178,14 @@ export function BillEditor({
   );
 
   return (
-    <div className="space-y-3">
+    <div className="mt-3 space-y-4">
       {used.length > 1 && (
-        <div className="space-y-1 rounded-lg border border-border px-3 py-2">
-          <p className="text-xs text-muted">Tap who had all of it, then change single items below.</p>
+        <div className="space-y-1.5 rounded-control bg-subtle px-3 pt-2.5 pb-1.5">
+          <p className="text-small text-muted">Tap who had all of it, then change single items below.</p>
           <Faces label="Who had all of it" people={people} chosen={onAll} onChange={changeAll} />
         </div>
       )}
-      <ul ref={list} aria-label="Items" className={cx("divide-y divide-border rounded-lg border border-border", items.length === 0 && "hidden")}>
+      <ul ref={list} aria-label="Items" className={cx("divide-y-2 divide-rule", items.length === 0 && "hidden")}>
         {items.map((item, n) => (
           <ItemRow
             key={item.key}
@@ -190,17 +202,17 @@ export function BillEditor({
         ))}
       </ul>
       <Button ref={addButton} type="button" onClick={add} disabled={full} className="w-full">
-        <Plus size={16} /> {full ? `${MAX_ITEMS} items is the most there can be` : "Add item"}
+        <Plus size={18} aria-hidden /> {full ? `${MAX_ITEMS} items is the most there can be` : "Add item"}
       </Button>
-      {former.length > 0 && <p className="text-xs text-muted">No longer in the group: {former.map((p) => p.name).join(", ")}.</p>}
+      {former.length > 0 && <p className="text-small text-muted">No longer in the group: {former.map((p) => p.name).join(", ")}.</p>}
 
-      <div className="divide-y divide-border rounded-lg border border-border text-sm">
+      <div className="space-y-2">
         {EXTRAS.map(({ id, label }) => {
           const unclear = Number.isNaN(centsOf(draft[id], unit.decimals));
           return (
-            <div key={id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+            <div key={id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="flex-1">
-                {label} <span className="text-xs text-muted">(optional)</span>
+                {label} <span className="text-small text-muted">(optional)</span>
               </span>
               <AmountInput
                 label={label}
@@ -210,32 +222,34 @@ export function BillEditor({
                 enterKeyHint="next"
                 fmt={unit.fmt}
                 decimals={unit.decimals}
-                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{unit.currency}</span>}
+                suffix={<span className={suffixClass}>{unit.currency}</span>}
                 placeholder="0"
-                className={cx("pr-11 text-right tabular", unclear && "border-owe text-owe")}
-                wrapperClassName="w-32 shrink-0"
+                className={cx("h-11 pr-12 text-right tabular", unclear && "border-alert text-alert")}
+                wrapperClassName="w-34 shrink-0"
                 aria-invalid={unclear}
               />
             </div>
           );
         })}
-        <div className="space-y-2 px-3 py-3">
-          <p className="flex justify-between font-semibold">
-            Total <span className="tabular">{Number.isNaN(total) ? "—" : unit.fmt(total)}</span>
-          </p>
-          {notice}
-        </div>
+      </div>
+
+      {/* Above the error at the end of the form, if there is one. */}
+      <div className="sticky bottom-(--under-total) z-10 -mx-5 space-y-1 border-y-2 border-rule bg-surface px-5 py-2.5">
+        <p className="flex items-baseline justify-between font-semibold">
+          Total <span className="text-section font-semibold tabular">{Number.isNaN(total) ? "—" : unit.fmt(total)}</span>
+        </p>
+        {notice || (nobodys > 0 && <p className="text-small font-medium text-alert">{unit.fmt(nobodys)} has nobody on it yet.</p>)}
       </div>
 
       {preview.ok ? (
         <div>
-          <p className="mb-1.5 text-[13px] font-medium text-muted">What each person owes</p>
-          <ul aria-label="What each person owes" className="space-y-1.5 text-sm">
+          <p className="mb-2 text-sm font-semibold">What each person owes</p>
+          <ul aria-label="What each person owes" className="space-y-2">
             {people
               .filter((p) => shareOf.has(p.id))
               .map((p) => (
-                <li key={p.id} className="flex items-center gap-2.5">
-                  <Avatar member={p} size={22} />
+                <li key={p.id} className="flex items-center gap-3">
+                  <Avatar member={p} size={28} />
                   <span className="min-w-0 flex-1 break-words">{personName(p)}</span>
                   <span className="tabular">{formatMoney(shareOf.get(p.id)!, own)}</span>
                 </li>
@@ -243,7 +257,7 @@ export function BillEditor({
           </ul>
         </div>
       ) : (
-        <p className="text-xs text-muted">To see what each person owes: {preview.error}</p>
+        <p className="text-small text-muted">To see what each person owes: {preview.error}</p>
       )}
     </div>
   );
@@ -256,10 +270,13 @@ function onEnter(e: KeyboardEvent, next: () => void) {
   next();
 }
 
-/** Go to the next field of the form, past any buttons. */
+/** Go to the next field of the form that can be seen, past any buttons. */
 function focusNext(field: HTMLInputElement) {
   const fields = [...field.form!.elements].filter((el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
-  fields[fields.indexOf(field) + 1]?.focus();
+  fields
+    .slice(fields.indexOf(field) + 1)
+    .find((el) => el.getClientRects().length > 0)
+    ?.focus();
 }
 
 /** One item. With many of them and many people there's a lot to draw, so it only happens for the ones that change. */
@@ -284,10 +301,9 @@ const ItemRow = memo(function ItemRow({
   add: () => void;
   remove: (key: string, index: number) => void;
 }) {
-  const locked = useLocked();
   const unclear = Number.isNaN(centsOf(item.amount, unit.decimals));
   return (
-    <li className="space-y-2 px-3 py-3">
+    <li className="space-y-2 py-4 last:pb-1">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={item.name}
@@ -308,19 +324,13 @@ const ItemRow = memo(function ItemRow({
           fmt={unit.fmt}
           decimals={unit.decimals}
           placeholder="0.00"
-          className={cx("text-right tabular", unclear && "border-owe text-owe")}
+          className={cx("text-right tabular", unclear && "border-alert text-alert")}
           wrapperClassName="w-24 shrink-0"
           aria-invalid={unclear}
         />
-        <button
-          type="button"
-          disabled={locked}
-          onClick={() => remove(item.key, index)}
-          aria-label={`Remove ${itemLabel(item.name, index)}`}
-          className="-mr-2 flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-danger md:h-10"
-        >
-          <Trash2 size={16} />
-        </button>
+        <IconButton label={`Remove ${itemLabel(item.name, index)}`} onClick={() => remove(item.key, index)} className="-mx-1.5">
+          <Trash2 size={18} />
+        </IconButton>
       </div>
       <Faces label={`Who had ${itemLabel(item.name, index)}`} people={people} chosen={item.people} onChange={(chosen) => change(item.key, { people: chosen })} />
     </li>
@@ -341,9 +351,9 @@ function Faces({ label, people, chosen, onChange }: { label: string; people: Mem
     <fieldset className="-mx-1 flex min-w-0 flex-wrap gap-y-1">
       <legend className="sr-only">{label}</legend>
       {active.length > 1 && (
-        <Face name="Everyone" label="Everyone" on={all} onClick={() => toggle(active, !all)}>
-          <span className={cx("flex h-8 w-8 items-center justify-center rounded-full border", all ? "border-fg bg-fg text-bg" : "border-border text-muted")}>
-            <Users size={15} aria-hidden />
+        <Face name="Everyone" label="Everyone" on={all} onClick={() => toggle(active, !all)} className="w-14">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full border border-field bg-surface">
+            <Users size={16} aria-hidden />
           </span>
         </Face>
       )}
@@ -351,14 +361,7 @@ function Faces({ label, people, chosen, onChange }: { label: string; people: Mem
         const on = chosen.has(p.id);
         return (
           <Face key={p.id} name={p.name} label={personName(p)} on={on} onClick={() => toggle([p.id], !on)}>
-            <span className={cx("flex rounded-full transition-opacity", !on && "opacity-40")}>
-              <Avatar member={p} size={32} />
-            </span>
-            {on && (
-              <span className="absolute -right-1 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-surface bg-fg text-bg">
-                <Check size={9} strokeWidth={4} aria-hidden />
-              </span>
-            )}
+            <Avatar member={p} />
           </Face>
         );
       })}
@@ -366,7 +369,21 @@ function Faces({ label, people, chosen, onChange }: { label: string; people: Mem
   );
 }
 
-function Face({ name, label, on, onClick, children }: { name: string; label: string; on: boolean; onClick: () => void; children: ReactNode }) {
+function Face({
+  name,
+  label,
+  on,
+  onClick,
+  className = "w-12",
+  children,
+}: {
+  name: string;
+  label: string;
+  on: boolean;
+  onClick: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
   const locked = useLocked();
   return (
     <button
@@ -376,10 +393,21 @@ function Face({ name, label, on, onClick, children }: { name: string; label: str
       aria-pressed={on}
       aria-label={label}
       title={label}
-      className="flex w-12 touch-manipulation flex-col items-center gap-1 rounded-lg py-1 hover:bg-subtle focus-visible:outline-2 focus-visible:outline-fg"
+      className={cx("flex touch-manipulation flex-col items-center gap-1.5 rounded-control py-1 hover:bg-fg/5", className)}
     >
-      <span className="relative flex">{children}</span>
-      <span className={cx("max-w-full truncate text-[11px] tracking-tight leading-4", on ? "font-medium" : "text-muted")}>{name}</span>
+      <span className="relative flex">
+        {children}
+        {/* An empty one says that they can be added. */}
+        <span
+          className={cx(
+            "absolute -right-1.5 -bottom-1 flex h-4.5 w-4.5 items-center justify-center rounded-full border",
+            on ? "border-accent bg-accent text-accent-fg" : "border-field bg-surface",
+          )}
+        >
+          {on && <Check size={12} strokeWidth={3.5} aria-hidden />}
+        </span>
+      </span>
+      <span className={cx("max-w-full truncate text-xs tracking-tight", on ? "font-semibold" : "text-muted")}>{name}</span>
     </button>
   );
 }

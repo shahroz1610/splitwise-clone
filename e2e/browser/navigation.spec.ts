@@ -1,4 +1,4 @@
-import { expect, expectTab, openTab, signInAs, stat, test } from "../support/browser";
+import { expect, expectBalance, expectTab, groupLink, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 test("Back and Forward move between tabs", async ({ page }) => {
@@ -8,11 +8,11 @@ test("Back and Forward move between tabs", async ({ page }) => {
   await page.goto(`/groups/${group.id}`);
   await expectTab(page, "Expenses");
   await openTab(page, "Balances");
-  await openTab(page, "People");
-  await page.getByRole("button", { name: "invite link in Settings" }).click();
-  await expectTab(page, "Settings");
+  await page.getByRole("button", { name: /^Invite with a link/ }).click();
+  await expectTab(page, "Group");
+  await openTab(page, "Settings");
 
-  for (const tab of ["People", "Balances", "Expenses"]) {
+  for (const tab of ["Group", "Balances", "Expenses"]) {
     await page.goBack();
     await expectTab(page, tab);
   }
@@ -31,22 +31,22 @@ test("Back from the group list returns to the group and its tab", async ({ page 
   await signInAs(page, anna);
   await page.goto("/");
   const list = page.getByRole("heading", { name: "Your groups" });
-  await page.getByRole("link", { name: /Flat/ }).click();
+  await groupLink(page, "Flat").click();
   await expect(page.getByRole("heading", { name: "Flat" })).toBeVisible();
-  await openTab(page, "People");
+  await openTab(page, "Balances");
   await page.getByRole("link", { name: "Back to your groups" }).click();
   await expect(list).toBeVisible();
 
   await page.goBack();
-  await expect(page).toHaveURL(`/groups/${flat.id}#people`);
+  await expect(page).toHaveURL(`/groups/${flat.id}#balances`);
   await expect(page.getByRole("heading", { name: "Flat" })).toBeVisible();
   await expect(list).toBeHidden();
-  await expectTab(page, "People");
+  await expectTab(page, "Balances");
 
   await page.goForward();
   await expect(page).toHaveURL("/");
   await expect(list).toBeVisible();
-  await page.getByRole("link", { name: /Trip/ }).click();
+  await groupLink(page, "Trip").click();
   await expect(page).toHaveURL(`/groups/${trip.id}`);
   await expect(page.getByRole("heading", { name: "Trip" })).toBeVisible();
 });
@@ -56,10 +56,10 @@ test("the group list shows new balances after coming back", async ({ page }) => 
   const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
   await signInAs(page, anna);
   await page.goto("/");
-  const row = page.getByRole("link", { name: /Flat/ });
+  const row = groupLink(page, "Flat");
   await expect(row).toContainText("Settled up");
   await row.click();
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expectBalance(page, "You're settled up");
   await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], cents: 750 });
   await page.getByRole("link", { name: "Back to your groups" }).click();
   await expect(row).toContainText("you are owed€7.50");

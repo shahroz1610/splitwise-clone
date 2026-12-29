@@ -1,11 +1,12 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { countWaiting, dropAllWaiting, dropCopies } from "@/lib/kept";
 import { dropOldDrafts } from "@/lib/payment-draft";
 import { NoAnswer } from "@/lib/request";
 import { InstallPrompt } from "./Pwa";
-import { Button, Card, cx, ErrorText, Field, Input } from "./ui";
+import { Button, buttonClass, Card, cx, ErrorText, Field, Input, Locked, Notice, Segmented } from "./ui";
 
 /** Sign-in for whichever page is open. That page (an invite, say) loads again once signed in. */
 export function AuthScreen({ subtitle }: { subtitle?: string }) {
@@ -31,8 +32,8 @@ function StillWaiting() {
   if (!count) return null;
   const what = count === 1 ? "An expense that was added offline is" : `${count} expenses that were added offline are`;
   return (
-    <Card className="mt-4 flex items-start gap-3 p-4 text-sm">
-      <p className="flex-1 text-muted">
+    <Card className="mt-4 flex items-start gap-3 p-4">
+      <p className="min-w-0 flex-1 text-muted">
         {what} still on this device. {count === 1 ? "It's" : "They're"} sent when the account that added {count === 1 ? "it" : "them"} signs in again.
       </p>
       <Button
@@ -44,33 +45,37 @@ function StillWaiting() {
           setCount((await countWaiting()) ?? count);
         }}
       >
-        Delete
+        <Trash2 size={16} aria-hidden /> Delete
       </Button>
     </Card>
   );
 }
 
-/** Centered column with the app name on top, for screens outside a group. */
+/** The app's name with what the page is about below it, for all screens outside a group. */
 export function BrandPage({ subtitle = "Shared expenses for your groups", children }: { subtitle?: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-lg font-semibold text-accent-fg">S</div>
-          <h1 className="text-xl font-semibold tracking-tight">Splitwisely</h1>
-          <p className="text-sm text-muted">{subtitle}</p>
-        </div>
-        {children}
-        <InstallPrompt className="mt-4" />
+    // From the top rather than in the middle, so that the name stays in its place when what's below it changes.
+    <main className="mx-auto min-h-dvh w-full max-w-[27rem] px-4 pt-[max(2rem,10dvh,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+      <div className="mb-5">
+        <h1 className="flex items-center gap-3 text-title">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-accent text-xl text-accent-fg" aria-hidden>
+            S
+          </span>
+          Splitwisely
+        </h1>
+        <p className="mt-3 text-muted">{subtitle}</p>
       </div>
-    </div>
+      {children}
+      <InstallPrompt className="mt-4" />
+    </main>
   );
 }
 
+/** A page that only has something to say, like that something wasn't found. */
 export function CenteredCard({ children }: { children: React.ReactNode }) {
   return (
     <BrandPage>
-      <Card className="p-6 text-center">{children}</Card>
+      <Card className="p-5">{children}</Card>
     </BrandPage>
   );
 }
@@ -189,6 +194,7 @@ function SignIn() {
     }
   }
 
+  const isStart = mode === "signin" || mode === "signup";
   const submitLabel =
     mode === "signin" ? "Sign in" : mode === "signup" ? "Create account" : mode === "confirm" ? "Verify code" : mode === "forgot" ? "Send code" : "Update password";
   const disabled =
@@ -199,125 +205,117 @@ function SignIn() {
     (mode === "forgot" && !email) ||
     (mode === "reset" && (code.length !== 6 || password.length < 8 || password !== confirm));
 
-  return (
-    <Card className="space-y-4 p-6">
-      {(mode === "signin" || mode === "signup") && (
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-subtle p-1 text-sm">
-          <ModeButton active={mode === "signin"} onClick={() => go("signin")} disabled={busy}>
-            Sign in
-          </ModeButton>
-          <ModeButton active={mode === "signup"} onClick={() => go("signup")} disabled={busy}>
-            Create account
-          </ModeButton>
-        </div>
-      )}
-
-      <form onSubmit={onSubmit} className="space-y-4">
-        {mode === "confirm" && (
-          <p className="text-sm text-muted">
-            Enter the 6-digit code sent to <span className="font-medium text-fg">{email}</span>.
-          </p>
-        )}
-        {mode === "forgot" && <p className="text-sm text-muted">We&apos;ll email a 6-digit code you can use to choose a new password.</p>}
-        {mode === "reset" && (
-          <p className="text-sm text-muted">
-            Enter the code sent to <span className="font-medium text-fg">{email}</span>, then choose a new password.
-          </p>
-        )}
-
-        {(mode === "signin" || mode === "signup" || mode === "forgot") && (
-          <Field label="Email">
-            <Input type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} readOnly={busy} required />
-          </Field>
-        )}
-        {(mode === "signin" || mode === "signup") && (
-          <Field label="Password" hint={mode === "signup" ? "At least 8 characters." : undefined}>
-            <Input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </Field>
-        )}
-        {mode === "signup" && (
-          <Field label="Confirm password">
-            <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-          </Field>
-        )}
-        {(mode === "confirm" || mode === "reset") && (
-          <Field label="Confirmation code">
-            <Input
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              className="text-center tracking-[0.4em]"
-              placeholder="000000"
-              required
-            />
-          </Field>
-        )}
-        {mode === "reset" && (
-          <>
-            <Field label="New password" hint="At least 8 characters.">
-              <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-            </Field>
-            <Field label="Confirm new password">
-              <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-            </Field>
-          </>
-        )}
-
-        {info && <p className="text-sm text-muted">{info}</p>}
-        <ErrorText>{(mode === "signup" || mode === "reset") && confirm.length > 0 && password !== confirm ? "Those passwords don't match." : error}</ErrorText>
-        <Button type="submit" variant="primary" className="w-full" disabled={disabled}>
-          {busy ? "Please wait…" : submitLabel}
-        </Button>
-      </form>
-
-      {mode === "signin" && (
-        <button type="button" onClick={() => go("forgot")} disabled={busy} className="w-full text-center text-sm text-muted hover:text-fg disabled:opacity-50">
-          Forgot password?
-        </button>
-      )}
-      {(mode === "confirm" || mode === "reset") && (
-        <button type="button" onClick={resend} disabled={busy} className="w-full text-center text-sm text-muted hover:text-fg disabled:opacity-50">
-          Resend code
-        </button>
-      )}
-      {mode !== "signin" && mode !== "signup" && (
-        <button type="button" onClick={() => go("signin")} disabled={busy} className="w-full text-center text-sm text-muted hover:text-fg disabled:opacity-50">
-          Back to sign in
-        </button>
-      )}
-
-      {(mode === "signin" || mode === "signup") && (
-        <>
-          <div className="flex items-center gap-3 text-xs text-muted">
-            <span className="h-px flex-1 bg-border" />
-            or
-            <span className="h-px flex-1 bg-border" />
-          </div>
-          <a
-            href={`/auth/login?next=${encodeURIComponent(next)}`}
-            className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border bg-surface text-sm font-medium hover:bg-subtle"
-          >
-            <GoogleIcon />
-            Continue with Google
-          </a>
-        </>
-      )}
-    </Card>
+  const link = (label: string, onClick: () => void) => (
+    <Button variant="ghost" className="w-full" onClick={onClick}>
+      {label}
+    </Button>
   );
-}
 
-function ModeButton({ active, onClick, disabled, children }: { active: boolean; onClick: () => void; disabled: boolean; children: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={cx("rounded-md px-3 py-1.5 font-medium", active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg")}
-    >
-      {children}
-    </button>
+    <Card className="p-5">
+      <Locked value={busy}>
+        <div className="space-y-4">
+          {/* It was there before anything else on this page. */}
+          {error === urlError && <ErrorText>{error}</ErrorText>}
+          {isStart && (
+            <>
+              <a href={`/auth/login?next=${encodeURIComponent(next)}`} className={cx(buttonClass(), "min-h-13 w-full gap-2.5")}>
+                <GoogleIcon />
+                Continue with Google
+              </a>
+              <div className="flex items-center gap-3 text-small text-muted">
+                <span className="h-0.5 flex-1 bg-rule" />
+                or with your email
+                <span className="h-0.5 flex-1 bg-rule" />
+              </div>
+              <Segmented
+                options={[
+                  { id: "signin", label: "Sign in" },
+                  { id: "signup", label: "Create account" },
+                ]}
+                value={mode}
+                onChange={(m) => m !== mode && go(m as AuthMode)}
+                className="flex"
+              />
+            </>
+          )}
+
+          <form onSubmit={onSubmit} className="space-y-4">
+            {mode === "confirm" && (
+              <p className="text-muted">
+                Enter the 6-digit code sent to <span className="font-semibold break-words text-fg">{email}</span>.
+              </p>
+            )}
+            {mode === "forgot" && <p className="text-muted">We&apos;ll email a 6-digit code you can use to choose a new password.</p>}
+            {mode === "reset" && (
+              <p className="text-muted">
+                Enter the code sent to <span className="font-semibold break-words text-fg">{email}</span>, then choose a new password.
+              </p>
+            )}
+
+            {(mode === "signin" || mode === "signup" || mode === "forgot") && (
+              <Field label="Email">
+                <Input type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </Field>
+            )}
+            {(mode === "signin" || mode === "signup") && (
+              <Field label="Password" hint={mode === "signup" ? "At least 8 characters." : undefined}>
+                <Input
+                  type="password"
+                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </Field>
+            )}
+            {mode === "signup" && (
+              <Field label="Confirm password">
+                <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+              </Field>
+            )}
+            {(mode === "confirm" || mode === "reset") && (
+              <Field label="Confirmation code">
+                <Input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="text-center tracking-[0.4em]"
+                  placeholder="000000"
+                  required
+                />
+              </Field>
+            )}
+            {mode === "reset" && (
+              <>
+                <Field label="New password" hint="At least 8 characters.">
+                  <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                </Field>
+                <Field label="Confirm new password">
+                  <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+                </Field>
+              </>
+            )}
+
+            {info && <Notice role="status">{info}</Notice>}
+            <ErrorText>
+              {(mode === "signup" || mode === "reset") && confirm.length > 0 && password !== confirm ? "Those passwords don't match." : error !== urlError && error}
+            </ErrorText>
+            <Button type="submit" variant="primary" size="lg" className="w-full" disabled={disabled}>
+              {busy ? "Please wait…" : submitLabel}
+            </Button>
+          </form>
+
+          <div className="-mb-2">
+            {mode === "signin" && link("Forgot password?", () => go("forgot"))}
+            {(mode === "confirm" || mode === "reset") && link("Resend code", resend)}
+            {!isStart && link("Back to sign in", () => go("signin"))}
+          </div>
+        </div>
+      </Locked>
+    </Card>
   );
 }
 

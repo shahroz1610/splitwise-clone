@@ -1,149 +1,132 @@
 "use client";
 
-import { ArrowRight, PartyPopper, Sparkles } from "lucide-react";
-import { useState } from "react";
-import { pairwiseDebts } from "@/lib/balances";
+import { type ReactNode, useState } from "react";
+import { type Debt, pairwiseDebts, simplifyDebts } from "@/lib/balances";
 import { useGroup } from "../store";
-import { Avatar, Button, Card, cx, Empty, Toggle } from "../ui";
+import { Avatar, Button, Card, CardRule, cx, ErrorText, Money, SectionTitle, Toggle } from "../ui";
+import { PeopleTab } from "./PeopleTab";
 
 export function BalancesTab() {
-  const { state, members, stats, debts, fmt, member, meId, api, tryApi, setDialog } = useBalances();
-  const [busy, setBusy] = useState(false);
+  const { debts, meId } = useGroup();
+  const sorted = viewersFirst(debts, meId);
+  return (
+    <div className="grid gap-6 pt-2 @4xl:grid-cols-[minmax(0,1fr)_24rem] @4xl:grid-rows-[auto_1fr]">
+      <section className="min-w-0">
+        <SectionTitle className="mb-2.5">Who owes whom</SectionTitle>
+        <Card>
+          {sorted.length === 0 ? (
+            <p className="p-4 text-muted">Everyone is settled up</p>
+          ) : (
+            <ul>
+              {sorted.map((d, i) => (
+                <li key={`${d.from}-${d.to}`}>
+                  {i > 0 && <CardRule />}
+                  <DebtRow debt={d} canRemind className="px-4 py-3" />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </section>
+
+      <div className="min-w-0 @4xl:row-span-2">
+        <PeopleTab />
+      </div>
+
+      <SimplifyDebts />
+    </div>
+  );
+}
+
+/** What the person looking owes or is owed comes before what's between others. */
+export function viewersFirst(debts: Debt[], meId: string | null) {
+  const isMine = (d: Debt) => d.from === meId || d.to === meId;
+  return [...debts].sort((a, b) => Number(isMine(b)) - Number(isMine(a)));
+}
+
+/** Who owes whom how much, and what to do about it. */
+export function DebtRow({ debt: d, canRemind = false, className }: { debt: Debt; canRemind?: boolean; className?: string }) {
+  const { state, meId, member, api, say, setDialog } = useGroup();
   const [reminding, setReminding] = useState(false);
-  const [reminder, setReminder] = useState<{ text: string; failed?: boolean } | null>(null);
-  const simplify = state.settings.simplify_debts;
-  const unsimplifiedCount = pairwiseDebts(state.expenses, state.payments).length;
-  const maxAbs = Math.max(1, ...members.map((m) => Math.abs(stats.get(m.id)?.net ?? 0)));
+  const [error, setError] = useState<string | null>(null);
+  const [from, to] = [member(d.from), member(d.to)];
 
-  async function toggleSimplify(v: boolean) {
-    setBusy(true);
-    await tryApi("PATCH", "/settings", { simplify_debts: v });
-    setBusy(false);
-  }
-
-  async function remind(id: string) {
+  async function remind() {
     setReminding(true);
-    setReminder(null);
+    setError(null);
     try {
-      await api("POST", "/reminders", { member_id: id });
-      setReminder({ text: `Reminded ${member(id)?.name}.` });
+      await api("POST", "/reminders", { member_id: d.from });
+      say(`Reminded ${from?.name}.`);
     } catch (err) {
-      setReminder({ text: err instanceof Error ? err.message : "Could not send the reminder.", failed: true });
+      setError(err instanceof Error ? err.message : "Could not send the reminder.");
     } finally {
       setReminding(false);
     }
   }
 
-  const sortedDebts = meId ? [...debts].sort((a, b) => Number(b.from === meId || b.to === meId) - Number(a.from === meId || a.to === meId)) : debts;
-
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
-      <div className="space-y-5">
-        <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start">
-          <span className="rounded-lg bg-subtle p-2 text-fg">
-            <Sparkles size={18} />
-          </span>
-          <div className="flex-1">
-            <p className="text-sm font-medium">Simplify debts</p>
-            <p className="text-xs text-muted">
-              Combines debts so everyone settles with the fewest payments. Nobody ends up paying more in total.
-              {simplify && unsimplifiedCount > debts.length && (
-                <>
-                  {" "}
-                  Currently saving {unsimplifiedCount - debts.length} payment{unsimplifiedCount - debts.length === 1 ? "" : "s"}.
-                </>
-              )}
+    <div className={className}>
+      {/* Without room for the buttons next to the longest word of a name they go below, together. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className={cx("flex flex-[1_1_10rem] items-center gap-3", canRemind ? "min-w-min" : "min-w-0")}>
+          <Avatar member={d.from === meId ? to : from} size={36} />
+          {/* The rest of the row, for a name that's longer than that in one word. */}
+          <div className={cx("min-w-0", canRemind && "max-w-[calc(100cqw-5rem)]")}>
+            <p className="break-words">
+              <Name>{d.from === meId ? "You" : from?.name}</Name> {d.from === meId ? "owe" : "owes"} <Name>{d.to === meId ? "you" : to?.name}</Name>
+            </p>
+            <p className="text-lg leading-snug font-semibold">
+              <Money cents={d.amount} className={d.to === meId ? "text-owed" : d.from === meId ? "text-owe" : undefined} />
             </p>
           </div>
-          <div className={cx(busy && "opacity-50")}>
-            <Toggle checked={simplify} onChange={toggleSimplify} label="Simplify debts" />
-          </div>
-        </Card>
-
-        <section>
-          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Who owes whom</h3>
-          <Card className="divide-y divide-border">
-            {sortedDebts.length === 0 ? (
-              <Empty icon={<PartyPopper size={22} />} title="Everyone is settled up" />
-            ) : (
-              sortedDebts.map((d) => {
-                const mine = d.from === meId || d.to === meId;
-                return (
-                  <div key={`${d.from}-${d.to}`} className={cx("flex items-center gap-3 px-4 py-3", meId && !mine && "opacity-60")}>
-                    <Avatar member={member(d.from)} size={36} />
-                    <div className="min-w-0 flex-1 text-sm">
-                      <p className="truncate">
-                        <span className="font-medium">{d.from === meId ? "You" : member(d.from)?.name}</span>
-                        <span className="text-muted"> {d.from === meId ? "owe" : "owes"} </span>
-                        <span className="font-medium">{d.to === meId ? "you" : member(d.to)?.name}</span>
-                      </p>
-                      <p className="text-base font-semibold text-owe tabular">{fmt(d.amount)}</p>
-                    </div>
-                    <ArrowRight size={16} className="hidden shrink-0 text-muted sm:block" />
-                    <span className="hidden sm:inline-flex">
-                      <Avatar member={member(d.to)} size={36} />
-                    </span>
-                    {state.viewer.push && d.to === meId && member(d.from)?.linked && (
-                      <Button size="sm" className="shrink-0" variant="ghost" onClick={() => remind(d.from)} disabled={reminding}>
-                        Remind
-                      </Button>
-                    )}
-                    <Button size="sm" className="shrink-0" onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}>
-                      Settle
-                    </Button>
-                  </div>
-                );
-              })
-            )}
-          </Card>
-          {reminder && (
-            <p role="status" className={cx("mt-2 text-sm", reminder.failed ? "text-owe" : "text-owed")}>
-              {reminder.text}
-            </p>
+        </div>
+        <div className="ml-auto flex gap-2">
+          {canRemind && state!.viewer.push && d.to === meId && from?.linked && (
+            <Button size="sm" variant="ghost" className="max-lg:min-h-11" onClick={remind} disabled={reminding}>
+              Remind
+            </Button>
           )}
-        </section>
+          <Button size="sm" className="max-lg:min-h-11" onClick={() => setDialog({ kind: "settle", prefill: { from: d.from, to: d.to, amount: d.amount } })}>
+            Settle
+          </Button>
+        </div>
       </div>
-
-      <section>
-        <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Total balances</h3>
-        <Card className="divide-y divide-border">
-          {members.map((m) => {
-            const net = stats.get(m.id)?.net ?? 0;
-            return (
-              <div key={m.id} className="px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <Avatar member={m} size={32} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">
-                      {m.name}
-                      {m.id === meId && <span className="text-muted"> (you)</span>}
-                    </p>
-                    <p className={cx("text-sm font-medium tabular", net > 0 ? "text-owed" : net < 0 ? "text-owe" : "text-muted")}>
-                      {net === 0 ? "Settled up" : `${net > 0 ? "Gets back" : "Owes"} ${fmt(Math.abs(net))}`}
-                    </p>
-                  </div>
-                </div>
-                <div className="relative mt-2 h-1.5 rounded-full bg-subtle">
-                  <div className="absolute top-0 left-1/2 h-full w-px bg-border" />
-                  {net !== 0 && (
-                    <div
-                      className={cx("absolute top-0 h-full rounded-full", net > 0 ? "left-1/2 bg-owed" : "right-1/2 bg-owe")}
-                      style={{ width: `${(Math.abs(net) / maxAbs) * 50}%` }}
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </Card>
-      </section>
+      {error && (
+        <div className="mt-2">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
     </div>
   );
 }
 
-function useBalances() {
-  const g = useGroup();
-  // Show active people plus archived people who still have a non-zero balance (shouldn't happen, but be safe).
-  const members = g.state!.members.filter((m) => !m.archived || (g.stats.get(m.id)?.net ?? 0) !== 0);
-  return { ...g, state: g.state!, members };
+const Name = ({ children }: { children: ReactNode }) => <span className="font-semibold">{children}</span>;
+
+function SimplifyDebts() {
+  const { state, stats, tryApi } = useGroup();
+  const [busy, setBusy] = useState(false);
+  const on = state!.settings.simplify_debts;
+  const saves = pairwiseDebts(state!.expenses, state!.payments).length - simplifyDebts(new Map([...stats].map(([id, s]) => [id, s.net]))).length;
+
+  async function toggle(v: boolean) {
+    if (busy) return;
+    setBusy(true);
+    await tryApi("PATCH", "/settings", { simplify_debts: v });
+    setBusy(false);
+  }
+
+  return (
+    <Card className="flex min-w-0 items-center gap-4 self-start px-4 py-3.5">
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">Simplify debts</p>
+        <p className="text-small text-muted">
+          Combines debts so there are fewer payments. Nobody pays more in total.
+          {saves > 0 && ` ${on ? "Saves" : "Would save"} ${saves} payment${saves === 1 ? "" : "s"} now.`}
+        </p>
+      </div>
+      <div className={cx(busy && "opacity-50")}>
+        <Toggle checked={on} onChange={toggle} label="Simplify debts" />
+      </div>
+    </Card>
+  );
 }

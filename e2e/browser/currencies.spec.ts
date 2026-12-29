@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
+import { expect, expectPaid, holdNext, INTERCEPT, openMore, openSplit, openTab, signInAs, test, twoFrames } from "../support/browser";
 import { setRate, timesAsked } from "../support/fake-rates";
 import { expense, itemized, newGroup, newUser, paidIn } from "../support/fixtures";
 import { photoOf, receipt } from "../support/receipts";
@@ -31,6 +31,7 @@ async function inBaht(page: Page, groupId: string, day: string, amount = "1000.5
   await field(form, "Date").fill(day);
   await field(form, "Amount (INR)").fill(amount);
   await choice(form, "Currency").selectOption("THB");
+  await openSplit(form);
   return form;
 }
 const rate = (form: Locator) => field(form, "1 THB in INR");
@@ -259,7 +260,7 @@ test.describe("split", () => {
     expect(await shares()).toEqual({ [Anna]: expect.any(Number), [Ben]: expect.any(Number), [Cleo]: 90_872 });
 
     await openDetails(page, /Dinner/);
-    await expect(dialog(page).getByText(text("Ben paid ₹1,817.41 THB 666.67"))).toBeVisible();
+    await expectPaid(dialog(page), "Ben ₹1,817.41 THB 666.67");
     await expect(dialog(page).getByText(text("THB 333.34"))).toBeVisible();
     const before = await saved();
     await button(dialog(page), "Edit").click();
@@ -368,7 +369,7 @@ test("what was paid always has all its decimals, also where browsers leave them 
   const { link } = await anna.must("POST", group.path(`/expenses/${id}/link`), {});
   await page.goto(`/pick#${link.token}`);
   await expect(page.getByRole("listitem").filter({ hasText: "Lángos" })).toContainText(text("HUF 12.50"));
-  await expect(page.getByText(text("HUF 12.50 · ₹3.13 in the group"))).toBeVisible();
+  await expect(page.getByText(text("HUF 12.50 in total, ₹3.13 in the group"))).toBeVisible();
 
   await inBaht(page, group.id, day, "1.25");
   await choice(form, "Currency").selectOption("IQD");
@@ -385,7 +386,7 @@ test("what was paid always has all its decimals, also where browsers leave them 
   await field(form, "Ben exact").fill("0.250");
   await save(form);
   await openDetails(page, /Tea/);
-  await expect(dialog(page).getByText(text("Ben paid ₹0.02 IQD 0.250"))).toBeVisible();
+  await expectPaid(dialog(page), "Ben ₹0.02 IQD 0.250");
 });
 
 test("a rate that arrives while someone types their own doesn't get into it", async ({ page }) => {
@@ -445,6 +446,7 @@ test("what repeats has to be in the group's currency", async ({ page }) => {
   const day = "2026-02-15";
   const { group } = await trip(page);
   const form = await inBaht(page, group.id, day);
+  await openMore(form);
   await choice(form, "Repeat").selectOption("monthly");
   const why = form.getByText("An expense that repeats has to be in INR: nobody can know the exchange rates of the ones to come.");
   await expect(why).toBeVisible();
@@ -568,6 +570,7 @@ test.describe("scan a receipt from abroad", () => {
 
   test("with items in the group's currency there already, they can only be replaced, not mixed", async ({ page }) => {
     const { form } = await scanned(page, THAI, async (form) => {
+      await openSplit(form);
       await button(form, "By item").click();
       await field(form, "Item 1 name").fill("Visa");
       await field(form, "Item 1 amount").fill("2000");
@@ -599,8 +602,8 @@ test("someone with a link sees the prices on the bill, and what they'd owe in th
   const { id } = await anna.must("POST", group.path("/expenses"), paidIn("THB", "2.7261", itemized({ paidBy: Anna, items, tip: 3000 })));
   const { link } = await anna.must("POST", group.path(`/expenses/${id}/link`), {});
   await page.goto(`/pick#${link.token}`);
-  await expect(page.getByText(text("THB 330.00 · ₹899.61 in the group"))).toBeVisible();
-  await page.getByRole("button", { name: "Ben" }).click();
+  await expect(page.getByText(text("THB 330.00 in total, ₹899.61 in the group"))).toBeVisible();
+  await page.getByRole("button", { name: "Ben", exact: true }).click();
   await page.getByRole("checkbox", { name: /Beer/ }).check({ force: true });
   await expect(page.getByRole("listitem").filter({ hasText: "Beer" })).toContainText(text("THB 120.00"));
   await expect(page.getByText("You'd owe ₹359.84")).toBeVisible();

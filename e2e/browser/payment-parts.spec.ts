@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, stat, test, twoFrames } from "../support/browser";
+import { deletePayment, editPayment, expect, expectBalance, holdNext, INTERCEPT, openParts, openTab, settleUp, signInAs, test, twoFrames } from "../support/browser";
 import { expense, type Group, newGroup, newUser, payment } from "../support/fixtures";
 
 test.use(INTERCEPT);
@@ -21,14 +21,30 @@ const tick = (page: Page, name: RegExp) => page.getByRole("dialog").getByRole("c
 const choices = (page: Page) => page.getByRole("group", { name: /Which expenses is it for/ }).getByRole("listitem");
 /** Tap one, which ticks it or takes the tick off. */
 async function tap(page: Page, name: RegExp, checked: boolean) {
+  await openParts(page.getByRole("dialog"));
   await choices(page).filter({ hasText: name }).click();
   await expect(tick(page, name)).toBeChecked({ checked });
 }
 /** What the form says if someone else changed what's owed, or recorded the same payment. */
 const changed = (page: Page) => form(page).getByRole("status").filter({ hasText: "The amount is still" });
 const recorded = (page: Page) => form(page).getByRole("status").filter({ hasText: "was recorded after you opened this" });
-const row = (page: Page, name: RegExp) => page.getByRole("main").getByRole("button", { name });
+/** From Balances, with what it can be for in sight. */
+async function settle(page: Page) {
+  await openTab(page, "Balances");
+  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await openParts(form(page));
+}
+/** A payment that isn't one of the debts that are listed. */
+const another = (page: Page) => settleUp(page, /^(Another payment|Record a payment)$/);
+/** An expense in the list. Payments that are for it say its name too. */
+const row = (page: Page, name: RegExp) =>
+  page
+    .getByRole("main")
+    .getByRole("button", { name })
+    .filter({ hasNotText: /You paid (Ben|Cleo)/ });
 const paidBack = (page: Page) => page.getByRole("region", { name: "Paying it back" });
+/** The offer to fill in what's owed. */
+const use = (page: Page) => form(page).getByRole("button", { name: /Use this amount$/ });
 const close = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
 const refresh = async (page: Page) => {
   const answer = page.waitForResponse("**/state");
@@ -47,8 +63,7 @@ test("from the form of a payment: tick what it's for, oldest first, and see it o
   await owed("Taxi", 900, "2026-05-02");
   await owed("Dinner", 2500, "2026-05-01");
   await page.goto(`/groups/${group.id}`);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await expect(amount(page)).toHaveValue("34.00");
   await expect(choices(page)).toHaveText([/Taxi.*May 2, 2026.*€9\.00/, /Dinner.*May 1, 2026.*€25\.00/]);
   // All of it's really owed, so there's nothing to add.
@@ -77,7 +92,7 @@ test("from the form of a payment: tick what it's for, oldest first, and see it o
   await expect(form(page)).toBeHidden();
   expect(await saved(group)).toEqual([[3000, { Dinner: 2500, Taxi: 500 }]]);
 
-  await expect(stat(page, "You owe")).toHaveText("€4.00");
+  await expectBalance(page, "You owe", "€4.00");
   await openTab(page, "Expenses");
   await expect(page.getByText("For Dinner and Taxi")).toBeVisible();
   await expect(row(page, /Dinner/)).toContainText("Marked as paid back");
@@ -97,8 +112,7 @@ test("clearing the amount lets the next tick fill it in again", async ({ page })
   const { group, owed } = await flat(page);
   await owed("Taxi", 900, "2026-05-02");
   await page.goto(`/groups/${group.id}`);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await amount(page).fill("");
   await expect(amount(page)).toHaveValue("");
   await tap(page, /Taxi/, true);
@@ -124,6 +138,7 @@ test("from an expense: settle this", async ({ page }) => {
   await expect(choices(page)).toHaveText([/Boat/, /Older 9/, /Older 8/]);
   // For someone else there are others.
   await form(page).getByLabel("Paid to").selectOption(Cleo);
+  await openParts(form(page));
   await expect(choices(page)).toHaveText([/Boat.*€5\.00/]);
   await expect(tick(page, /Boat/)).not.toBeChecked();
   await form(page).getByLabel("Paid to").selectOption(Ben);
@@ -151,15 +166,15 @@ test("a group that settles with plain payments isn't told that anything is still
   await owed("Dinner", 2500, "2026-05-01");
   await group.addPayment(Anna, Ben, 2500);
   await page.goto(`/groups/${group.id}`);
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expectBalance(page, "You're settled up");
   await expect(row(page, /Dinner/)).not.toContainText("paid back");
   await row(page, /Dinner/).click();
-  await expect(page.getByRole("dialog").getByText("You owe €25.00")).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("You borrowed €25.00");
   await expect(paidBack(page)).toHaveCount(0);
   await expect(page.getByRole("dialog").getByRole("button", { name: "Settle this" })).toHaveCount(0);
   await close(page);
   // Someone can still say later what that payment was for.
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "You paid Ben");
   await tap(page, /Dinner/, true);
   await expect(amount(page)).toHaveValue("25.00");
   await form(page, "Edit payment").getByRole("button", { name: "Save" }).click();
@@ -170,8 +185,7 @@ test("a group that settles with plain payments isn't told that anything is still
   await group.addPayment(Anna, Ben, 900);
   await owed("Cinema", 500, "2026-05-03");
   await refresh(page);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await expect(amount(page)).toHaveValue("5.00");
   await expect(choices(page)).toHaveText([/Cinema.*€5\.00/, /Taxi.*€9\.00/]);
   const hint = form(page).getByText("€14.00 is more than you owe in all (€5.00), so some of it may be settled already.");
@@ -188,12 +202,12 @@ for (const simplify of [true, false]) {
     await group.addPayment(Anna, Ben, 1000);
     await group.addExpense({ paidBy: Cleo, among: [Anna], cents: 500, description: "Taxi" });
     await page.goto(`/groups/${group.id}`);
-    await expect(stat(page, "You owe")).toHaveText("€5.00");
+    await expectBalance(page, "You owe", "€5.00");
     await row(page, /Taxi/).click();
     await expect(paidBack(page).getByRole("button", { name: "Settle this" })).toBeVisible();
     await close(page);
     await row(page, /Dinner/).click();
-    await expect(page.getByRole("dialog").getByText("You owe €10.00")).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText("You borrowed €10.00");
     await expect(paidBack(page)).toHaveCount(0);
     await close(page);
 
@@ -239,16 +253,17 @@ test.describe("a debt that Balances has go through someone else isn't doubted", 
   test("in a new payment", async ({ page }) => {
     const { group } = await routed(page);
     await page.goto(`/groups/${group.id}`);
-    await openTab(page, "Balances");
-    await page.getByRole("button", { name: "Settle", exact: true }).click();
-    await expect(form(page).getByRole("button", { name: "Anna owes Ben €10.00 — use this" })).toBeVisible();
+    await settle(page);
+    await expect(amount(page)).toHaveValue("10.00");
+    // It's there already, so there's nothing to suggest.
+    await expect(use(page)).toHaveCount(0);
     await expect(choices(page)).toHaveText([/Dinner.*€10\.00/]);
     await expect(doubt(page)).toHaveCount(0);
     await tap(page, /Dinner/, true);
     await expect(doubt(page)).toHaveCount(0);
     await form(page).getByRole("button", { name: "Record payment" }).click();
     await expect(form(page)).toBeHidden();
-    await expect(stat(page, "Your balance")).toHaveText("Settled up");
+    await expectBalance(page, "You're settled up");
   });
 
   test("when editing one", async ({ page }) => {
@@ -256,7 +271,7 @@ test.describe("a debt that Balances has go through someone else isn't doubted", 
     await group.addPayment(Anna, Ben, 1000, { [dinner]: 1000 });
     await page.goto(`/groups/${group.id}`);
     // Newest first.
-    await page.getByRole("button", { name: "Edit payment" }).first().click();
+    await editPayment(page, /You paid Ben For Dinner/);
     await expect(tick(page, /Dinner/)).toBeChecked();
     await expect(doubt(page)).toHaveCount(0);
     // Not only because of the amount.
@@ -282,7 +297,7 @@ test("changing and deleting afterwards", async ({ page }) => {
   await page.goto(`/groups/${group.id}`);
 
   // Only the note: what it's for isn't touched.
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "You paid Ben");
   const edit = form(page, "Edit payment");
   await expect(tick(page, /Dinner/)).toBeChecked();
   await expect(tick(page, /Taxi/)).toBeChecked();
@@ -293,7 +308,7 @@ test("changing and deleting afterwards", async ({ page }) => {
   await expect(page.getByText("For Dinner and Taxi · Cash")).toBeVisible();
 
   // Less money, then without the taxi.
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "You paid Ben");
   await amount(page).fill("26");
   await expect(choices(page)).toHaveText([/Taxi.*€1\.00 of €9\.00$/, /Dinner.*€25\.00$/]);
   await tap(page, /Taxi/, false);
@@ -316,7 +331,7 @@ test("changing and deleting afterwards", async ({ page }) => {
   await anna.must("DELETE", group.path(`/expenses/${dinner}`));
   await refresh(page);
   await openTab(page, "Expenses");
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "You paid Ben");
   await expect(edit.getByText("€20.00 was for “Dinner”, which is deleted. It counts again if that's restored.")).toBeVisible();
   await expect(choices(page)).toHaveText([/Taxi/]);
   await close(page);
@@ -326,9 +341,8 @@ test("changing and deleting afterwards", async ({ page }) => {
   await expect(row(page, /Dinner/)).toContainText("Marked as paid back");
 
   // Without the payment nothing is marked.
-  await page.getByRole("button", { name: "Delete payment" }).click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Delete payment" })).toHaveCount(0);
+  await deletePayment(page, "You paid Ben");
+  await expect(page.getByRole("main").getByRole("button", { name: /You paid Ben/ })).toHaveCount(0);
   await expect(row(page, /Dinner/)).not.toContainText("Marked as paid back");
   expect((await group.state()).payments.map((p) => p.id)).not.toContain(id);
 });
@@ -338,8 +352,7 @@ test("someone else pays it while the form is open", async ({ page }) => {
   const dinner = await owed("Dinner", 2500, "2026-05-01");
   await owed("Taxi", 900, "2026-05-02");
   await page.goto(`/groups/${group.id}`);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await tap(page, /Dinner/, true);
   await tap(page, /Taxi/, true);
   await anna.must("POST", group.path("/payments"), payment(Anna, Ben, 1500, { [dinner]: 1500 }));
@@ -373,8 +386,7 @@ test("someone else records the same payment while the form is open: the amount n
   const boat = await owed("Boat", 50000, "2026-05-01");
   await owed("House", 123450, "2026-05-02");
   await page.goto(`/groups/${group.id}`);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await tap(page, /Boat/, true);
   await expect(amount(page)).toHaveValue("500.00");
   await group.addPayment(Anna, Ben, 50000, { [boat]: 50000 });
@@ -393,7 +405,7 @@ test("someone else records the same payment while the form is open: the amount n
   // Two equal ones in a row by the same person aren't the same payment, even if the group is only loaded again once the second form is open.
   await page.setViewportSize({ width: 1280, height: 900 });
   const twice = async () => {
-    await page.getByRole("button", { name: "Settle up" }).click();
+    await another(page);
     await form(page).getByLabel("Paid to").selectOption(Ben);
     await amount(page).fill("3");
   };
@@ -417,8 +429,6 @@ for (const simplify of [true, false]) {
     const boat = await group.addExpense({ paidBy: Cleo, among: [Ben], cents: 2000, description: "Boat" });
     return { ...world, boat };
   };
-  const use = (page: Page) => form(page).getByRole("button", { name: /use this$/ });
-
   test(`the notice says what Balances says, ${simplify ? "with" : "without"} simplified debts`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 700 });
     const { group, Ben, boat, owed, anna, Cleo } = await three(page);
@@ -426,11 +436,12 @@ for (const simplify of [true, false]) {
     await page.goto(`/groups/${group.id}`);
     await openTab(page, "Balances");
     await page.getByRole("button", { name: "Settle", exact: true }).first().click();
+    await openParts(form(page));
     await expect(form(page).getByLabel("Paid to")).toHaveValue(Ben);
     await expect(amount(page)).toHaveValue(before);
     await owed("Snacks", 500, "2026-05-02");
     await refresh(page);
-    await expect(use(page)).toHaveText(`Anna owes Ben €${more} — use this`);
+    await expect(use(page)).toHaveText(`You owe Ben €${more}. Use this amount`);
     await expect(changed(page)).toContainText(`What you owe Ben changed from €${before} to €${more} after you opened this. The amount is still €${before}.`);
     // Between the amount and the expenses, where it's seen.
     await expect(changed(page)).toBeInViewport({ ratio: 1 });
@@ -441,14 +452,19 @@ for (const simplify of [true, false]) {
       .getByRole("button", { name: `Use €${more}` })
       .click();
     await expect(amount(page)).toHaveValue(more);
+    await expect(use(page)).toHaveCount(0);
     await expect(changed(page)).toHaveCount(0);
 
     // Between the other two, but with simplified debts it changes this one as well.
     await anna.must("DELETE", group.path(`/expenses/${boat}`));
     await refresh(page);
-    await expect(use(page)).toHaveText(`Anna owes Ben €${alone} — use this`);
-    if (simplify) await expect(changed(page)).toContainText(`What you owe Ben changed from €${more} to €${alone} after`);
-    else await expect(changed(page)).toHaveCount(0);
+    if (simplify) {
+      await expect(use(page)).toHaveText(`You owe Ben €${alone}. Use this amount`);
+      await expect(changed(page)).toContainText(`What you owe Ben changed from €${more} to €${alone} after`);
+    } else {
+      await expect(use(page)).toHaveCount(0);
+      await expect(changed(page)).toHaveCount(0);
+    }
     await expect(amount(page)).toHaveValue(more);
 
     // With simplified debts all of it goes to Cleo instead.
@@ -458,8 +474,10 @@ for (const simplify of [true, false]) {
       await expect(changed(page)).toHaveText(`Balances no longer says that you owe Ben anything. The amount is still €${more}.`);
       await expect(use(page)).toHaveCount(0);
     } else {
-      await expect(use(page)).toHaveText(`Anna owes Ben €${alone} — use this`);
+      await expect(use(page)).toHaveCount(0);
       await expect(changed(page)).toHaveCount(0);
+      await amount(page).fill("1");
+      await expect(use(page)).toHaveText(`You owe Ben €${alone}. Use this amount`);
     }
   });
 
@@ -474,7 +492,7 @@ for (const simplify of [true, false]) {
       await expect(page.getByRole("main").getByText("Taxi").first()).toBeAttached();
     };
     await page.goto(`/groups/${group.id}`);
-    await page.getByRole("button", { name: "Settle up" }).click();
+    await another(page);
     await form(page).getByLabel("Paid to").selectOption(Ben);
     await expect(use(page)).toHaveCount(simplify ? 0 : 1);
     await amount(page).fill("30");
@@ -510,7 +528,7 @@ test("the same between two others, and when someone pays the viewer", async ({ p
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/groups/${group.id}`);
   const open = async (to: string) => {
-    await page.getByRole("button", { name: "Settle up" }).click();
+    await another(page);
     await form(page).getByLabel("Who paid").selectOption(Ben);
     await form(page).getByLabel("Paid to").selectOption(to);
   };
@@ -529,6 +547,7 @@ test("the same between two others, and when someone pays the viewer", async ({ p
   await group.addPayment(Ben, Cleo, 100);
   await refresh(page);
   await expect(changed(page)).toContainText("What Ben owes Cleo changed from €17.00 to €16.00 after you opened this. The amount is still €4.00.");
+  page.once("dialog", (d) => d.accept());
   await form(page).getByRole("button", { name: "Cancel" }).click();
 
   await open(Anna);
@@ -550,8 +569,7 @@ async function boatChanges(page: Page) {
   await world.owed("House", 123450, "2026-05-02");
   const setBoat = (cents: number) => world.anna.must("PUT", world.group.path(`/expenses/${boat}`), expense({ paidBy: world.Ben, among: [world.Anna], cents, description: "Boat" }));
   await page.goto(`/groups/${world.group.id}`);
-  await openTab(page, "Balances");
-  await page.getByRole("button", { name: "Settle", exact: true }).click();
+  await settle(page);
   await tap(page, /Boat/, true);
   await setBoat(90000);
   await refresh(page);
@@ -639,7 +657,7 @@ for (const [width, height] of [
       if (!anchoring) await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
       await group.addPayment(Anna, Ben, 123450);
       await refresh(page);
-      await expect(form(page).getByRole("button", { name: "Anna owes Ben €900.00 — use this" })).toHaveCount(1);
+      await expect(form(page).getByRole("button", { name: "You owe Ben €900.00. Use this amount" })).toHaveCount(1);
       const scroller = form(page).locator(".overflow-y-auto");
       const tops = () => choices(page).evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().top));
       /** Tap one with the form scrolled this far, and see whether the rows moved. */
@@ -674,8 +692,7 @@ for (const label of ["Paid to", "Who paid"])
     const { group, owed, Cleo } = await flat(page);
     await owed("Boat", 50000, "2026-05-01");
     await page.goto(`/groups/${group.id}`);
-    await openTab(page, "Balances");
-    await page.getByRole("button", { name: "Settle", exact: true }).click();
+    await settle(page);
     await amount(page).fill("1.00");
     const scroller = form(page).locator(".overflow-y-auto");
     const heights = () => scroller.evaluate((el) => ({ set: el.style.maxHeight, hidden: el.scrollHeight - el.clientHeight }));
@@ -698,7 +715,12 @@ test("what's ticked can't be changed while it's being saved, and an answer after
   await form(page).getByRole("button", { name: "Record payment" }).click();
   await expect(form(page).getByRole("button", { name: "Saving…" })).toBeVisible();
   for (const name of [/Dinner/, /Taxi/]) await expect(tick(page, name)).toBeDisabled();
+  const asked = page.waitForEvent("dialog").then(async (d) => {
+    await d.accept();
+    return d.message();
+  });
   await close(page);
+  expect(await asked).toBe("This is still being saved. Close it anyway? If that fails, what you entered will be lost.");
 
   await row(page, /Dinner/).click();
   await paidBack(page).getByRole("button", { name: "Settle this" }).click();

@@ -1,31 +1,71 @@
 "use client";
 
-import { Banknote, CircleCheck, MessageCircle, Paperclip, Pencil, Plus, Receipt, Repeat, Search, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
-import { balanceChange } from "@/lib/balances";
-import { categoryIcon } from "@/lib/categories";
+import { Banknote, CircleCheck, type LucideIcon, MessageCircle, Paperclip, Plus, Receipt, Repeat, Search } from "lucide-react";
+import { memo, useMemo, useRef, useState } from "react";
+import { balanceChange, signed } from "@/lib/balances";
+import { categoryIcon, GENERAL } from "@/lib/categories";
 import { formatOriginal } from "@/lib/currency";
-import { shortNames } from "@/lib/names";
-import type { Expense, Payment } from "@/lib/types";
-import { SchedulesCard } from "../Schedules";
+import { formatMoney } from "@/lib/money";
+import { joinNames, shortNames } from "@/lib/names";
+import { coveredBy, debtsOn } from "@/lib/payback";
+import type { Expense, GroupState, Payment } from "@/lib/types";
+import { InviteCard } from "../Invite";
+import { IconTile, SchedulesButton, SchedulesCard } from "../Schedules";
 import { useGroup } from "../store";
-import { Button, Card, cx, Empty, formatDate, Input, Select } from "../ui";
+import { Button, Card, cx, Empty, formatDate, Input, Money, SectionTitle, Select } from "../ui";
 import { WaitingCard } from "../Waiting";
 
 type Row = { kind: "expense"; date: string; created: string; item: Expense } | { kind: "payment"; date: string; created: string; item: Payment };
 
+/** What the rows need to know. Unlike what useGroup gives them, it's the same until the group changes, so opening one doesn't render hundreds of them again. */
+function lookUp({ viewer, settings, members, categories, expenses, payments, photos, comment_counts }: GroupState) {
+  const names = new Map(members.map((m) => [m.id, m.name]));
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const descriptions = new Map(expenses.map((e) => [e.id, e.description]));
+  const memberIds = members.map((m) => m.id);
+  const covered = coveredBy(payments);
+  return {
+    meId: viewer.member_id,
+    name: (id: string) => names.get(id) ?? "?",
+    category: (id: string) => byId.get(id) ?? byId.get(GENERAL)!,
+    description: (expenseId: string) => descriptions.get(expenseId),
+    fmt: (cents: number) => formatMoney(cents, settings.currency),
+    comments: (expenseId: string) => comment_counts[expenseId] ?? 0,
+    photos: (expenseId: string) => photos[expenseId]?.length ?? 0,
+    // Only by payments that say so. Without any, this says nothing about whether it's settled.
+    isPaidBack: (e: Expense) => covered.has(e.id) && debtsOn(memberIds, e, covered).every((d) => d.covered === d.amount),
+  };
+}
+
+interface RowProps<T> {
+  item: T;
+  group: ReturnType<typeof lookUp>;
+  /** Whether it's the one that's shown next to the list. */
+  open: boolean;
+  onOpen: ReturnType<typeof useGroup>["setDialog"];
+}
+
+const FILTERS_ID = "expense-filters";
+
 export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
-  const { state, member, waiting, setDialog } = useGroup();
-  const waitingCard = <WaitingCard list={waiting} onCorrect={(w) => setDialog({ kind: "waiting", waiting: w })} />;
+  const { state, member, waiting, dialog, setDialog, fmt } = useGroup();
   const [query, setQuery] = useState("");
   const [chosenCategory, setCategory] = useState("all");
   const [chosenPerson, setPersonId] = useState("all");
+  const [showsFilters, setShowsFilters] = useState(false);
+  const [showsSchedules, setShowsSchedules] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const filters = useRef<HTMLButtonElement>(null);
   // Someone may have removed either in the meantime.
-  const category = state!.categories.some((c) => c.id === chosenCategory) ? chosenCategory : "all";
-  const personId = member(chosenPerson) ? chosenPerson : "all";
+  const chosen = state!.categories.find((c) => c.id === chosenCategory);
+  const category = chosen?.id ?? "all";
+  const person = member(chosenPerson);
+  const personId = person?.id ?? "all";
+  const q = query.trim();
 
   const months = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const text = q.toLowerCase();
+    const names = new Map(state!.members.map((m) => [m.id, m.name]));
     const rows: Row[] = [
       ...state!.expenses.map((e) => ({ kind: "expense" as const, date: e.expense_date, created: e.created_at, item: e })),
       ...(category === "all" ? state!.payments.map((p) => ({ kind: "payment" as const, date: p.payment_date, created: p.created_at, item: p })) : []),
@@ -35,14 +75,11 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
           const e = r.item;
           if (category !== "all" && e.category !== category) return false;
           if (personId !== "all" && ![...e.payers, ...e.splits].some((x) => x.member_id === personId)) return false;
-          if (q && !`${e.description}\n${e.notes ?? ""}\n${e.kind === "income" ? "money back income refund" : ""}`.toLowerCase().includes(q)) return false;
+          if (text && !`${e.description}\n${e.notes ?? ""}\n${e.kind === "income" ? "money back income refund" : ""}`.toLowerCase().includes(text)) return false;
         } else {
           const p = r.item;
           if (personId !== "all" && p.from_member !== personId && p.to_member !== personId) return false;
-          if (q) {
-            const text = `${member(p.from_member)?.name} ${member(p.to_member)?.name} ${p.note ?? ""} payment settle`.toLowerCase();
-            if (!text.includes(q)) return false;
-          }
+          if (text && !`${names.get(p.from_member)} ${names.get(p.to_member)} ${p.note ?? ""} payment settle`.toLowerCase().includes(text)) return false;
         }
         return true;
       })
@@ -54,64 +91,137 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(r);
     }
-    return [...groups];
-  }, [state, query, category, personId, member]);
+    return [...groups].map(([month, rows]) => {
+      const spent = rows.flatMap((r) => (r.kind === "expense" ? signed(r.item, r.item.amount_cents) : []));
+      return { month, rows, spent: spent.length ? spent.reduce((a, b) => a + b, 0) : null };
+    });
+  }, [state, q, category, personId]);
 
-  const hasAny = state!.expenses.length + state!.payments.length > 0;
+  const group = useMemo(() => lookUp(state!), [state]);
 
-  if (!hasAny) {
+  const waitingCard = <WaitingCard list={waiting} onCorrect={(w) => setDialog({ kind: "waiting", waiting: w })} />;
+  const schedulesButton = <SchedulesButton open={showsSchedules} onChange={setShowsSchedules} className="min-h-11" />;
+
+  if (state!.expenses.length + state!.payments.length === 0) {
     return (
       <div className="space-y-5">
         {waitingCard}
-        <SchedulesCard />
-        <Card>
-          <Empty icon={<Receipt size={22} />} title="No expenses yet">
-            {state!.members.length === 0 ? "Start by adding people in the People tab." : "Add the first shared expense to start tracking balances."}
-            <div className="mt-4">
-              <Button variant="primary" onClick={onAdd}>
-                <Plus size={16} /> Add expense
-              </Button>
-            </div>
-          </Empty>
-        </Card>
+        {state!.schedules.length > 0 && (
+          <>
+            {schedulesButton}
+            {showsSchedules && <SchedulesCard />}
+          </>
+        )}
+        <NoExpenses onAdd={onAdd} />
       </div>
     );
   }
 
+  const active = Number(category !== "all") + Number(personId !== "all");
+  const wanted = [chosen?.label, person?.name, q && `“${q}”`].filter((w) => !!w) as string[];
+  const found = months.reduce((n, m) => n + m.rows.length, 0);
+  const without = category !== "all" && state!.payments.length > 0 && "Payments have no category, so they aren't shown.";
+
+  function clear() {
+    setQuery("");
+    setCategory("all");
+    setPersonId("all");
+    // The button for this goes away. On a phone the search field would bring up its keyboard.
+    [filters.current, search.current].find((el) => el && el.getClientRects().length > 0)?.focus();
+  }
+
+  const openId = dialog && "expense" in dialog ? dialog.expense?.id : dialog && "payment" in dialog ? dialog.payment.id : undefined;
+
   return (
     <div className="space-y-5">
       {waitingCard}
-      <SchedulesCard />
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_11rem_11rem]">
-        <div className="relative col-span-2 sm:col-span-1">
-          <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search expenses" className="pl-9" />
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-2">
+          <div className="relative min-w-24 flex-1">
+            <Search size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden />
+            <Input
+              ref={search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search expenses"
+              enterKeyHint="search"
+              className="h-11 pr-2 pl-9.5"
+            />
+          </div>
+          <Button
+            ref={filters}
+            onClick={() => setShowsFilters(!showsFilters)}
+            aria-expanded={showsFilters}
+            aria-controls={FILTERS_ID}
+            className={cx("min-h-11 shrink-0 px-3 @2xl:hidden", showsFilters && "bg-subtle")}
+          >
+            Filters{active > 0 && ` (${active})`}
+          </Button>
+          <div id={FILTERS_ID} className={cx("order-last basis-full grid-cols-2 gap-2 @2xl:order-none @2xl:flex @2xl:basis-auto", showsFilters ? "grid" : "hidden")}>
+            <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by category" className="h-11 @2xl:w-40">
+              <option value="all">All categories</option>
+              {state!.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+            <Select value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label="Filter by person" className="h-11 @2xl:w-36">
+              <option value="all">Everyone</option>
+              {state!.members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {schedulesButton}
         </div>
-        <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by category">
-          <option value="all">All categories</option>
-          {state!.categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </Select>
-        <Select value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label="Filter by person">
-          <option value="all">Everyone</option>
-          {state!.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </Select>
+        {wanted.length > 0 && found > 0 && (
+          <div className="flex items-center gap-3">
+            <p className="min-w-0 flex-1 text-small break-words text-muted" aria-live="polite">
+              {found} {found === 1 ? "match" : "matches"} for {joinNames(wanted)}. {without}
+            </p>
+            <Button size="sm" variant="ghost" onClick={clear} className="-mr-1 shrink-0 text-link">
+              Clear
+            </Button>
+          </div>
+        )}
       </div>
 
-      {months.length === 0 && <p className="py-10 text-center text-sm text-muted">Nothing matches those filters.</p>}
+      {showsSchedules && <SchedulesCard />}
 
-      {months.map(([month, rows]) => (
+      {months.length === 0 && (
+        <Card>
+          <Empty icon={<Search size={24} />} title="Nothing matches those filters.">
+            <p className="break-words">You&apos;re looking for {joinNames(wanted)}.</p>
+            {without && <p>{without}</p>}
+            <Button className="mt-4" onClick={clear}>
+              Clear
+            </Button>
+          </Empty>
+        </Card>
+      )}
+
+      {months.map(({ month, rows, spent }) => (
         <section key={month}>
-          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{formatDate(`${month}-01`, { month: "long", year: "numeric" })}</h3>
-          <Card className="divide-y divide-border overflow-hidden">
-            {rows.map((r) => (r.kind === "expense" ? <ExpenseRow key={r.item.id} e={r.item} /> : <PaymentRow key={r.item.id} p={r.item} />))}
+          <div className="mb-2 flex items-baseline justify-between gap-3 text-small text-muted">
+            <h2 className="font-semibold tracking-[0.04em] uppercase">{formatDate(`${month}-01`, { month: "long", year: "numeric" })}</h2>
+            {spent !== null && wanted.length === 0 && (
+              <p>
+                <span className="font-semibold tabular">{fmt(Math.abs(spent))}</span> {spent < 0 ? "back" : "spent"}
+              </p>
+            )}
+          </div>
+          <Card className="overflow-hidden">
+            {rows.map((r) =>
+              r.kind === "expense" ? (
+                <ExpenseRow key={r.item.id} item={r.item} group={group} open={r.item.id === openId} onOpen={setDialog} />
+              ) : (
+                <PaymentRow key={r.item.id} item={r.item} group={group} open={r.item.id === openId} onOpen={setDialog} />
+              ),
+            )}
           </Card>
         </section>
       ))}
@@ -119,27 +229,96 @@ export function ExpensesTab({ onAdd }: { onAdd: () => void }) {
   );
 }
 
-function DateBadge({ date }: { date: string }) {
+function NoExpenses({ onAdd }: { onAdd: () => void }) {
+  const { activeMembers, isAlone } = useGroup();
+  const alone = activeMembers.length > 0 && isAlone;
   return (
-    <div className="w-9 shrink-0 text-center leading-none text-muted">
-      <div className="text-[10px] uppercase">{formatDate(date, { month: "short" })}</div>
-      <div className="mt-0.5 text-base font-medium text-fg tabular">{formatDate(date, { day: "numeric" })}</div>
-    </div>
+    <>
+      {alone && (
+        <section className="space-y-3">
+          <SectionTitle>Invite the others</SectionTitle>
+          {/* It also leads to adding them only by name. */}
+          <InviteCard />
+        </section>
+      )}
+      <Card>
+        <Empty icon={<Receipt size={24} />} title="No expenses yet">
+          {activeMembers.length === 0 ? "Start by adding people under Balances." : "Add the first shared expense to start tracking balances."}
+          <div className="mt-4">
+            <Button onClick={onAdd}>
+              <Plus size={18} aria-hidden /> Add expense
+            </Button>
+          </div>
+        </Empty>
+      </Card>
+    </>
   );
 }
 
-function ExpenseRow({ e }: { e: Expense }) {
-  const { state, member, category, meId, fmt, debtsOn, hasParts, setDialog } = useGroup();
-  const comments = state!.comment_counts[e.id] ?? 0;
-  const photos = state!.photos[e.id]?.length ?? 0;
-  // Only by payments that say so. Without any, this says nothing about whether it's settled.
-  const paidBack = hasParts(e.id) && debtsOn(e).every((d) => d.covered === d.amount);
-  const cat = category(e.category);
-  const Icon = categoryIcon(cat.icon);
+// Kept, because each row needs them and there can be hundreds.
+const monthOf = new Intl.DateTimeFormat(undefined, { month: "short" });
+const dayOf = new Intl.DateTimeFormat(undefined, { day: "numeric" });
+
+function DateBadge({ date }: { date: string }) {
+  const day = new Date(`${date}T00:00:00`);
+  return (
+    <span className="w-7 shrink-0 text-center leading-none text-muted @md:w-9">
+      <span className="block text-xs leading-none">{monthOf.format(day)}</span>{" "}
+      <span className="mt-1 block text-base leading-none font-semibold text-fg tabular">{dayOf.format(day)}</span>
+    </span>
+  );
+}
+
+/** An expense or a payment: when, what, and at the right `end`, how much. That goes below the rest only if there'd be next to nothing left for it. */
+function Entry({
+  date,
+  icon,
+  color,
+  open,
+  onOpen,
+  end,
+  children,
+}: {
+  date: string;
+  icon: LucideIcon;
+  color: string;
+  open: boolean;
+  onOpen: () => void;
+  end: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-current={open || undefined}
+      className={cx("ui-row gap-2.5 border-rule px-3.5 -outline-offset-2 not-first:border-t-2 @max-[20rem]:gap-2 @max-[20rem]:px-3 @md:gap-3 @md:px-4", open && "lg:bg-subtle")}
+    >
+      <DateBadge date={date} />
+      <IconTile icon={icon} color={color} className="@max-[20rem]:hidden" />
+      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2.5 @max-[20rem]:gap-x-2">
+        <span className="min-w-0 flex-1 basis-20">{children}</span>
+        <span className="shrink-0 text-right">{end}</span>
+      </span>
+    </button>
+  );
+}
+
+function Mark({ children, title }: { children: React.ReactNode; title?: string }) {
+  return (
+    <span className="flex shrink-0 items-center gap-0.5 text-small font-normal text-muted" title={title}>
+      {children}
+    </span>
+  );
+}
+
+const ExpenseRow = memo(function ExpenseRow({ item: e, group, open, onOpen }: RowProps<Expense>) {
+  const { meId, fmt } = group;
+  const comments = group.comments(e.id);
+  const photos = group.photos(e.id);
+  const cat = group.category(e.category);
   // Me first, because only the first name is sure to be shown.
-  const payers = e.payers
-    .toSorted((a, b) => Number(b.member_id === meId) - Number(a.member_id === meId))
-    .map((p) => (p.member_id === meId ? "You" : (member(p.member_id)?.name ?? "?")));
+  const payers = e.payers.toSorted((a, b) => Number(b.member_id === meId) - Number(a.member_id === meId)).map((p) => (p.member_id === meId ? "You" : group.name(p.member_id)));
 
   // How this expense affects the person we're viewing as.
   let right: { label: string; amount?: number; tone?: "owe" | "owed" } = { label: "" };
@@ -153,107 +332,85 @@ function ExpenseRow({ e }: { e: Expense }) {
   }
 
   return (
-    <button type="button" onClick={() => setDialog({ kind: "expense-detail", expense: e })} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-subtle/60">
-      <DateBadge date={e.expense_date} />
-      <span className="rounded-lg p-2" style={{ background: `${cat.color}1f`, color: cat.color }}>
-        <Icon size={18} />
+    <Entry
+      date={e.expense_date}
+      icon={categoryIcon(cat.icon)}
+      color={cat.color}
+      open={open}
+      onOpen={() => onOpen({ kind: "expense-detail", expense: e })}
+      end={
+        meId ? (
+          <>
+            <span className="block text-small text-muted">{right.label}</span>
+            {right.amount !== undefined && (
+              <Money cents={right.amount} className={cx("block text-lg leading-snug font-semibold", right.tone === "owe" ? "text-owe" : "text-owed")} />
+            )}
+          </>
+        ) : (
+          <Money cents={e.amount_cents} className="text-lg font-semibold" />
+        )
+      }
+    >
+      <span className="flex items-center gap-2 @max-[20rem]:gap-1">
+        <span className="line-clamp-2 min-w-0 font-semibold break-words">{e.description}</span>
+        {e.schedule_id && (
+          <Mark>
+            <Repeat size={14} aria-hidden />
+            <span className="sr-only">Repeating</span>
+          </Mark>
+        )}
+        {group.isPaidBack(e) && (
+          <Mark title="Marked as paid back">
+            <CircleCheck size={14} aria-hidden />
+            <span className="sr-only">Marked as paid back</span>
+          </Mark>
+        )}
+        {photos > 0 && (
+          <Mark>
+            <Paperclip size={14} aria-hidden />
+            {photos}
+            <span className="sr-only">{photos === 1 ? "photo" : "photos"}</span>
+          </Mark>
+        )}
+        {comments > 0 && (
+          <Mark>
+            <MessageCircle size={14} aria-hidden />
+            {comments}
+            <span className="sr-only">{comments === 1 ? "comment" : "comments"}</span>
+          </Mark>
+        )}
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          <span className="truncate">{e.description}</span>
-          {e.schedule_id && (
-            <span className="shrink-0 text-muted">
-              <Repeat size={12} aria-hidden />
-              <span className="sr-only">Repeating</span>
-            </span>
-          )}
-          {paidBack && (
-            <span className="shrink-0 text-muted" title="Marked as paid back">
-              <CircleCheck size={12} aria-hidden />
-              <span className="sr-only">Marked as paid back</span>
-            </span>
-          )}
-          {photos > 0 && (
-            <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-muted">
-              <Paperclip size={12} aria-hidden />
-              {photos}
-              <span className="sr-only">{photos === 1 ? "photo" : "photos"}</span>
-            </span>
-          )}
-          {comments > 0 && (
-            <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-muted">
-              <MessageCircle size={12} aria-hidden />
-              {comments}
-              <span className="sr-only">{comments === 1 ? "comment" : "comments"}</span>
-            </span>
-          )}
-        </p>
-        <p className={cx("text-xs text-muted", !e.original && "truncate")}>
-          {shortNames(payers)} {e.kind === "income" ? <span className="text-owed">got back</span> : "paid"} <span className="tabular">{fmt(e.amount_cents)}</span>
-          {/* On a phone that's a line of its own. */}
-          {e.original && (
-            <>
-              {" · "}
-              <span className="whitespace-nowrap tabular">{formatOriginal(e.original)}</span>
-            </>
-          )}
-        </p>
-      </div>
-      {meId ? (
-        <div className="shrink-0 text-right">
-          <p className={cx("text-[11px]", right.tone === "owe" ? "text-owe" : right.tone === "owed" ? "text-owed" : "text-muted")}>{right.label}</p>
-          {right.amount !== undefined && <p className={cx("text-sm font-medium tabular", right.tone === "owe" ? "text-owe" : "text-owed")}>{fmt(right.amount)}</p>}
-        </div>
-      ) : (
-        <p className="shrink-0 text-sm font-medium tabular">{fmt(e.amount_cents)}</p>
-      )}
-    </button>
+      <span className="block text-small break-words text-muted">
+        {shortNames(payers)} {e.kind === "income" ? "got back" : "paid"} <span className="whitespace-nowrap tabular">{fmt(e.amount_cents)}</span>
+        {e.original && (
+          <>
+            {" · "}
+            <span className="whitespace-nowrap tabular">{formatOriginal(e.original)}</span>
+          </>
+        )}
+      </span>
+    </Entry>
   );
-}
+});
 
-function PaymentRow({ p }: { p: Payment }) {
-  const { state, member, meId, fmt, tryApi, setDialog } = useGroup();
-  const [confirm, setConfirm] = useState(false);
-  const name = (id: string) => (id === meId ? "You" : (member(id)?.name ?? "?"));
-  const paidFor = p.parts.flatMap((x) => state!.expenses.find((e) => e.id === x.expense_id)?.description ?? []);
+const PaymentRow = memo(function PaymentRow({ item: p, group, open, onOpen }: RowProps<Payment>) {
+  const { meId, name } = group;
+  const paidFor = p.parts.flatMap((x) => group.description(x.expense_id) ?? []);
   const about = [paidFor.length > 0 && `For ${shortNames(paidFor)}`, p.note].filter(Boolean).join(" · ");
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <DateBadge date={p.payment_date} />
-      <span className="rounded-lg bg-owed-soft p-2 text-owed">
-        <Banknote size={18} />
+    <Entry
+      date={p.payment_date}
+      icon={Banknote}
+      color="var(--muted)"
+      open={open}
+      onOpen={() => onOpen({ kind: "payment-detail", payment: p })}
+      // Never in the colours of a debt: this one is paid.
+      end={<Money cents={p.amount_cents} className="text-lg font-semibold" />}
+    >
+      <span className="block font-semibold break-words">
+        {p.from_member === meId ? "You" : name(p.from_member)} paid {p.to_member === meId ? "you" : name(p.to_member)}
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm">
-          <b className="font-medium">{name(p.from_member)}</b> paid <b className="font-medium">{name(p.to_member) === "You" ? "you" : name(p.to_member)}</b>{" "}
-          <span className="tabular">{fmt(p.amount_cents)}</span>
-        </p>
-        {confirm ? <p className="text-xs text-muted">You can restore it from Activity.</p> : about && <p className="truncate text-xs text-muted">{about}</p>}
-      </div>
-      {confirm ? (
-        <div className="flex gap-1">
-          <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-            Keep
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => tryApi("DELETE", `/payments/${p.id}`)}>
-            Delete
-          </Button>
-        </div>
-      ) : (
-        <div className="flex">
-          <button
-            type="button"
-            onClick={() => setDialog({ kind: "payment", payment: p })}
-            className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg"
-            aria-label="Edit payment"
-          >
-            <Pencil size={15} />
-          </button>
-          <button type="button" onClick={() => setConfirm(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete payment">
-            <Trash2 size={15} />
-          </button>
-        </div>
-      )}
-    </div>
+      {about && <span className="block truncate text-small text-muted">{about}</span>}
+    </Entry>
   );
-}
+});

@@ -1,18 +1,21 @@
 "use client";
 
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIcon, DEFAULT_ICON, GENERAL, MAX_CATEGORIES, pickColor } from "@/lib/categories";
 import type { Category } from "@/lib/types";
 import { useGroup } from "./store";
-import { Button, Card, closeEditor, cx, ErrorText, Field, Input } from "./ui";
+import { Button, Card, closeEditor, cx, ErrorText, Field, IconButton, Input } from "./ui";
+
+/** An icon and what's behind it. Mixed with the text's colour, because a pale one couldn't be made out in the light, nor a deep one in the dark. */
+const tint = (color: string) => ({ background: `color-mix(in srgb, ${color} 18%, var(--surface))`, color: `color-mix(in srgb, ${color} 60%, var(--fg))` });
 
 export function CategoriesCard() {
   const { state, category } = useGroup();
   const { categories, expenses } = state!;
   /** The category being changed or removed, or "new". */
   const [open, setOpen] = useState<{ id: string; action: "edit" | "remove" } | null>(null);
-  const heading = useRef<HTMLParagraphElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
 
   function start(button: HTMLButtonElement, id: string, action: "edit" | "remove") {
@@ -27,59 +30,61 @@ export function CategoriesCard() {
       () => (removed ? heading : opener).current,
     );
 
+  const isFull = categories.length >= MAX_CATEGORIES;
   return (
-    <Card className="p-5">
-      <p ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
-        Categories
-      </p>
-      <p className="text-xs text-muted">What expenses in this group can be filed under. Changes apply to everyone.</p>
-      <ul className="mt-3 divide-y divide-border">
-        {categories.map((c) => {
-          const Icon = categoryIcon(c.icon);
-          const action = open?.id === c.id ? open.action : null;
-          return (
-            <li key={c.id} className="py-1.5">
-              <div className="flex items-center gap-3">
-                <span className="rounded-lg p-1.5" style={{ background: `${c.color}1f`, color: c.color }}>
-                  <Icon size={16} />
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm">{c.label}</span>
-                <button
-                  type="button"
-                  onClick={(e) => start(e.currentTarget, c.id, "edit")}
-                  className="rounded-md p-2 text-muted hover:bg-subtle hover:text-fg"
-                  aria-label={`Edit ${c.label}`}
-                >
-                  <Pencil size={15} />
-                </button>
-                {c.id === GENERAL ? (
-                  <span className="w-[31px]" />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => start(e.currentTarget, c.id, "remove")}
-                    className="rounded-md p-2 text-muted hover:bg-subtle hover:text-danger"
-                    aria-label={`Remove ${c.label}`}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                )}
-              </div>
-              {action === "edit" && <CategoryEditor category={c} onClose={close} />}
-              {action === "remove" && <RemoveCategory category={c} count={expenses.filter((e) => e.category === c.id).length} general={category(GENERAL).label} onClose={close} />}
-            </li>
-          );
-        })}
-      </ul>
-      {open?.id === "new" && <CategoryEditor category={null} onClose={close} />}
-      {/* Hidden rather than gone while adding one, so it can have the focus back. */}
-      <div className={cx("mt-3 flex items-center gap-3", open?.id === "new" && "hidden")}>
-        <Button size="sm" onClick={(e) => start(e.currentTarget, "new", "edit")} disabled={categories.length >= MAX_CATEGORIES}>
-          <Plus size={14} /> Add category
+    <div className="max-w-2xl">
+      <div className="flex items-center justify-between gap-3">
+        <h2 ref={heading} tabIndex={-1} className="text-title outline-none">
+          Categories
+        </h2>
+        {/* Hidden rather than gone while adding one, so it can have the focus back. */}
+        <Button className={cx(open?.id === "new" && "invisible")} onClick={(e) => start(e.currentTarget, "new", "edit")} disabled={isFull}>
+          <Plus size={18} aria-hidden /> Add category
         </Button>
-        {categories.length >= MAX_CATEGORIES && <span className="text-xs text-muted">{MAX_CATEGORIES} is the most a group can have.</span>}
       </div>
-    </Card>
+      <p className="mt-1 mb-4 text-muted">
+        What expenses in this group can be filed under. Changes apply to everyone.
+        {isFull && ` ${MAX_CATEGORIES} is the most a group can have.`}
+      </p>
+      {open?.id === "new" && (
+        <Card className="mb-4">
+          <CategoryEditor category={null} onClose={close} />
+        </Card>
+      )}
+      <Card>
+        <ul className="divide-y-2 divide-rule">
+          {categories.map((c) => {
+            const Icon = categoryIcon(c.icon);
+            const action = open?.id === c.id ? open.action : null;
+            return (
+              <li key={c.id}>
+                <div className="flex min-h-14 items-center gap-1 py-1.5 pr-2 pl-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control" style={tint(c.color)}>
+                    <Icon size={18} aria-hidden />
+                  </span>
+                  <span className="mx-2 min-w-0 flex-1">
+                    <span className="block font-semibold break-words">{c.label}</span>
+                    {c.id === GENERAL && <span className="block text-small text-muted">Can&apos;t be removed</span>}
+                  </span>
+                  <IconButton label={`Edit ${c.label}`} onClick={(e) => start(e.currentTarget, c.id, "edit")}>
+                    <Pencil size={18} />
+                  </IconButton>
+                  {c.id !== GENERAL && (
+                    <IconButton label={`Remove ${c.label}`} onClick={(e) => start(e.currentTarget, c.id, "remove")}>
+                      <Trash2 size={18} />
+                    </IconButton>
+                  )}
+                </div>
+                {action === "edit" && <CategoryEditor category={c} onClose={close} />}
+                {action === "remove" && (
+                  <RemoveCategory category={c} count={expenses.filter((e) => e.category === c.id).length} general={category(GENERAL).label} onClose={close} />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    </div>
   );
 }
 
@@ -109,14 +114,12 @@ function RemoveCategory({ category, count, general, onClose }: { category: Categ
   const area = useRef<HTMLDivElement>(null);
   const { error, busy, run } = useSave(area, (saved) => onClose(saved, true));
   return (
-    <div ref={area} className="space-y-2 py-2">
-      <p className="text-sm text-muted">{count === 0 ? "No expenses use this category." : `${count} ${count === 1 ? "expense" : "expenses"} will move to “${general}”.`}</p>
+    <div ref={area} className="space-y-3 px-4 pt-1 pb-4">
+      <p>{count === 0 ? "No expenses use this category." : `${count} ${count === 1 ? "expense" : "expenses"} will move to “${general}”.`}</p>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={() => onClose(area.current)}>
-          Keep
-        </Button>
-        <Button size="sm" variant="danger" disabled={busy} onClick={() => run(() => api("DELETE", `/categories/${category.id}`))}>
+        <Button onClick={() => onClose(area.current)}>Keep</Button>
+        <Button variant="primary" disabled={busy} onClick={() => run(() => api("DELETE", `/categories/${category.id}`))}>
           Remove
         </Button>
       </div>
@@ -126,7 +129,7 @@ function RemoveCategory({ category, count, general, onClose }: { category: Categ
 
 /** Add a category, or change one. */
 function CategoryEditor({ category, onClose }: { category: Category | null; onClose: Close }) {
-  const { state, api } = useGroup();
+  const { state, api, say } = useGroup();
   const [label, setLabel] = useState(category?.label ?? "");
   const [icon, setIcon] = useState(category?.icon ?? DEFAULT_ICON);
   const [color, setColor] = useState(() => category?.color ?? pickColor(state!.categories, Object.keys(CATEGORY_COLORS)));
@@ -136,20 +139,25 @@ function CategoryEditor({ category, onClose }: { category: Category | null; onCl
   return (
     <form
       ref={form}
-      className="space-y-3 py-3"
+      className="space-y-4 p-4"
       onSubmit={(e) => {
         e.preventDefault();
         const all = { label: label.trim(), icon, color };
         // Only what was changed here, so that nothing someone else changed goes back to what it was.
         const changed = Object.fromEntries(Object.entries(all).filter(([key, value]) => value !== category?.[key as keyof typeof all]));
-        run(() => (category ? api("PATCH", `/categories/${category.id}`, changed) : api("POST", "/categories", all)));
+        run(async () => {
+          if (category) return api("PATCH", `/categories/${category.id}`, changed);
+          await api("POST", "/categories", all);
+          // It's at the end of the list, which may be further down.
+          say("Category added");
+        });
       }}
     >
       <Field label="Category name">
         <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} autoFocus placeholder="Pets" />
       </Field>
-      <fieldset className="grid grid-cols-7 gap-1 sm:grid-cols-9">
-        <legend className="mb-1.5 text-[13px] font-medium text-muted">Icon</legend>
+      <fieldset className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1">
+        <legend className="mb-1.5 text-sm font-semibold">Icon</legend>
         {Object.entries(CATEGORY_ICONS).map(([name, Icon]) => (
           <button
             key={name}
@@ -157,15 +165,20 @@ function CategoryEditor({ category, onClose }: { category: Category | null; onCl
             onClick={() => setIcon(name)}
             aria-label={name.replace("-", " ")}
             aria-pressed={icon === name}
-            className={cx("flex h-10 items-center justify-center rounded-lg", icon === name ? "ring-2 ring-fg" : "text-muted hover:bg-subtle hover:text-fg")}
-            style={icon === name ? { background: `${color}1f`, color } : undefined}
+            className={cx(
+              "flex h-11 touch-manipulation items-center justify-center rounded-control",
+              icon === name ? "ring-2 ring-accent" : "text-muted hover:bg-subtle hover:text-fg",
+            )}
+            style={icon === name ? tint(color) : undefined}
           >
-            <Icon size={18} />
+            <Icon size={20} strokeWidth={icon === name ? 2.25 : 1.75} aria-hidden />
           </button>
         ))}
       </fieldset>
-      <fieldset className="flex flex-wrap gap-2.5">
-        <legend className="mb-1.5 text-[13px] font-medium text-muted">Colour</legend>
+      <fieldset className="-mx-1.5 flex flex-wrap">
+        <legend className="mx-1.5 mb-0.5 text-sm font-semibold">
+          Colour <span className="font-normal text-muted">{CATEGORY_COLORS[color]}</span>
+        </legend>
         {Object.entries(CATEGORY_COLORS).map(([value, name]) => (
           <button
             key={value}
@@ -173,17 +186,24 @@ function CategoryEditor({ category, onClose }: { category: Category | null; onCl
             onClick={() => setColor(value)}
             aria-label={name}
             aria-pressed={color === value}
-            className={cx("h-8 w-8 rounded-full", color === value && "ring-2 ring-fg ring-offset-2 ring-offset-surface")}
-            style={{ background: value }}
-          />
+            className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-control"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full" style={{ background: value }}>
+              {color === value && (
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface text-fg">
+                  <Check size={14} strokeWidth={2.25} aria-hidden />
+                </span>
+              )}
+            </span>
+          </button>
         ))}
       </fieldset>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={() => onClose(form.current)}>
+        <Button type="button" onClick={() => onClose(form.current)}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" variant="primary" disabled={busy || !label.trim()}>
+        <Button type="submit" variant="primary" disabled={busy || !label.trim()}>
           {category ? "Save category" : "Add"}
         </Button>
       </div>

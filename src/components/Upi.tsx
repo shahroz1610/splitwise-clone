@@ -1,13 +1,16 @@
 "use client";
 
-import { Copy } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { qrCode, qrImage } from "@/lib/qr";
 import { ApiError, request, useLatest } from "@/lib/request";
 import type { Member, PayeeUpi } from "@/lib/types";
 import { MAX_UPI_ID, PICTURE_LIMIT, USUAL_LIMIT, upiIdError, upiLink } from "@/lib/upi";
 import { useGroup } from "./store";
-import { Button, buttonClass, Card, cx, ErrorText, Field, Input } from "./ui";
+import { Button, buttonClass, Card, cx, ErrorText, Field, Input, Notice, SectionTitle, Skeleton } from "./ui";
+
+/** A step of the form, with a line above it from one side to the other. */
+const step = "-mx-5 border-t-2 border-rule px-5 pt-5";
 
 const withLast = (id: string) => (ids: string[]) => [...ids.filter((x) => x !== id), id];
 
@@ -15,20 +18,26 @@ const withLast = (id: string) => (ids: string[]) => [...ids.filter((x) => x !== 
  * In the form of a payment, for whoever is about to make it: where the other person gets paid, and the amount as a QR code. Only for groups in Indian rupees.
  *
  * NPCI, which runs UPI, has apps refuse payments between people that start from a link, and allows 2,000 rupees from a picture of a code (its circular OC-76C). An
- * ID that's typed or pasted and a code that's scanned have neither limit, so those come first, and the link is for the few it works for.
+ * ID that's typed or pasted and a code that's scanned have neither limit, so the ID comes first. The link is for the few it works for, and says so.
  */
 export function PayWithUpi({
   to,
   cents,
   note,
+  noteField,
   onLeaving,
+  onSteps,
 }: {
   to: Member;
   /** NaN or 0 as long as there's no amount. */
   cents: number;
   note: string;
+  /** Where that's entered. It's part of the code and the link, so it comes before them. */
+  noteField: ReactNode;
   /** They're probably about to go to another app. */
   onLeaving: () => void;
+  /** Whether there's an ID to pay to, so that this is the first of two steps. Null while it isn't known. */
+  onSteps: (steps: boolean | null) => void;
 }) {
   const { groupId, state, fmt } = useGroup();
   const canHaveOne = to.linked && !to.archived;
@@ -88,27 +97,43 @@ export function PayWithUpi({
     if (upiId && hasCode && (showCode || !window.matchMedia("(pointer: coarse)").matches)) setSeen(withLast(upiId));
   }, [upiId, hasCode, showCode]);
 
+  const hasId = canHaveOne && !payee && !error ? null : Boolean(upiId);
+  useLayoutEffect(() => {
+    onSteps(hasId);
+    return () => onSteps(false);
+  }, [hasId, onSteps]);
+
   if (error) {
     return (
-      <div className="flex items-center justify-between gap-3 text-xs text-muted">
+      <div className="flex items-center justify-between gap-3 text-sm text-muted">
         {error}
-        <Button type="button" size="sm" onClick={load}>
+        <Button type="button" size="sm" className="shrink-0" onClick={load}>
           Try again
         </Button>
       </div>
     );
   }
-  if (canHaveOne && !payee) return null;
+  // As high as most of what comes, because what's below it can be tapped by then.
+  if (canHaveOne && !payee)
+    return (
+      <div role="status" aria-label="Loading" className={cx(step, "space-y-3")}>
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-11 lg:h-10.5" />
+        <Skeleton className="h-16" />
+        <Skeleton className="h-24" />
+        <Skeleton className="mx-auto h-64 w-64 pointer-coarse:h-52 pointer-coarse:w-full" />
+      </div>
+    );
   if (to.archived || (!upiId && last)) {
     return (
-      <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+      <Notice tone="alert" role="alert">
         {to.archived ? `${to.name} is no longer in the group, so you can't pay them with UPI from here.` : `${to.name} removed their UPI ID after you opened this.`}{" "}
         {usedBefore && <>The UPI ID you had from here is {usedBefore} </>}
         If you haven&apos;t paid yet, ask them first.
-      </p>
+      </Notice>
     );
   }
-  if (!upiId) return <p className="text-xs text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own under Settings.</p>;
+  if (!upiId) return <p className="-mt-3 text-sm text-muted">{to.name} hasn&apos;t added a UPI ID. Everyone can add their own in Settings, under Group.</p>;
 
   function leave() {
     setUsed(withLast(upiId!));
@@ -140,32 +165,30 @@ export function PayWithUpi({
   }
 
   return (
-    <section className="space-y-3 border-t border-border pt-4" aria-label="Pay with UPI">
-      <h3 className="text-[13px] font-medium text-muted">Pay {to.name} with UPI</h3>
+    <section className={cx(step, "space-y-3")} aria-label="Pay with UPI">
+      <h3 className="text-section break-words">1. Pay {to.name}</h3>
       <div className="flex items-center gap-2">
-        <code ref={shownId} onCopy={leave} className="min-w-0 flex-1 rounded-lg bg-subtle px-3 py-2.5 text-sm break-all select-all">
+        <code ref={shownId} onCopy={leave} className="min-w-0 flex-1 rounded-control bg-subtle px-3 py-2.5 font-sans font-semibold break-all select-all">
           {upiId}
         </code>
         <Button type="button" className="shrink-0" onClick={copy} aria-label="Copy the UPI ID">
-          <Copy size={15} /> {copied ? "Copied" : "Copy"}
+          {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
       {before && before !== upiId && (
-        <p role="alert" className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">
+        <Notice tone="alert" role="alert">
           {to.name} changed their UPI ID after you opened this.{usedBefore && <> The UPI ID you had from here was {usedBefore}</>}
-        </p>
+        </Notice>
       )}
       {payee?.recent && (
-        <p className="rounded-lg bg-owe-soft px-3 py-2 text-xs text-owe">
+        <Notice tone="alert">
           {payee.claimed ? `An account joined as ${to.name} in the last 7 days, and this is its ID.` : "This ID was added or changed in the last 7 days."} If you didn&apos;t expect
           that, ask {to.name} about it before you pay, and not in this app.
-        </p>
+        </Notice>
       )}
-      <p className="text-xs text-muted">
-        Pay {link ? fmt(cents) : "them"} at this ID in your UPI app, and check the name it shows. Then come back and record the payment here: this app doesn&apos;t handle the money
-        and can&apos;t see whether you paid.
-      </p>
-      {cents > USUAL_LIMIT && <p className="text-xs text-muted">Most banks don&apos;t allow more than {fmt(USUAL_LIMIT)} in one UPI payment.</p>}
+      <p>Pay {link ? fmt(cents) : "them"} at this ID in your UPI app, and check the name it shows. Then come back and record it here.</p>
+      {cents > USUAL_LIMIT && <p className="text-sm text-muted">Most banks don&apos;t allow more than {fmt(USUAL_LIMIT)} in one UPI payment.</p>}
+      {noteField}
       {link && code ? (
         <>
           <div className={cx("space-y-2 text-center", !showCode && "pointer-coarse:hidden")}>
@@ -175,20 +198,19 @@ export function PayWithUpi({
               role="img"
               aria-label="QR code for this payment"
               shapeRendering="crispEdges"
-              className="mx-auto w-full max-w-64 rounded-lg"
+              className="mx-auto w-full max-w-64 rounded-control"
             >
               <rect width={code.size} height={code.size} fill="#fff" />
               <path d={code.path} fill="#000" />
             </svg>
-            <p className="text-xs text-muted">Scan it with the UPI app on a phone. The amount is filled in.</p>
+            <p className="text-small text-muted">Scan it with the UPI app on a phone. The amount is filled in.</p>
           </div>
           <div className="hidden flex-wrap gap-2 pointer-coarse:flex">
             <Button
               type="button"
-              size="sm"
               onClick={() => {
                 // They may take a screenshot of it.
-                leave();
+                if (!showCode) leave();
                 setShowCode(!showCode);
               }}
               aria-expanded={showCode}
@@ -196,25 +218,25 @@ export function PayWithUpi({
               {showCode ? "Hide QR code" : "Show QR code"}
             </Button>
             {cents <= PICTURE_LIMIT && (
-              <Button type="button" size="sm" onClick={savePicture}>
+              <Button type="button" onClick={savePicture}>
                 Save QR code
               </Button>
             )}
           </div>
-          <p className="hidden text-xs text-muted pointer-coarse:block">
+          <p className="hidden text-small text-muted pointer-coarse:block">
             {cents <= PICTURE_LIMIT
               ? "On this phone, save the QR code and choose the picture in your UPI app."
               : `UPI apps don't take more than ${fmt(PICTURE_LIMIT)} from a picture of a QR code.`}
           </p>
-          <div className="hidden space-y-1 pointer-coarse:block">
-            <p className="text-xs text-muted">There&apos;s also a link, but most UPI apps refuse links to a personal ID. One may open, look ready to pay, and then decline.</p>
-            <a href={link} onClick={leave} className={buttonClass("secondary", "sm")}>
+          <div className="hidden space-y-2 pointer-coarse:block">
+            <p className="text-small text-muted">There&apos;s also a link, but most UPI apps refuse links to a personal ID. One may open, look ready to pay, and then decline.</p>
+            <a href={link} onClick={leave} className={buttonClass()}>
               Try a payment link
             </a>
           </div>
         </>
       ) : (
-        <p className="text-xs text-muted">Enter an amount to get a QR code for it.</p>
+        <p className="text-sm text-muted">Enter an amount to get a QR code for it.</p>
       )}
     </section>
   );
@@ -274,10 +296,10 @@ export function UpiCard() {
   }
 
   return (
-    <Card className="space-y-3 p-5">
+    <Card className="space-y-4 p-4">
       <div>
-        <p className="text-sm font-medium">Your UPI ID (optional)</p>
-        <p className="text-xs text-muted">
+        <SectionTitle as="h3">Your UPI ID (optional)</SectionTitle>
+        <p className="mt-1 text-small text-muted">
           So that others can pay you back with UPI. It belongs to your account and is the same in all your groups. Only people in your groups in Indian rupees can see it, when they
           settle up with you, and only as long as you&apos;re both in the group. Nobody else can set or change it.
         </p>
@@ -285,7 +307,7 @@ export function UpiCard() {
       {loadError ? (
         <div className="flex items-center justify-between gap-3">
           <ErrorText>Couldn&apos;t load your UPI ID.</ErrorText>
-          <Button size="sm" onClick={load}>
+          <Button className="shrink-0" onClick={load}>
             Try again
           </Button>
         </div>
@@ -295,7 +317,7 @@ export function UpiCard() {
             e.preventDefault();
             save(draft.trim());
           }}
-          className="space-y-3"
+          className="space-y-4"
         >
           <Field label="UPI ID" hint="Check it carefully: money sent to a wrong one is hard to get back.">
             <Input
@@ -316,7 +338,12 @@ export function UpiCard() {
           </Field>
           <ErrorText>{error}</ErrorText>
           <div className="flex items-center justify-end gap-3">
-            {done && <span className="text-sm text-owed">{done}</span>}
+            {done && (
+              <span role="status" className="mr-auto flex items-center gap-1.5 font-semibold">
+                <Check size={18} aria-hidden />
+                <span>{done}</span>
+              </span>
+            )}
             {saved && (
               <Button type="button" variant="ghost" onClick={() => save(null)} disabled={busy}>
                 Remove

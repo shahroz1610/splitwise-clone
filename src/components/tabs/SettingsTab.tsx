@@ -1,22 +1,23 @@
 "use client";
 
-import { Copy, Download, LogOut, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CURRENCIES } from "@/lib/money";
-import { useLatest } from "@/lib/request";
+import { Check, Download, LogOut, Tag } from "lucide-react";
+import { useState } from "react";
+import { CURRENCIES, formatMoney } from "@/lib/money";
 import type { GroupState, Settings } from "@/lib/types";
-import { CategoriesCard } from "../Categories";
 import { DefaultSplitCard } from "../DefaultSplit";
-import { ImportCard } from "../Import";
+import { ImportRow } from "../Import";
 import { NotificationsCard } from "../Notifications";
+import { usePlaces } from "../places";
 import { useSignOut } from "../SignOut";
 import { useGroup } from "../store";
 import { UpiCard } from "../Upi";
-import { Avatar, Button, buttonClass, Card, ErrorText, Field, Input, Select, Toggle } from "../ui";
+import { Avatar, Button, buttonClass, Card, CardRule, cx, ErrorText, Field, Input, Notice, Row, SectionTitle, Select, Toggle } from "../ui";
 
 export function SettingsTab() {
-  const { groupId, state, asOf, api, tryApi, me } = useGroup();
-  const { signOut, signOutEverywhere, signOutError } = useSignOut(state!.viewer.account);
+  const { groupId, state, asOf, api, tryApi, me, mayLeave } = useGroup();
+  const { go } = usePlaces();
+  const { viewer } = state!;
+  const { signOut, signOutEverywhere, signOutError } = useSignOut(viewer.account, { mayLeave });
   // Values the server has accepted but the group on screen doesn't show yet. They stand in for the old ones until the
   // next refresh, which may be the one after a save or, if that failed, a later one. `over` is the state they cover.
   const [accepted, setAccepted] = useState<{ values: Partial<Settings>; over?: GroupState } | null>(null);
@@ -58,185 +59,129 @@ export function SettingsTab() {
   }
 
   return (
-    <div className="max-w-xl space-y-5">
-      <Card className="p-5">
-        <form onSubmit={save} className="space-y-4">
-          <Field label="Group name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} disabled={busy} />
-          </Field>
-          <Field
-            label="Currency"
-            hint={
-              hasRates
-                ? `It can't be changed, because expenses were paid in other currencies, with exchange rates into ${s.currency}.`
-                : "Changing the currency only changes how amounts are shown — it doesn't convert them."
-            }
-          >
-            <Select value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={busy || hasRates}>
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <ErrorText>{error}</ErrorText>
-          <div className="flex items-center justify-end gap-3">
-            {saved && !dirty && <span className="text-sm text-owed">Saved</span>}
-            <Button type="submit" variant="primary" disabled={!dirty || busy || !name.trim()}>
-              Save changes
+    <div className="max-w-2xl space-y-8">
+      <section className="space-y-3">
+        <SectionTitle as="h3">This group</SectionTitle>
+        <Card>
+          <form onSubmit={save} className="space-y-4 p-4">
+            <Field label="Group name">
+              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} disabled={busy} />
+            </Field>
+            <Field
+              label="Currency"
+              hint={
+                hasRates
+                  ? `It can't be changed, because expenses were paid in other currencies, with exchange rates into ${s.currency}.`
+                  : "Changing the currency only changes how amounts are shown — it doesn't convert them."
+              }
+            >
+              <Select value={currency} onChange={(e) => setCurrency(e.target.value)} disabled={busy || hasRates}>
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {/* Always there, because screen readers only notice what changes in it. */}
+            <div role="status" className={cx(currency === s.currency && "hidden")}>
+              {currency !== s.currency && (
+                <Notice tone="alert">
+                  <p>
+                    Every amount in this group keeps its number, and only the currency changes: {formatMoney(1000, s.currency)} becomes {formatMoney(1000, currency)}, for everyone.
+                  </p>
+                  <Button size="sm" className="mt-2.5" onClick={() => setCurrency(null)} disabled={busy} type="button">
+                    Keep {s.currency}
+                  </Button>
+                </Notice>
+              )}
+            </div>
+            <ErrorText>{error}</ErrorText>
+            <div className="flex items-center justify-end gap-3">
+              {saved && !dirty && (
+                <span className="flex items-center gap-1.5 text-sm font-semibold">
+                  <Check size={18} aria-hidden /> Saved
+                </span>
+              )}
+              <Button type="submit" variant="primary" disabled={!dirty || busy || !name.trim()}>
+                Save changes
+              </Button>
+            </div>
+          </form>
+          <CardRule />
+          <Row
+            className="py-4"
+            title="Simplify debts"
+            detail="Minimise the number of payments needed to settle the group."
+            end={<Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => tryApi("PATCH", "/settings", { simplify_debts: v })} />}
+          />
+        </Card>
+
+        <DefaultSplitCard />
+
+        <Card className="overflow-hidden">
+          <Row className="py-4" icon={<Tag size={20} aria-hidden />} title="Categories" detail="What expenses can be filed under" chevron onClick={() => go("categories")} />
+          <CardRule />
+          <div className={action}>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">Export</p>
+              <p className="text-small text-muted">All expenses and payments as a CSV file, for Excel, Google Sheets or Numbers.</p>
+            </div>
+            {asOf?.why === "offline" ? (
+              <p className="text-sm text-muted">Needs a connection</p>
+            ) : (
+              <a href={`/api/groups/${groupId}/export`} download className={buttonClass()}>
+                <Download size={18} aria-hidden /> Download
+              </a>
+            )}
+          </div>
+          <CardRule />
+          <ImportRow className={action} />
+        </Card>
+      </section>
+
+      <section className="space-y-3">
+        <SectionTitle as="h3">You</SectionTitle>
+        <Card className="overflow-hidden">
+          <Row
+            className="py-4"
+            icon={<Avatar member={me} size={40} />}
+            title={`You are ${me?.name}`}
+            detail="In this group. You can change your name under Balances."
+            chevron
+            onClick={() => go("people")}
+          />
+        </Card>
+        <UpiCard />
+        <NotificationsCard />
+      </section>
+
+      <section className="space-y-3">
+        <SectionTitle as="h3">Your account</SectionTitle>
+        <Card>
+          <div className={action}>
+            <div className="min-w-0 max-w-full flex-1">
+              <p className="font-semibold wrap-anywhere">{viewer.email}</p>
+              <p className="text-small text-muted">You&apos;re signed in on this device, for all of your groups.</p>
+            </div>
+            <Button onClick={signOut}>
+              <LogOut size={18} aria-hidden /> Sign out
             </Button>
           </div>
-        </form>
-      </Card>
-
-      <InviteCard />
-
-      <UpiCard />
-
-      <NotificationsCard />
-
-      <Card className="flex items-center gap-4 p-5">
-        <div className="flex-1">
-          <p className="text-sm font-medium">Simplify debts</p>
-          <p className="text-xs text-muted">Minimise the number of payments needed to settle the group.</p>
-        </div>
-        <Toggle checked={s.simplify_debts} label="Simplify debts" onChange={(v) => tryApi("PATCH", "/settings", { simplify_debts: v })} />
-      </Card>
-
-      <DefaultSplitCard />
-
-      <CategoriesCard />
-
-      <Card className="flex items-center gap-4 p-5">
-        <div className="flex-1">
-          <p className="text-sm font-medium">Export</p>
-          <p className="text-xs text-muted">All expenses and payments as a CSV file, for Excel, Google Sheets or Numbers.</p>
-        </div>
-        {asOf?.why === "offline" ? (
-          <p className="text-sm text-muted">Needs a connection</p>
-        ) : (
-          <a href={`/api/groups/${groupId}/export`} download className={buttonClass()}>
-            <Download size={15} /> Download
-          </a>
-        )}
-      </Card>
-
-      <ImportCard />
-
-      <Card className="flex items-center gap-4 p-5">
-        {state!.viewer.avatar_url ? (
-          // biome-ignore lint/performance/noImgElement: a tiny Google profile picture, already sized and served by Google
-          <img src={state!.viewer.avatar_url} alt="" className="h-10 w-10 rounded-full" referrerPolicy="no-referrer" />
-        ) : (
-          <Avatar member={me} size={40} />
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{state!.viewer.email}</p>
-          <p className="text-xs text-muted">
-            You are <b className="font-medium text-fg">{me?.name}</b> in this group.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-col gap-2">
-          <Button onClick={signOut}>
-            <LogOut size={15} /> Sign out
-          </Button>
-          <Button size="sm" variant="ghost" onClick={signOutEverywhere} title="For a lost phone, for example. It also turns off the notifications on all of them.">
-            Sign out on all devices
-          </Button>
-        </div>
+          <CardRule />
+          <div className={action}>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">All your devices</p>
+              <p className="text-small text-muted">For a lost phone, for example. It also turns off the notifications on all of them.</p>
+            </div>
+            <Button onClick={signOutEverywhere}>Sign out on all devices</Button>
+          </div>
+        </Card>
         {signOutError}
-      </Card>
+      </section>
     </div>
   );
 }
 
-function InviteCard() {
-  const { api } = useGroup();
-  const [code, setCode] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const link = code ? `${window.location.origin}/join/${code}` : "";
-
-  const start = useLatest();
-
-  const load = useCallback(async () => {
-    const isLatest = start();
-    try {
-      const { invite_code } = await api<{ invite_code: string }>("GET", "/invite");
-      if (!isLatest()) return;
-      setCode(invite_code);
-      setError(null);
-    } catch (err) {
-      if (isLatest()) setError(err instanceof Error ? err.message : "Could not load the invite link.");
-    }
-  }, [api, start]);
-
-  useEffect(() => {
-    // load() only sets state after the fetch resolves, so this doesn't cascade renders.
-    load();
-    // Someone else may have replaced the link in the meantime.
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, [load]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(code);
-    } catch {
-      // No clipboard access (e.g. plain http): leave the link selected so it can be copied by hand.
-      input.current?.select();
-    }
-  }
-
-  async function regenerate() {
-    setBusy(true);
-    setError(null);
-    try {
-      const { invite_code } = await api<{ invite_code: string }>("POST", "/invite");
-      // Drop any load still under way: it may have read the old code.
-      start();
-      setCode(invite_code);
-      setConfirming(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not replace the link.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card className="space-y-3 p-5">
-      <div>
-        <p className="text-sm font-medium">Invite link</p>
-        <p className="text-xs text-muted">Anyone with this link can join the group and see everything in it.</p>
-      </div>
-      <div className="flex gap-2">
-        <Input ref={input} readOnly value={link} placeholder="Loading…" onFocus={(e) => e.target.select()} aria-label="Invite link" className="text-muted" />
-        <Button variant="primary" className="shrink-0" onClick={copy} disabled={!code}>
-          <Copy size={15} /> {code && copied === code ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <ErrorText>{error}</ErrorText>
-      {confirming ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="mr-auto text-sm text-muted">The current link will stop working.</span>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-            Keep
-          </Button>
-          <Button size="sm" variant="danger" onClick={regenerate} disabled={busy}>
-            Replace
-          </Button>
-        </div>
-      ) : (
-        <Button size="sm" onClick={() => setConfirming(true)} disabled={!code}>
-          <RefreshCw size={14} /> New link
-        </Button>
-      )}
-    </Card>
-  );
-}
+/** A part of a card with a button, which goes below the text where there's little room. */
+const action = "flex flex-col items-start gap-3 p-4 @md:flex-row @md:items-center @md:gap-4";

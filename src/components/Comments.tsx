@@ -4,8 +4,9 @@ import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, NoAnswer, request, useLatest } from "@/lib/request";
 import type { Comment } from "@/lib/types";
-import { useGroup } from "./store";
-import { Avatar, Button, cx, ErrorText, inputClass, TimeAgo } from "./ui";
+import { Section } from "./Details";
+import { useCloseGuard, useGroup } from "./store";
+import { Avatar, Button, cx, ErrorText, IconButton, inputClass, Skeleton, TimeAgo } from "./ui";
 
 /** What people said about an expense, and a box to add to it. */
 export function Comments({ expenseId }: { expenseId: string }) {
@@ -15,7 +16,11 @@ export function Comments({ expenseId }: { expenseId: string }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  /** It was sent, and is only not in the list yet. */
+  const [sent, setSent] = useState(false);
   const path = `/expenses/${expenseId}/comments`;
+  /** How many the group had when it was loaded. */
+  const expected = state!.comment_counts[expenseId] ?? 0;
 
   const start = useLatest();
   const load = useCallback(async () => {
@@ -39,24 +44,43 @@ export function Comments({ expenseId }: { expenseId: string }) {
     load();
   }, [load, state]);
 
+  useCloseGuard(() => {
+    if (sent || !draft.trim()) return null;
+    return sending ? "Your comment is still being sent. Close this anyway? If that fails, it will be lost." : "Close this without sending? Your comment will be lost.";
+  });
+
   async function send(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSending(true);
     try {
       await api("POST", path, { body: draft });
+      setSent(true);
       await load();
       setDraft("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add the comment.");
     } finally {
       setSending(false);
+      setSent(false);
     }
   }
 
   return (
-    <section className="mt-5 border-t border-border pt-4" aria-label="Comments">
-      <h3 className="text-[13px] font-medium text-muted">Comments</h3>
+    <Section title="Comments">
+      {!comments && !loadError && expected > 0 && (
+        <div role="status" aria-label="Loading" className="mt-3 space-y-4">
+          {Array.from({ length: Math.min(expected, 3) }, (_, i) => i).map((i) => (
+            <div key={i} className="flex gap-3">
+              <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="h-4 w-3/4" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {comments && comments.length > 0 && (
         <ul className="mt-3 space-y-4">
           {comments.map((c) => (
@@ -65,14 +89,12 @@ export function Comments({ expenseId }: { expenseId: string }) {
         </ul>
       )}
       {loadError && (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 space-y-3">
           <ErrorText>{loadError}</ErrorText>
-          <Button size="sm" onClick={load}>
-            Try again
-          </Button>
+          <Button onClick={load}>Try again</Button>
         </div>
       )}
-      <form onSubmit={send} className="mt-3 space-y-2">
+      <form onSubmit={send} className="mt-4 space-y-3">
         <textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -81,16 +103,16 @@ export function Comments({ expenseId }: { expenseId: string }) {
           maxLength={1000}
           aria-label="Add a comment"
           placeholder="Add a comment"
-          className={cx(inputClass, "h-auto py-2 md:h-auto")}
+          className={cx(inputClass, "block h-auto min-h-19 py-2.5")}
         />
         <ErrorText>{error}</ErrorText>
         <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={sending || !draft.trim()}>
+          <Button type="submit" disabled={sending || !draft.trim()}>
             {sending ? "Sending…" : "Send"}
           </Button>
         </div>
       </form>
-    </section>
+    </Section>
   );
 }
 
@@ -113,30 +135,35 @@ function CommentRow({ comment: c, path }: { comment: Comment; path: string }) {
   }
 
   return (
-    <li className="flex items-start gap-2.5 text-sm">
-      <Avatar member={member(c.member_id)} size={28} />
+    <li className="flex items-start gap-3">
+      <Avatar member={member(c.member_id)} size={32} />
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-muted">
-          <b className="font-medium text-fg">{mine ? "You" : (member(c.member_id)?.name ?? "?")}</b> · <TimeAgo iso={c.created_at} />
+        <p className="text-small text-muted">
+          <b className="font-semibold text-fg">{mine ? "You" : (member(c.member_id)?.name ?? "?")}</b> · <TimeAgo iso={c.created_at} />
         </p>
         <p className="mt-0.5 break-words whitespace-pre-wrap">{c.body}</p>
         {confirming && (
-          <div className="mt-2 flex flex-wrap items-center gap-1">
-            <span className="basis-full text-xs text-muted">Delete this comment for good?</span>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="basis-full">Delete this comment for good?</span>
+            <Button size="sm" onClick={() => setConfirming(false)} disabled={busy}>
               Keep
             </Button>
-            <Button size="sm" variant="danger" onClick={remove} disabled={busy}>
+            <Button size="sm" variant="primary" onClick={remove} disabled={busy}>
               Delete comment
             </Button>
           </div>
         )}
-        <ErrorText>{error}</ErrorText>
+        {error && (
+          <div className="mt-2">
+            <ErrorText>{error}</ErrorText>
+          </div>
+        )}
       </div>
       {mine && !confirming && (
-        <button type="button" onClick={() => setConfirming(true)} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-danger" aria-label="Delete your comment">
-          <Trash2 size={15} />
-        </button>
+        // The room around the icon is for fingers.
+        <IconButton label="Delete your comment" onClick={() => setConfirming(true)} className="-mt-2 -mr-3 lg:-mr-2.5">
+          <Trash2 size={18} />
+        </IconButton>
       )}
     </li>
   );

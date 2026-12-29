@@ -1,0 +1,864 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T20:47:42Z",
+  "title": "Design System: Splitwisely",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Ledger Navy",
+        "canonical": "#0a2d67",
+        "tonalRamp": [
+          "#020a1f",
+          "#0b234c",
+          "#1c3f7b",
+          "#3b609f",
+          "#5b82c4",
+          "#7da6ea",
+          "#accbfd",
+          "#e6effe"
+        ]
+      },
+      "accent-fg": {
+        "role": "primary",
+        "displayName": "On Accent",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Accent Hover",
+        "canonical": "#0d3a85",
+        "tonalRamp": [
+          "#000924",
+          "#032155",
+          "#103d88",
+          "#315ead",
+          "#5181d2",
+          "#73a5f9",
+          "#accafd",
+          "#e6effe"
+        ]
+      },
+      "link": {
+        "role": "primary",
+        "displayName": "Link Blue",
+        "canonical": "#1a62bb",
+        "tonalRamp": [
+          "#000828",
+          "#002352",
+          "#003f87",
+          "#165fb7",
+          "#3c82de",
+          "#68a6fc",
+          "#a7ccff",
+          "#e4f0ff"
+        ]
+      },
+      "owed": {
+        "role": "secondary",
+        "displayName": "Coming-to-You Green",
+        "canonical": "#11722f",
+        "tonalRamp": [
+          "#001100",
+          "#002f0d",
+          "#02511d",
+          "#167532",
+          "#409753",
+          "#65bc74",
+          "#9cdba5",
+          "#d4fad8"
+        ]
+      },
+      "owe": {
+        "role": "secondary",
+        "displayName": "Yours-to-Pay Red",
+        "canonical": "#b3261e",
+        "tonalRamp": [
+          "#220000",
+          "#4d0000",
+          "#800304",
+          "#b0221b",
+          "#d84c3f",
+          "#fd7565",
+          "#feb4a8",
+          "#ffe9e5"
+        ]
+      },
+      "alert": {
+        "role": "tertiary",
+        "displayName": "Uncertain Amber",
+        "canonical": "#7a4a00",
+        "tonalRamp": [
+          "#170700",
+          "#381e00",
+          "#5e3803",
+          "#865513",
+          "#a9763b",
+          "#ce995e",
+          "#eac195",
+          "#ffebd6"
+        ]
+      },
+      "alert-soft": {
+        "role": "tertiary",
+        "displayName": "Amber Paper",
+        "canonical": "#fff1d2",
+        "tonalRamp": [
+          "#0f0b03",
+          "#2c2412",
+          "#4c4127",
+          "#6c6045",
+          "#8e8165",
+          "#b1a487",
+          "#d2c8b2",
+          "#f4eee0"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f0f1f5",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#414245",
+          "#606164",
+          "#818286",
+          "#a4a5a8",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Card",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "subtle": {
+        "role": "neutral",
+        "displayName": "Tray",
+        "canonical": "#e6e8ef",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#242529",
+          "#404247",
+          "#5f6167",
+          "#808288",
+          "#a3a5ab",
+          "#c7c9ce",
+          "#edeef1"
+        ]
+      },
+      "bar": {
+        "role": "neutral",
+        "displayName": "Bar",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#f0f1f5",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#414245",
+          "#606164",
+          "#818286",
+          "#a4a5a8",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#dddfe9",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#24252a",
+          "#404149",
+          "#5f6169",
+          "#80828b",
+          "#a3a4ae",
+          "#c7c9d0",
+          "#edeef3"
+        ]
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "Field Line",
+        "canonical": "#7f86a3",
+        "tonalRamp": [
+          "#090a14",
+          "#202435",
+          "#3b405a",
+          "#59607b",
+          "#7a819e",
+          "#9ca4c2",
+          "#c2c8e0",
+          "#eaeefc"
+        ]
+      },
+      "pressed": {
+        "role": "neutral",
+        "displayName": "Key",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "pressed-line": {
+        "role": "neutral",
+        "displayName": "Key Line",
+        "canonical": "#767d9b",
+        "tonalRamp": [
+          "#090a14",
+          "#202436",
+          "#3a405b",
+          "#595f7c",
+          "#7a819f",
+          "#9ca3c3",
+          "#c2c8e1",
+          "#eaeefd"
+        ]
+      },
+      "fg": {
+        "role": "neutral",
+        "displayName": "Navy Ink",
+        "canonical": "#20294c",
+        "tonalRamp": [
+          "#070a17",
+          "#1c233d",
+          "#354065",
+          "#535f87",
+          "#7481aa",
+          "#96a3cf",
+          "#bdc8ea",
+          "#e9eefe"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Slate",
+        "canonical": "#5c6080",
+        "tonalRamp": [
+          "#090a15",
+          "#212338",
+          "#3c3f5d",
+          "#5b5e7e",
+          "#7b80a1",
+          "#9da2c5",
+          "#c3c7e3",
+          "#ebedfe"
+        ]
+      },
+      "backdrop": {
+        "role": "neutral",
+        "displayName": "Backdrop",
+        "canonical": "rgb(32 41 76 / 0.5)",
+        "tonalRamp": [
+          "#070a17",
+          "#1c233d",
+          "#354065",
+          "#535f87",
+          "#7481aa",
+          "#96a3cf",
+          "#bdc8ea",
+          "#e9eefe"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Ledger Navy (dark)",
+        "canonical": "#459af8",
+        "tonalRamp": [
+          "#000925",
+          "#00254c",
+          "#00427f",
+          "#0061b5",
+          "#2c83df",
+          "#5ea8fe",
+          "#a4cdfd",
+          "#e4f0fe"
+        ]
+      },
+      "accent-fg-dark": {
+        "role": "primary",
+        "displayName": "On Accent (dark)",
+        "canonical": "#041720",
+        "tonalRamp": [
+          "#060c10",
+          "#19272e",
+          "#314550",
+          "#4f6570",
+          "#708692",
+          "#92a9b5",
+          "#baccd6",
+          "#e5f0f6"
+        ]
+      },
+      "accent-hover-dark": {
+        "role": "primary",
+        "displayName": "Accent Hover (dark)",
+        "canonical": "#6bb0fa",
+        "tonalRamp": [
+          "#000b22",
+          "#00254b",
+          "#02437a",
+          "#1b63a7",
+          "#4186cc",
+          "#65a9f3",
+          "#a2cdfe",
+          "#e3f0ff"
+        ]
+      },
+      "link-dark": {
+        "role": "primary",
+        "displayName": "Link Blue (dark)",
+        "canonical": "#7db8fb",
+        "tonalRamp": [
+          "#000b20",
+          "#00254b",
+          "#00427c",
+          "#2a63a0",
+          "#4c85c5",
+          "#6ea9eb",
+          "#a3cdfe",
+          "#e3f0ff"
+        ]
+      },
+      "owed-dark": {
+        "role": "secondary",
+        "displayName": "Coming-to-You Green (dark)",
+        "canonical": "#4cd471",
+        "tonalRamp": [
+          "#001101",
+          "#002f0d",
+          "#055020",
+          "#0d7533",
+          "#179c46",
+          "#36c361",
+          "#86e298",
+          "#c9ffd1"
+        ]
+      },
+      "owe-dark": {
+        "role": "secondary",
+        "displayName": "Yours-to-Pay Red (dark)",
+        "canonical": "#ff8f89",
+        "tonalRamp": [
+          "#1f0001",
+          "#4b0309",
+          "#7a141a",
+          "#a03a39",
+          "#c75d59",
+          "#ee807b",
+          "#fdb3ae",
+          "#ffe9e7"
+        ]
+      },
+      "alert-dark": {
+        "role": "tertiary",
+        "displayName": "Uncertain Amber (dark)",
+        "canonical": "#f5c264",
+        "tonalRamp": [
+          "#150800",
+          "#332100",
+          "#573d00",
+          "#7f5a00",
+          "#a97900",
+          "#cd9c3b",
+          "#e9c381",
+          "#ffeccc"
+        ]
+      },
+      "alert-soft-dark": {
+        "role": "tertiary",
+        "displayName": "Amber Paper (dark)",
+        "canonical": "#2e2612",
+        "tonalRamp": [
+          "#0e0b05",
+          "#2a2416",
+          "#4a412c",
+          "#69604b",
+          "#8b826b",
+          "#aea48d",
+          "#d0c9b6",
+          "#f3eee3"
+        ]
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "Paper (dark)",
+        "canonical": "#041720",
+        "tonalRamp": [
+          "#060c10",
+          "#19272e",
+          "#314550",
+          "#4f6570",
+          "#708692",
+          "#92a9b5",
+          "#baccd6",
+          "#e5f0f6"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Card (dark)",
+        "canonical": "#091e2c",
+        "tonalRamp": [
+          "#050c12",
+          "#182732",
+          "#2f4555",
+          "#4e6475",
+          "#6e8697",
+          "#90a9bb",
+          "#b9ccda",
+          "#e5f0f9"
+        ]
+      },
+      "subtle-dark": {
+        "role": "neutral",
+        "displayName": "Tray (dark)",
+        "canonical": "#12293a",
+        "tonalRamp": [
+          "#050c13",
+          "#172734",
+          "#2d4557",
+          "#4c6478",
+          "#6c869a",
+          "#8ea9be",
+          "#b8ccdd",
+          "#e4f0fb"
+        ]
+      },
+      "bar-dark": {
+        "role": "neutral",
+        "displayName": "Bar (dark)",
+        "canonical": "#022332",
+        "tonalRamp": [
+          "#030d13",
+          "#122833",
+          "#274657",
+          "#466678",
+          "#66889a",
+          "#88abbe",
+          "#b3cedd",
+          "#e1f1fb"
+        ]
+      },
+      "rule-dark": {
+        "role": "neutral",
+        "displayName": "Rule (dark)",
+        "canonical": "#1b3041",
+        "tonalRamp": [
+          "#050c12",
+          "#182733",
+          "#2f4557",
+          "#4d6477",
+          "#6e869a",
+          "#90a8bd",
+          "#b9ccdc",
+          "#e5f0fa"
+        ]
+      },
+      "border-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#2b3950",
+        "tonalRamp": [
+          "#070b14",
+          "#1b2535",
+          "#34425a",
+          "#53627b",
+          "#73839e",
+          "#95a6c2",
+          "#bdcae0",
+          "#e7effc"
+        ]
+      },
+      "field-dark": {
+        "role": "neutral",
+        "displayName": "Field Line (dark)",
+        "canonical": "#5f7189",
+        "tonalRamp": [
+          "#060b13",
+          "#1a2635",
+          "#334359",
+          "#51637a",
+          "#71849d",
+          "#93a7c1",
+          "#bccbdf",
+          "#e6effc"
+        ]
+      },
+      "pressed-dark": {
+        "role": "neutral",
+        "displayName": "Key (dark)",
+        "canonical": "#31506a",
+        "tonalRamp": [
+          "#030c15",
+          "#122738",
+          "#26455e",
+          "#456580",
+          "#6686a3",
+          "#88a9c7",
+          "#b3cde4",
+          "#e1f1ff"
+        ]
+      },
+      "pressed-line-dark": {
+        "role": "neutral",
+        "displayName": "Key Line (dark)",
+        "canonical": "#7d92aa",
+        "tonalRamp": [
+          "#060c13",
+          "#192634",
+          "#314459",
+          "#4f637a",
+          "#70849c",
+          "#92a7c0",
+          "#bacbde",
+          "#e5f0fc"
+        ]
+      },
+      "fg-dark": {
+        "role": "neutral",
+        "displayName": "Navy Ink (dark)",
+        "canonical": "#f0f1f5",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#414245",
+          "#606164",
+          "#818286",
+          "#a4a5a8",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Slate (dark)",
+        "canonical": "#9aa6b6",
+        "tonalRamp": [
+          "#080b10",
+          "#1f262f",
+          "#394350",
+          "#576271",
+          "#788393",
+          "#9aa6b6",
+          "#c1cad7",
+          "#e9eff7"
+        ]
+      },
+      "backdrop-dark": {
+        "role": "neutral",
+        "displayName": "Backdrop (dark)",
+        "canonical": "rgb(1 9 14 / 0.7)",
+        "tonalRamp": [
+          "#070c0e",
+          "#1d272b",
+          "#36454b",
+          "#55646b",
+          "#75858c",
+          "#98a8b0",
+          "#bfccd1",
+          "#e8f0f3"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "The amount that matters most on a page or in a dialog, on phones."
+      },
+      "lead-desktop": {
+        "displayName": "Lead desktop",
+        "purpose": "The same from lg."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The name of a page, on phones."
+      },
+      "title-desktop": {
+        "displayName": "Title desktop",
+        "purpose": "The same from lg."
+      },
+      "amount": {
+        "displayName": "Amount",
+        "purpose": "Amounts in rows and cards."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Headings of cards and dialogs."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Text. At 600, the title of a row."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Buttons."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Labels of fields, segments and small buttons."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Details, hints and totals of a month."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Bottom bar, date badges and axes of charts."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 4px 11px rgb(32 41 76 / 0.07), 0 1px 3px rgb(32 41 76 / 0.12)",
+        "purpose": "Cards and the side panel. Light only: in the dark they have a 1px border line."
+      },
+      {
+        "name": "control",
+        "value": "0 1px 4px rgb(32 41 76 / 0.1)",
+        "purpose": "The chosen key on a tray. Light only."
+      },
+      {
+        "name": "floating",
+        "value": "0 9px 25px rgb(32 41 76 / 0.12)",
+        "purpose": "Menus, centred dialogs, confirmations and chart tooltips. Light only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Easing of all transitions and of the sheet."
+      },
+      {
+        "name": "state",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Changes of colour, and switches and chevrons that move."
+      },
+      {
+        "name": "sheet",
+        "value": "200ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "A sheet comes up from the bottom, below lg. Not if it takes the place of another."
+      },
+      {
+        "name": "skeleton",
+        "value": "2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "purpose": "Pulse of what is still loading."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition: none; animation-duration: 0.01ms; animation-iteration-count: 1",
+        "purpose": "With prefers-reduced-motion, for everything."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "lg",
+        "value": "64rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action of a page, dialog or form.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>Add expense</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4375rem; min-height: 2.75rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: 0.625rem; font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); background: var(--accent); color: var(--accent-fg); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; pointer-events: none; } @media (hover: hover) { .ds-btn-primary:hover { background: var(--accent-hover); } } @media (width >= 64rem) { .ds-btn-primary { min-height: 2.5rem; } } @media (prefers-reduced-motion: reduce) { .ds-btn-primary { transition: none; } }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "The default. Deleting starts with this one too, with a trash icon.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Settle up</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4375rem; min-height: 2.75rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: 0.625rem; font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); border-color: var(--field); background: var(--surface); color: var(--fg); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-btn-secondary:disabled { opacity: 0.5; pointer-events: none; } @media (hover: hover) { .ds-btn-secondary:hover { background: color-mix(in srgb, var(--subtle) 60%, var(--surface)); } } @media (width >= 64rem) { .ds-btn-secondary { min-height: 2.5rem; } } @media (prefers-reduced-motion: reduce) { .ds-btn-secondary { transition: none; } }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "A lesser action, like Cancel.",
+      "html": "<button type=\"button\" class=\"ds-btn-ghost\">Cancel</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 0.4375rem; min-height: 2.75rem; padding: 0.25rem 1rem; border: 1px solid transparent; border-radius: 0.625rem; font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); background: transparent; color: var(--fg); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-btn-ghost:disabled { opacity: 0.5; pointer-events: none; } @media (hover: hover) { .ds-btn-ghost:hover { background: var(--subtle); } } @media (width >= 64rem) { .ds-btn-ghost { min-height: 2.5rem; } } @media (prefers-reduced-motion: reduce) { .ds-btn-ghost { transition: none; } }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Label above, hint below.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Description</span><input class=\"ds-input\" placeholder=\"Dinner, groceries, rent…\"></label>",
+      "css": ".ds-field { display: block; color: var(--fg); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; } .ds-field-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 600; } .ds-input { box-sizing: border-box; width: 100%; height: 3rem; padding-inline: 0.875rem; border: 1px solid var(--field); border-radius: 0.625rem; background: var(--surface); color: var(--fg); font: inherit; font-size: 1rem; } .ds-input::placeholder { color: var(--muted); opacity: 1; } .ds-input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; } .ds-input:disabled { opacity: 0.6; } @media (width >= 64rem) { .ds-input { height: 2.75rem; font-size: 0.9375rem; } }"
+    },
+    {
+      "name": "Segments",
+      "kind": "chip",
+      "refersTo": "segment-pressed",
+      "description": "A choice between a few things, all visible. The chosen one is a raised key.",
+      "html": "<div class=\"ds-segments\"><button type=\"button\" class=\"ds-segment\" aria-pressed=\"true\">Whole group</button><button type=\"button\" class=\"ds-segment\" aria-pressed=\"false\">My share</button></div>",
+      "css": ".ds-segments { display: inline-flex; max-width: 100%; padding: 0.25rem; border-radius: 0.75rem; background: var(--subtle); } .ds-segment { position: relative; display: inline-flex; flex-grow: 1; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0.0625rem 0.75rem; border: 1px solid transparent; border-radius: 0.5625rem; background: transparent; color: var(--fg); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-weight: 600; line-height: 1.15; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); font-size: 0.875rem; } .ds-segment::before { position: absolute; inset: -0.25rem 0; content: \"\"; } .ds-segment[aria-pressed=\"false\"]:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); } .ds-segment[aria-pressed=\"true\"] { border-color: var(--pressed-line); background: var(--pressed); box-shadow: var(--lift-control); } .ds-segment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Section Tabs",
+      "kind": "nav",
+      "refersTo": "segment-current",
+      "description": "Places in a group, on a computer. The current one is solid accent.",
+      "html": "<nav class=\"ds-tabs\" aria-label=\"Sections\"><button type=\"button\" class=\"ds-tab\" aria-current=\"page\">Expenses</button><button type=\"button\" class=\"ds-tab\">Balances</button><button type=\"button\" class=\"ds-tab\">Insights</button><button type=\"button\" class=\"ds-tab\">Group</button></nav>",
+      "css": ".ds-tabs { display: inline-flex; max-width: 100%; padding: 0.25rem; border-radius: 0.75rem; background: var(--subtle); } .ds-tab { display: inline-flex; flex-grow: 1; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0.0625rem 0.75rem; border: 1px solid transparent; border-radius: 0.5625rem; background: transparent; color: var(--fg); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-weight: 600; line-height: 1.15; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); font-size: 0.8125rem; letter-spacing: 0.04em; text-transform: uppercase; } .ds-tab:not([aria-current]):hover { background: color-mix(in srgb, var(--surface) 60%, transparent); } .ds-tab[aria-current=\"page\"] { background: var(--accent); color: var(--accent-fg); } .ds-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } @media (width >= 64rem) { .ds-tab { min-height: 2rem; } }"
+    },
+    {
+      "name": "Bottom Bar",
+      "kind": "nav",
+      "refersTo": "button-primary",
+      "description": "Below lg, in a group: four places, and adding an expense in the middle.",
+      "html": "<nav class=\"ds-bar\" aria-label=\"Primary\"><button type=\"button\" class=\"ds-bar-item\" aria-current=\"page\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z\"/><path d=\"M8 8h8\"/><path d=\"M8 13h6\"/></svg><span>Expenses</span></button><button type=\"button\" class=\"ds-bar-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3v18\"/><path d=\"M7 21h10\"/><path d=\"M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2\"/><path d=\"m16 16 3-8 3 8c-.9.7-1.9 1-3 1s-2.1-.3-3-1Z\"/><path d=\"m2 16 3-8 3 8c-.9.7-1.9 1-3 1s-2.1-.3-3-1Z\"/></svg><span>Balances</span></button><button type=\"button\" class=\"ds-bar-add\" aria-label=\"Add expense\"><svg width=\"26\" height=\"26\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg></button><button type=\"button\" class=\"ds-bar-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/></svg><span>Insights</span></button><button type=\"button\" class=\"ds-bar-item\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\"/></svg><span>Group</span></button></nav>",
+      "css": ".ds-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: 4rem; padding-inline: 0.25rem; border-top: 1px solid var(--border); background: var(--bar); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; } .ds-bar-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.25rem; border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.75rem; font-weight: 500; line-height: 1; cursor: pointer; } .ds-bar-item[aria-current=\"page\"] { color: var(--accent); font-weight: 700; } .ds-bar-add { display: flex; align-items: center; justify-content: center; width: 3.25rem; height: 3.25rem; margin: auto; border: 0; border-radius: 0.875rem; background: var(--accent); color: var(--accent-fg); cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-bar-add:hover { background: var(--accent-hover); } .ds-bar-item:focus-visible, .ds-bar-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Balance Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "The sentence, the lead amount, and below the 2px rule who owes whom.",
+      "html": "<div class=\"ds-card\"><section class=\"ds-part\"><p class=\"ds-says\">You are owed</p><p class=\"ds-lead\"><span class=\"ds-sign\">€</span>560.82</p></section><hr class=\"ds-rule\"><section class=\"ds-part\"><h2 class=\"ds-section\">Who owes whom</h2><p class=\"ds-debt\">Dora owes you <strong><span class=\"ds-sign\">€</span>476.74</strong></p></section></div>",
+      "css": ".ds-card { border: 1px solid var(--card-line); border-radius: 0.875rem; background: var(--surface); box-shadow: var(--lift-card); color: var(--fg); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.9375rem; line-height: 1.45; } .ds-part { padding: 1.25rem; } .ds-says { margin: 0; font-weight: 600; } .ds-lead { margin: 0.25rem 0 0; color: var(--owed); font-size: var(--lead-size); font-weight: 600; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; } .ds-rule { margin: 0; border: 0; border-top: 2px solid var(--rule); } .ds-section { margin: 0; font-size: 1.0625rem; font-weight: 700; line-height: 1.3; letter-spacing: -0.02em; } .ds-debt { margin: 0.5rem 0 0; } .ds-debt strong { display: block; color: var(--owed); font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; } .ds-sign { margin-inline-end: 0.06em; font-size: 0.6em; font-weight: 500; line-height: 0; vertical-align: 0.467em; }"
+    },
+    {
+      "name": "Expense Row",
+      "kind": "custom",
+      "refersTo": "row",
+      "description": "One button per expense: what it was, and what it means for the viewer in words and in colour.",
+      "html": "<div class=\"ds-list\"><button type=\"button\" class=\"ds-row\"><span class=\"ds-main\"><span class=\"ds-title\">Washing machine</span><span class=\"ds-detail\">You and Ben paid €429.00</span></span><span class=\"ds-end\"><span class=\"ds-detail\">you lent</span><span class=\"ds-amount ds-owed\"><span class=\"ds-sign\">€</span>157.00</span></span></button><button type=\"button\" class=\"ds-row\"><span class=\"ds-main\"><span class=\"ds-title\">Pizza night</span><span class=\"ds-detail\">Ben paid €41.80</span></span><span class=\"ds-end\"><span class=\"ds-detail\">you borrowed</span><span class=\"ds-amount ds-owe\"><span class=\"ds-sign\">€</span>15.80</span></span></button></div>",
+      "css": ".ds-list { border: 1px solid var(--card-line); border-radius: 0.875rem; background: var(--surface); box-shadow: var(--lift-card); color: var(--fg); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.9375rem; line-height: 1.45; overflow: hidden; } .ds-row { display: flex; box-sizing: border-box; width: 100%; min-height: 3.5rem; align-items: center; gap: 0.75rem; padding: 0.625rem 1rem; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-row + .ds-row { border-top: 2px solid var(--rule); } .ds-row:hover { background: color-mix(in srgb, var(--subtle) 60%, transparent); } .ds-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } .ds-main { flex: 1; min-width: 0; } .ds-title { display: block; font-weight: 600; } .ds-detail { display: block; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; } .ds-end { flex-shrink: 0; text-align: right; } .ds-amount { display: block; font-size: 1.125rem; font-weight: 600; line-height: 1.375; font-variant-numeric: tabular-nums; white-space: nowrap; } .ds-owed { color: var(--owed); } .ds-owe { color: var(--owe); } .ds-sign { margin-inline-end: 0.06em; font-size: 0.6em; font-weight: 500; line-height: 0; vertical-align: 0.467em; }"
+    },
+    {
+      "name": "Alert Notice",
+      "kind": "custom",
+      "refersTo": "notice-alert",
+      "description": "Something wrong or uncertain, always with an icon and words.",
+      "html": "<div class=\"ds-notice\" role=\"alert\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><span>Your groups couldn't be loaded.</span></div>",
+      "css": ".ds-notice { display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: 0.625rem; background: var(--alert-soft); color: var(--alert); font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; } .ds-notice svg { flex-shrink: 0; margin-top: 1px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "One Sentence, One Amount",
+    "overview": "Where someone stands is said in one sentence and one big amount, and what happened starts right below it. The rest of the interface keeps quiet so that number can be read and believed: a pale paper ground, navy ink, white cards, and one typeface. The look of fold.money inspired the colours, type and cards; none of its name, logo, pictures or copy is used.\n\nColour is information here. Green and red say which way money goes for the person looking, amber says something is wrong or uncertain, and solid navy marks where they are and the main thing to do. In the dark the ground becomes a deep blue-green and the accent a bright blue; each colour keeps its meaning.\n\nIt's a tool that is used in short visits, often on a phone. Lists are compact but easy to tap, common actions stay in reach, and motion only shows where a sheet came from. There are no illustrations, mascots or jokes; pictures are what people add themselves, such as receipts and profile photos.",
+    "keyCharacteristics": [
+      "The largest thing on a screen that has a balance is that balance, with a small raised currency sign.",
+      "White cards on tinted paper, split inside by a 2px line in the colour of the paper.",
+      "Colour with a fixed meaning, always next to words that say the same.",
+      "One column with a bar at the bottom on phones; groups, page and details side by side on a computer.",
+      "Light and dark are both complete, chosen by the system setting."
+    ],
+    "rules": [
+      {
+        "name": "The Your-Money Rule",
+        "body": "Green and red are only for money of the person looking. A debt between two others, a payment in a list, a success and a deletion are plain ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Rule",
+        "body": "What's wrong or uncertain is amber, never red. Red would say that money is owed.",
+        "section": "colors"
+      },
+      {
+        "name": "The Solid Accent Rule",
+        "body": "As a filled area behind text, the accent is only the current section and the main action. Anything else that's chosen is a raised key, a card or an outline. Each page, dialog or inline form has one main action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Raised Sign Rule",
+        "body": "From 18px up, an amount has its currency sign at 0.6 of the size and weight 500, raised to the top of the digits, and a minus sign at 65% opacity. In sentences and anything smaller it's written plainly. The text is the same either way, so it's read and copied the same.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Amounts have tabular digits and never wrap.",
+        "section": "typography"
+      },
+      {
+        "name": "The Three Capitals Rule",
+        "body": "Uppercase, with 0.04em of spacing, is only for month headings in the list of expenses, the section tabs on a computer, and the large submit button. Everything else is in sentence case.",
+        "section": "typography"
+      },
+      {
+        "name": "The Straight Apostrophe Rule",
+        "body": "Copy has straight apostrophes (\"You're settled up\"), curly double quotes around names that people typed (“Pizza night”), and a real ellipsis (…). It's short and plain, without jokes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Line-in-the-Dark Rule",
+        "body": "What has a shadow in light has a line in the dark. Neither appears in the other.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Split Card Rule",
+        "body": "Parts of a card are split by the 2px rule or set in a tray. A card never has another card in it.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** say where someone stands in words and as one lead amount, before anything else about money.",
+      "**Do** use the semantic colour names, so that light and dark both work.",
+      "**Do** keep amounts tabular, and raise the currency sign from 18px up.",
+      "**Do** split a card with the 2px rule or a tray.",
+      "**Do** put `lg` on the shell and container queries on what's inside it.",
+      "**Do** keep touch targets at 44px or more on phones, even if less is drawn.",
+      "**Do** ask before anything that someone typed would be lost.",
+      "**Do** check text at 4.5:1 and outlines of controls at 3:1 in both themes. On a tray, use `pressed-line` instead of `field`."
+    ],
+    "donts": [
+      "**Don't** use green or red for anything but the viewer's own money: not for success, errors, deleting or debts between others.",
+      "**Don't** fill anything with the accent to show that it's chosen, unless it's the current section, a tick, a switch or the bar of a chart.",
+      "**Don't** put a card in a card.",
+      "**Don't** use black, neutral greys, gradients, blur or glass.",
+      "**Don't** set text below 12px, or use uppercase outside the three places above.",
+      "**Don't** add drawings, emoji, mascots or jokes.",
+      "**Don't** use anyone else's name, logo, pictures or copy, including that of the app that inspired the look."
+    ]
+  }
+}

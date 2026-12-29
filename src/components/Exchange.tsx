@@ -1,6 +1,6 @@
 "use client";
 
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from "react";
 import { readAmount } from "@/lib/calculator";
 import { convert, currencyChoices, currencyName, rateFor, readRate } from "@/lib/currency";
 import { centsToInput } from "@/lib/money";
@@ -8,7 +8,7 @@ import { ApiError, request } from "@/lib/request";
 import type { FoundRate, Original } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
 import { useGroup } from "./store";
-import { Button, Field, formatDate, Input, Select } from "./ui";
+import { Button, formatDate, Input, Select } from "./ui";
 
 /** An exchange rate while it's being filled in: either the rate is typed, or what it all came to. The other one follows from that. */
 export interface RateDraft {
@@ -46,7 +46,7 @@ export function readExchange({ rate: text, total, typed, found }: RateDraft, amo
 }
 
 /** What an expense was paid in. The group's own currency comes first, then what it used before. */
-export function CurrencySelect({ value, onChange }: { value: string; onChange: (currency: string) => void }) {
+export function CurrencySelect({ value, onChange, className }: { value: string; onChange: (currency: string) => void; className?: string }) {
   const { settings, expenses } = useGroup().state!;
   const own = settings.currency;
   const { recent, others } = currencyChoices(
@@ -60,12 +60,10 @@ export function CurrencySelect({ value, onChange }: { value: string; onChange: (
     </option>
   );
   return (
-    <Field label="Currency">
-      <Select value={value} onChange={(e) => onChange(e.target.value)}>
-        {[own, ...recent].map(option)}
-        <optgroup label="Others">{others.map(option)}</optgroup>
-      </Select>
-    </Field>
+    <Select aria-label="Currency" value={value} onChange={(e) => onChange(e.target.value)} className={className}>
+      {[own, ...recent].map(option)}
+      <optgroup label="Others">{others.map(option)}</optgroup>
+    </Select>
   );
 }
 
@@ -94,6 +92,7 @@ export function ExchangeFields({
   const own = state!.settings.currency;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [tries, setTries] = useState(0);
+  const id = useId();
   const fields = useRef<HTMLDivElement>(null);
   const isStored = storedFor === `${currency} ${date}`;
 
@@ -133,35 +132,35 @@ export function ExchangeFields({
   const { cents, rate, rateDate, error } = readExchange(draft, amount, currency, own);
   const offer = lookup?.state === "found" && lookup.found.rate !== rate ? lookup.found : null;
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3">
-      <div ref={fields} className="grid grid-cols-2 gap-3">
-        <Field label={`1 ${currency} in ${own}`}>
-          <Input
-            inputMode="decimal"
-            autoComplete="off"
-            value={draft.typed === "rate" ? draft.rate : (rate ?? "")}
-            onChange={(e) => {
-              const { value } = e.target;
-              onChange((d) => ({ ...d, rate: value, total: "", typed: "rate" }));
-            }}
-            placeholder={lookup?.state === "loading" ? "…" : "Exchange rate"}
-            className="text-right tabular"
-          />
-        </Field>
-        <Field label={`Total in ${own}`}>
-          <AmountInput
-            label={`Total in ${own}`}
-            value={draft.typed === "total" ? draft.total : cents > 0 ? centsToInput(cents) : ""}
-            // Without a total, it's the rate from before that counts again.
-            onChange={(total) => onChange((d) => ({ ...d, total, typed: total.trim() ? "total" : "rate" }))}
-            fmt={fmt}
-            placeholder="0.00"
-            className="text-right tabular"
-          />
-        </Field>
+    <div className="space-y-2">
+      <div ref={fields} className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+        <label htmlFor={`${id}-rate`} className="text-sm font-semibold">{`1 ${currency} in ${own}`}</label>
+        <label htmlFor={`${id}-total`} className="text-sm font-semibold">{`Total in ${own}`}</label>
+        <Input
+          id={`${id}-rate`}
+          inputMode="decimal"
+          autoComplete="off"
+          value={draft.typed === "rate" ? draft.rate : (rate ?? "")}
+          onChange={(e) => {
+            const { value } = e.target;
+            onChange((d) => ({ ...d, rate: value, total: "", typed: "rate" }));
+          }}
+          placeholder={lookup?.state === "loading" ? "…" : "Exchange rate"}
+          className="text-right tabular"
+        />
+        <AmountInput
+          id={`${id}-total`}
+          label={`Total in ${own}`}
+          value={draft.typed === "total" ? draft.total : cents > 0 ? centsToInput(cents) : ""}
+          // Without a total, it's the rate from before that counts again.
+          onChange={(total) => onChange((d) => ({ ...d, total, typed: total.trim() ? "total" : "rate" }))}
+          fmt={fmt}
+          placeholder="0.00"
+          className="text-right tabular"
+        />
       </div>
-      <div role="status" className="space-y-2 text-xs text-muted">
-        {error && <p className="font-medium text-owe">{error}</p>}
+      <div role="status" className="space-y-2 text-small text-muted">
+        {error && <p className="font-medium text-alert">{error}</p>}
         {rateDate && (
           <p>
             {draft.found?.saved ? "It was saved as the rate for" : "The rate is from Frankfurter, for"} {formatDate(rateDate)}. Change it, or the total, if your bank used another

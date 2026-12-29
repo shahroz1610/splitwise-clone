@@ -1,7 +1,7 @@
 // The only page that's kept, with the files it needs. It works at the address of any page and has nothing about anyone in it: it's the same for everybody, and
 // what it shows comes from src/lib/kept.ts. Nothing else is ever kept here: no answers of the API, and no other pages, whose addresses can be secrets.
 const OFFLINE_URL = "/offline";
-const CACHE = "splitwisely-v5";
+const CACHE = "splitwisely-v6";
 const ICONS = ["/icons/icon-192.png", "/icons/icon-512.png"];
 /** How long a page may take before the one that's kept is shown in its place, which then loads the rest. */
 const SLOW_MS = 5000;

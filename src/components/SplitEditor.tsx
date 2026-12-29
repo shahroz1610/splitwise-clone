@@ -1,17 +1,18 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
 import { readAmount } from "@/lib/calculator";
 import { convertParts, type Unit, unitOf } from "@/lib/currency";
 import { parseDecimal } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { computeSplits, splitRemaining } from "@/lib/splits";
 import type { Bill, Member, SplitType } from "@/lib/types";
-import { AmountInput } from "./AmountInput";
+import { AmountInput, suffixClass } from "./AmountInput";
 import { type BillDraft, BillEditor, draftBill, onBill, usedItems } from "./BillEditor";
 import { personName, useGroup } from "./store";
-import { Avatar, Button, cx, ErrorText, Input, useLocked } from "./ui";
+import { Avatar, Button, cx, ErrorText, Input, Segmented, useLocked } from "./ui";
 
 /** A split while it's being filled in. */
 export interface SplitDraft {
@@ -93,6 +94,37 @@ export function unclearEntry({ type, values }: SplitDraft, people: Member[], dec
   return type === "exact" ? people.map((p) => readAmount(values[p.id] ?? "", decimals).error).find(Boolean) : undefined;
 }
 
+/** What's missing to the whole of an exact or percent split, in the smallest unit of the currency or in percent. Below zero it's too much, and NaN means there's nothing to say. */
+export function leftToSplit(draft: SplitDraft, people: Member[], total: number, decimals: number) {
+  const { type } = draft;
+  if (type !== "percent" && !(type === "exact" && total > 0)) return NaN;
+  const sum = draftEntries(draft, people, decimals).reduce((a, e) => a + e.value, 0);
+  if (type === "exact") return total - Math.round(sum * 10 ** decimals);
+  const left = 100 - sum;
+  // As exact as it has to be to be saved.
+  return Math.abs(left) <= 0.001 ? 0 : Math.round(left * 100) / 100 || Math.round(left * 1e6) / 1e6;
+}
+
+/** For what's said in one line about a split: "split equally between 3 people". `name` is of someone who has all of it. */
+export function splitInWords(draft: SplitDraft, people: Member[], decimals: number, name: (id: string) => string) {
+  const { type } = draft;
+  if (type === "itemized") return "split by who had what";
+  const entries = draftEntries(draft, people, decimals);
+  if (entries.length === 1) return `all for ${name(entries[0].member_id)}`;
+  const how = { equal: "equally", exact: "by exact amounts", percent: "by percent", shares: "by shares" }[type];
+  return entries.length ? `split ${how} between ${entries.length} people` : "split between nobody yet";
+}
+
+/** Bring the items to the top of the form, and go to the first one that has no name yet. Returns whether there is one. */
+export function goToItems(split: HTMLElement) {
+  const scroller = split.closest<HTMLElement>(".overflow-y-auto");
+  if (scroller) scroller.scrollTop += split.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+  const names = [...split.querySelectorAll('[aria-label="Items"] > li')].map((row) => row.querySelector("input")!);
+  const empty = names.find((name) => !name.value.trim());
+  empty?.focus();
+  return Boolean(empty);
+}
+
 /** How to split, and between whom. Without `amountCents` there's no money yet: no exact amounts, no items, and no preview. */
 export function SplitEditor({
   people,
@@ -124,6 +156,7 @@ export function SplitEditor({
 }) {
   const { state, fmt } = useGroup();
   const locked = useLocked();
+  const root = useRef<HTMLDivElement>(null);
   const currency = state!.settings.currency;
   const tabs = SPLIT_TABS.filter((t) => (t.id === "itemized" ? byItem && !byItem.refused : t.id !== "exact" || amountCents !== undefined));
   const { type: splitType, selected, values } = draft;
@@ -148,139 +181,148 @@ export function SplitEditor({
   function changeType(type: SplitType) {
     // Tapping the current one must not reset what's typed.
     if (type === splitType) return;
-    byItem?.onType(type);
-    onChange((d) => withType(d, type, people));
+    const change = () => {
+      byItem?.onType(type);
+      onChange((d) => withType(d, type, people));
+    };
+    if (type !== "itemized") return change();
+    // Phones only open the keyboard if the focus moves during the tap.
+    flushSync(change);
+    goToItems(root.current!);
   }
 
-  const remaining = (() => {
-    const sum = entries.reduce((a, e) => a + e.value, 0);
-    if (Number.isNaN(sum)) return null;
-    if (splitType === "exact" && exactTotal > 0) {
-      const left = exactTotal - Math.round(sum * 10 ** decimals);
-      return left === 0 ? null : `${unit.fmt(Math.abs(left))} ${left > 0 ? "left" : "over"}`;
-    }
-    if (splitType === "percent") {
-      const left = Math.round((100 - sum) * 100) / 100;
-      return left === 0 ? null : `${Math.abs(left)}% ${left > 0 ? "left" : "over"}`;
-    }
-    return null;
-  })();
+  const left = leftToSplit(draft, people, exactTotal, decimals);
 
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-medium text-muted">Split</span>
-        {remaining && <span className="text-xs font-medium text-owe">{remaining}</span>}
-      </div>
-      <div className="mb-2 grid auto-cols-fr grid-flow-col rounded-lg bg-subtle p-1 text-[13px]">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            disabled={locked}
-            onClick={() => changeType(t.id)}
-            aria-pressed={splitType === t.id}
-            className={cx("min-h-9 rounded-md py-1.5 font-medium transition-colors", splitType === t.id ? "bg-surface shadow-sm" : "text-muted hover:text-fg")}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+    <div ref={root}>
+      <p className="mb-1.5 text-sm font-semibold">Split</p>
+      {/* All five have to fit next to each other on a small phone. */}
+      <Segmented
+        options={tabs}
+        value={splitType}
+        onChange={(type) => changeType(type as SplitType)}
+        className="flex w-full [&>button]:px-1 [&>button]:text-small @sm:[&>button]:px-3 @sm:[&>button]:text-sm"
+      />
       {!(splitType === "itemized" && byItem?.refused) && (
-        <p className="mb-2 text-xs text-muted">{income && splitType === "exact" ? "Enter how much of it each person gets." : SPLIT_TABS.find((t) => t.id === splitType)!.hint}</p>
+        <p className="mt-2 text-small text-muted">
+          {income && splitType === "exact" ? "Enter how much of it each person gets." : SPLIT_TABS.find((t) => t.id === splitType)!.hint}
+        </p>
       )}
 
       {splitType !== "itemized" ? (
         <>
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className="mt-1 divide-y-2 divide-rule">
             {people.map((p) => {
               const share = shareOf.get(p.id);
               const value = splitType === "equal" ? 0 : entryValue(values[p.id], splitType, decimals);
               const isIn = splitType === "equal" ? selected.has(p.id) : value > 0;
+              // Exact amounts are in the field already, unless they're in another currency.
+              const shown = isIn && share !== undefined && !(splitType === "exact" && !paid) ? fmt(share) : null;
               const field = {
                 value: values[p.id] ?? "",
                 placeholder: "0",
-                className: cx("h-8 text-right tabular", splitType === "exact" ? "pr-10" : "pr-8", Number.isNaN(value) && "border-owe text-owe"),
+                className: cx("h-11 text-right tabular", splitType === "exact" ? "pr-12" : "pr-8", Number.isNaN(value) && "border-alert text-alert"),
                 "aria-invalid": Number.isNaN(value),
               };
               const setValue = (text: string) => onChange((d) => ({ ...d, values: { ...d.values, [p.id]: text } }));
-              const suffix = (
-                <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">
-                  {splitType === "percent" ? "%" : splitType === "shares" ? "sh" : unit.currency}
-                </span>
-              );
-              return (
-                <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
-                  {splitType === "equal" ? (
-                    <button
-                      type="button"
-                      disabled={locked}
-                      onClick={() =>
-                        onChange((d) => {
-                          const n = new Set(d.selected);
-                          if (n.has(p.id)) n.delete(p.id);
-                          else n.add(p.id);
-                          // The other splits start out with whoever is ticked.
-                          return { ...d, selected: n, kept: {} };
-                        })
-                      }
-                      aria-pressed={isIn}
-                      className="flex flex-1 items-center gap-3 text-left"
+              const suffix = splitType === "percent" ? "%" : splitType === "shares" ? "sh" : unit.currency;
+              return splitType === "equal" ? (
+                <li key={p.id} className="relative flex min-h-13 items-center gap-3 py-1">
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() =>
+                      onChange((d) => {
+                        const n = new Set(d.selected);
+                        if (n.has(p.id)) n.delete(p.id);
+                        else n.add(p.id);
+                        // The other splits start out with whoever is ticked.
+                        return { ...d, selected: n, kept: {} };
+                      })
+                    }
+                    aria-pressed={isIn}
+                    // All of the row can be tapped, but its name is only theirs.
+                    className="flex min-h-11 min-w-0 flex-1 touch-manipulation items-center gap-3 rounded-control text-left after:absolute after:inset-0"
+                  >
+                    <span
+                      className={cx("flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md border", isIn ? "border-accent bg-accent text-accent-fg" : "border-field")}
                     >
-                      <span className={cx("flex h-5 w-5 items-center justify-center rounded-md border", isIn ? "border-fg bg-fg text-bg" : "border-border")}>
-                        {isIn && <Check size={13} strokeWidth={3} />}
-                      </span>
-                      <Avatar member={p} size={26} />
-                      <span className="text-sm">{personName(p)}</span>
-                    </button>
-                  ) : (
-                    <>
-                      <Avatar member={p} size={26} />
-                      <span className={cx("min-w-0 flex-1 text-sm break-words", !isIn && "text-muted")}>{personName(p)}</span>
-                      {splitType === "exact" ? (
-                        <AmountInput {...field} label={`${p.name} exact`} onChange={setValue} fmt={unit.fmt} decimals={decimals} suffix={suffix} wrapperClassName="w-32 shrink-0" />
-                      ) : (
-                        <div className="relative w-24 shrink-0">
-                          <Input {...field} inputMode="decimal" onChange={(e) => setValue(e.target.value)} aria-label={`${p.name} ${splitType}`} />
-                          {suffix}
-                        </div>
-                      )}
-                    </>
-                  )}
-                  {amountCents !== undefined && (
-                    <span className={cx("w-16 shrink-0 text-right text-xs tabular sm:w-20 sm:text-sm", isIn ? "" : "text-muted")}>
-                      {share !== undefined && isIn ? fmt(share) : "—"}
+                      {isIn && <Check size={14} strokeWidth={3} aria-hidden />}
                     </span>
+                    <Avatar member={p} />
+                    <span className="min-w-0 break-words">{personName(p)}</span>
+                  </button>
+                  {isIn ? <span className="shrink-0 tabular">{shown}</span> : <span className="shrink-0 text-small text-muted">Not included</span>}
+                </li>
+              ) : (
+                <li key={p.id} className="flex min-h-15 flex-wrap items-center gap-x-3 gap-y-2 py-2">
+                  <Avatar member={p} />
+                  <span className="min-w-0 flex-1 break-words">
+                    {personName(p)}
+                    {shown && <span className="block text-small text-muted tabular">{shown}</span>}
+                  </span>
+                  {splitType === "exact" ? (
+                    <AmountInput
+                      {...field}
+                      label={`${p.name} exact`}
+                      onChange={setValue}
+                      fmt={unit.fmt}
+                      decimals={decimals}
+                      suffix={<span className={suffixClass}>{suffix}</span>}
+                      wrapperClassName="w-34 shrink-0"
+                    />
+                  ) : (
+                    <div className="relative w-26 shrink-0">
+                      <Input {...field} inputMode="decimal" onChange={(e) => setValue(e.target.value)} aria-label={`${p.name} ${splitType}`} />
+                      <span className={suffixClass}>{suffix}</span>
+                    </div>
                   )}
                 </li>
               );
             })}
           </ul>
           {(splitType === "exact" || splitType === "percent") && (
-            <ShareRest
-              type={splitType}
-              total={exactTotal}
-              unit={unit}
-              // Chosen people are the ones ticked under "Equally", plus anyone who has something next to them.
-              entries={people
-                .filter((p) => selected.has(p.id) || values[p.id]?.trim())
-                .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType, decimals) : null }))}
-              onShare={(shared) => onChange((d) => ({ ...d, values: { ...d.values, ...shared } }))}
-            />
+            <>
+              <Remaining left={left} text={splitType === "exact" ? unit.fmt(Math.abs(left)) : `${Math.abs(left)}%`} whole={splitType === "exact" ? unit.fmt(exactTotal) : "100%"} />
+              <ShareRest
+                type={splitType}
+                total={exactTotal}
+                unit={unit}
+                // Chosen people are the ones ticked under "Equally", plus anyone who has something next to them.
+                entries={people
+                  .filter((p) => selected.has(p.id) || values[p.id]?.trim())
+                  .map((p) => ({ member_id: p.id, value: values[p.id]?.trim() ? entryValue(values[p.id], splitType, decimals) : null }))}
+                onShare={(shared) => onChange((d) => ({ ...d, values: { ...d.values, ...shared } }))}
+              />
+            </>
           )}
           {byItem && unused.length > 0 && (
-            <p className="mt-2 text-xs text-muted">
+            <p className="mt-3 text-small text-muted">
               This way of splitting leaves out your {joinNames(unused)}: {unused.length === 1 && !usedItems(draft.bill)[1] ? "it isn't" : "they aren't"} saved.
               {!byItem.refused && " Choose By item to go back."}
             </p>
           )}
         </>
       ) : byItem?.refused ? (
-        <ErrorText>{byItem.refused} Choose another way to split it. Until you close this, what you entered stays here in case you change it back.</ErrorText>
+        <div className="mt-3">
+          <ErrorText>{byItem.refused} Choose another way to split it. Until you close this, what you entered stays here in case you change it back.</ErrorText>
+        </div>
       ) : (
         <BillEditor people={people} draft={draft.bill} onChange={changeBill} notice={byItem?.notice} unit={unit} converted={paid && total} />
       )}
     </div>
+  );
+}
+
+/** Whether what's typed for each person adds up to the whole, and by how much it doesn't. Nothing while `left` is NaN. */
+export function Remaining({ left, text, whole }: { left: number; text: string; whole: string }) {
+  if (Number.isNaN(left)) return null;
+  const Icon = left ? TriangleAlert : Check;
+  return (
+    <p className={cx("mt-2 flex items-center gap-2 text-sm font-semibold tabular", left !== 0 && "text-alert")}>
+      <Icon size={17} className="shrink-0" aria-hidden />
+      <span>{left ? `${text} ${left > 0 ? "left" : "over"}` : `Adds up to ${whole}`}</span>
+    </p>
   );
 }
 
@@ -326,7 +368,7 @@ export function ShareRest({
           <Button type="button" size="sm" disabled={!rest.ok} onClick={() => rest.ok && share(rest.values)}>
             {rest.ok ? label(rest.left, [...rest.values.keys()]) : "Split the remaining amount"}
           </Button>
-          {!rest.ok && <span className="text-xs text-muted">{rest.error}</span>}
+          {!rest.ok && <span className="text-small text-muted">{rest.error}</span>}
         </>
       )}
     </div>

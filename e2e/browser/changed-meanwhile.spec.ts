@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { openTab, signInAs, twoFrames } from "../support/browser";
+import { editPayment, openMore, openTab, signInAs, twoFrames } from "../support/browser";
 import { expect, test, untilKept } from "../support/connection";
 import { expense, newGroup, newUser, payment, schedule } from "../support/fixtures";
 
@@ -38,6 +38,7 @@ test("details that were opened from a copy go on with what's new, and are change
 
   await dialog(page).getByRole("button", { name: "Edit" }).click();
   await expect(dialog(page).getByLabel("Amount (EUR)")).toHaveValue("50.00");
+  await openMore(dialog(page));
   await dialog(page).getByLabel("Notes (optional)").fill("With tip");
   await save(page);
   await expect(dialog(page)).toHaveCount(0);
@@ -57,6 +58,7 @@ test("a form that was opened from a copy, because the answer took long, says wha
   await row(page).click();
   await dialog(page).getByRole("button", { name: "Edit" }).click();
   await expect(dialog(page).getByLabel("Amount (EUR)")).toHaveValue("10.00");
+  await openMore(dialog(page));
   await dialog(page).getByLabel("Notes (optional)").fill("With tip");
   connection.happens = () => null;
   await save(page);
@@ -86,7 +88,7 @@ test("a payment that someone else changed isn't replaced before saying so", asyn
   const { ben, group, Anna, Ben } = await flat(page);
   const id = await group.addPayment(Ben, Anna, 100);
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "Ben paid you");
   await dialog(page).getByLabel("Note (optional)").fill("Cash");
   await ben.must("PATCH", group.path(`/payments/${id}`), payment(Ben, Anna, 300));
   await save(page);
@@ -119,7 +121,7 @@ test("nor a default split, and of a category only what's changed here changes", 
   const { ben, group, Anna, Ben } = await flat(page);
   await page.goto(`/groups/${group.id}#settings`);
   await page.getByRole("button", { name: "Set a default" }).click();
-  await page.getByRole("button", { name: "Percent" }).click();
+  await page.getByRole("button", { name: "Percent", exact: true }).click();
   await page.getByLabel("Anna percent").fill("60");
   await page.getByLabel("Ben percent").fill("40");
   const entries = [Anna, Ben].map((member_id, i) => ({ member_id, value: i ? 80 : 20 }));
@@ -130,7 +132,7 @@ test("nor a default split, and of a category only what's changed here changes", 
   await page.getByRole("button", { name: "Save default" }).click();
   await expect(page.getByText("Anna 60%, Ben 40%")).toBeVisible();
 
-  await openTab(page, "Settings");
+  await openTab(page, "Categories");
   await page.getByRole("button", { name: /^Edit Food/ }).click();
   const { label, icon } = (await group.state()).categories.find((c) => c.id === "food")!;
   await ben.must("PATCH", group.path("/categories/food"), { label: "Eating" });
@@ -148,7 +150,7 @@ const percent = (Anna: string, Ben: string, value: number) => ({
 const card = (page: Page) => page.getByText("Default split", { exact: true }).locator("xpath=ancestor::div[2]");
 async function setSplit(page: Page, button: string, value: number) {
   await card(page).getByRole("button", { name: button }).click();
-  await card(page).getByRole("button", { name: "Percent" }).click();
+  await card(page).getByRole("button", { name: "Percent", exact: true }).click();
   await card(page).getByLabel("Anna percent").fill(String(value));
   await card(page)
     .getByLabel("Ben percent")
@@ -245,6 +247,7 @@ test("a change whose answer got lost may be saved, and trying again says that wi
   await page.goto(`/groups/${group.id}`);
   await row(page).click();
   await dialog(page).getByRole("button", { name: "Edit" }).click();
+  await openMore(dialog(page));
   await dialog(page).getByLabel("Notes (optional)").fill("With tip");
   connection.happens = (method) => (method === "PUT" ? "lost" : null);
   await save(page);

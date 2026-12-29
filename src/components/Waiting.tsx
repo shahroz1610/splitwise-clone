@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { isInstalled } from "@/lib/device";
 import { changeWaiting, dropWaiting, onNews, type Waiting, waitingOf } from "@/lib/kept";
-import { formatMoney } from "@/lib/money";
 import { sendWaiting } from "@/lib/send-waiting";
-import { Button, Card, cx, formatDate } from "./ui";
+import { Button, buttonClass, Card, cx, formatDate, Money, Notice, SectionTitle } from "./ui";
 import type { AsOf } from "./useLoaded";
 
 const NONE: Waiting[] = [];
@@ -73,11 +72,10 @@ export function AsOfNote({ asOf, onRetry, className }: { asOf: AsOf | null; onRe
   const title = why === "offline" ? "No connection" : why === "slow" ? "Still loading" : "The latest couldn't be loaded";
   const next = isInstalled() ? "You can add expenses to groups you've opened, and they're sent later. Anything else needs a connection." : "Changing anything needs a connection.";
   return (
-    <div role="status" className={cx("flex items-start gap-3 rounded-xl border border-border bg-subtle px-4 py-3 text-sm", className)}>
-      <CloudOff size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden />
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3">
+    <Notice role="status" icon={CloudOff} className={cx("px-4 py-3", className)}>
+      <div className="flex flex-col items-start gap-2 @md:flex-row @md:gap-3">
         <div className="min-w-0 flex-1">
-          <p className="font-medium">{title}</p>
+          <p className="font-semibold">{title}</p>
           <p className="text-muted">
             {typeof why === "object" && `${why.error} `}
             This is from {time(asOf.at)} and may have changed since. {why === "offline" && next}
@@ -87,7 +85,7 @@ export function AsOfNote({ asOf, onRetry, className }: { asOf: AsOf | null; onRe
           Try again
         </Button>
       </div>
-    </div>
+    </Notice>
   );
 }
 
@@ -105,8 +103,8 @@ export function NotCounted({ list, onShow, className }: { list: Waiting[]; onSho
   const refused = list.filter((w) => w.refused).length;
   const why = refused === list.length ? "couldn't be saved" : `${one ? "isn't" : "aren't"} sent yet`;
   return (
-    <div role="status" className={cx("flex items-center gap-3 rounded-xl border border-dashed border-border bg-surface px-4 py-3 text-sm", className)}>
-      <Hourglass size={18} className={cx("shrink-0", refused ? "text-owe" : "text-muted")} aria-hidden />
+    <div role="status" className={cx("flex items-center gap-3 rounded-card border border-dashed border-field bg-surface px-4 py-3 text-sm", className)}>
+      <Hourglass size={18} className={cx("shrink-0", refused ? "text-alert" : "text-muted")} aria-hidden />
       <p className="min-w-0 flex-1">
         {one ? "An expense on this device isn't" : `${list.length} expenses on this device aren't`} counted here, because {one ? "it" : "they"} {why}.
         {refused > 0 && refused < list.length && ` ${refused} of them couldn't be saved.`}
@@ -123,9 +121,9 @@ export function WaitingCard({ list, className, ...actions }: { list: Waiting[]; 
   if (!list.length) return null;
   return (
     <section className={className} aria-label="Waiting to be sent">
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Waiting to be sent</h3>
-      <Card className="divide-y divide-dashed divide-border border-dashed">
-        <p className="px-4 py-2.5 text-xs text-muted">
+      <SectionTitle className="mb-2">Waiting to be sent</SectionTitle>
+      <Card className="border-dashed border-field shadow-none">
+        <p className="px-4 py-3 text-small text-muted">
           Only on this device so far. The others can&apos;t see {list.length === 1 ? "it" : "them"}, and no balance counts {list.length === 1 ? "it" : "them"} yet.
         </p>
         {list.map((w) => (
@@ -141,23 +139,23 @@ function WaitingRow({ waiting: w, onCorrect, onAgain }: { waiting: Waiting } & A
   const { input, refused, problem } = w;
   const gone = refused?.code === "no_group";
   return (
-    <div className="space-y-2 px-4 py-3">
+    <div className="space-y-2 border-t-2 border-rule px-4 py-3">
       <div className="flex items-start gap-3">
-        <Hourglass size={18} className={cx("mt-0.5 shrink-0", refused ? "text-owe" : "text-muted")} aria-hidden />
+        <Hourglass size={18} className={cx("mt-0.5 shrink-0", refused ? "text-alert" : "text-muted")} aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium break-words">{input.description}</p>
-          <p className="text-xs text-muted">
+          <p className="font-semibold break-words">{input.description}</p>
+          <p className="text-small text-muted">
             {input.kind === "income" && "Money back · "}
             {formatDate(input.expense_date)}
             {!onCorrect && ` · ${w.group_name}`}
           </p>
         </div>
-        <p className="shrink-0 text-sm font-medium tabular">{formatMoney(input.amount_cents, w.currency)}</p>
+        <Money cents={input.amount_cents} currency={w.currency} className="shrink-0 text-lg leading-snug font-semibold" />
       </div>
       {refused ? (
-        <p className="rounded-lg bg-owe-soft px-3 py-2 text-sm text-owe">Not saved: {refused.message}</p>
+        <Notice tone="alert">Not saved: {refused.message}</Notice>
       ) : (
-        problem && <p className="text-xs text-owe">Not saved yet: {problem} It&apos;s tried again by itself.</p>
+        problem && <p className="text-small text-alert">Not saved yet: {problem} It&apos;s tried again by itself.</p>
       )}
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +165,7 @@ function WaitingRow({ waiting: w, onCorrect, onAgain }: { waiting: Waiting } & A
           <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
             Keep
           </Button>
-          <Button size="sm" variant="danger" onClick={() => dropWaiting(w.id)}>
+          <Button size="sm" variant="primary" onClick={() => dropWaiting(w.id)}>
             Discard
           </Button>
         </div>
@@ -183,7 +181,7 @@ function WaitingRow({ waiting: w, onCorrect, onAgain }: { waiting: Waiting } & A
               Try again
             </Button>
           ) : (
-            <Link href={`/groups/${w.group}`} className="inline-flex h-10 items-center rounded-lg border border-border px-3 text-[13px] font-medium hover:bg-subtle md:h-8">
+            <Link href={`/groups/${w.group}`} className={buttonClass("secondary", "sm")}>
               Open the group
             </Link>
           )}

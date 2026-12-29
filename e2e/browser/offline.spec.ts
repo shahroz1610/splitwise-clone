@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { fillSignIn, newTab, openTab, signInAs, stat, twoFrames } from "../support/browser";
+import { expectBalance, expectShare, fillSignIn, groupLink, newTab, openMore, openSplit, openTab, signInAs, signOut, twoFrames } from "../support/browser";
 import { type Connection, expect, onDevice, test, untilKept } from "../support/connection";
 import { createAccount, type Group, newGroup, newUser, PASSWORD } from "../support/fixtures";
 
@@ -39,7 +39,7 @@ test("offline, the groups and an opened one are there as last loaded, with when 
   const { anna, group } = await flat(page);
   const never = await newGroup(anna, { name: "NeverOpened", people: ["Ben"] });
   await page.goto("/");
-  await page.getByRole("link", { name: /SecretFlat/ }).click();
+  await groupLink(page, "SecretFlat").click();
   await expect(page.getByText("SecretDinner")).toBeVisible();
   await untilKept(page, "/api/groups", stateOf(group));
   await expect(note(page)).toHaveCount(0);
@@ -48,7 +48,7 @@ test("offline, the groups and an opened one are there as last loaded, with when 
   await page.reload();
   await expect(note(page)).toContainText("No connection");
   await expect(note(page)).toContainText(String(new Date().getFullYear()));
-  await expect(stat(page, "Your balance")).toHaveText("+€10.00");
+  await expectBalance(page, "You are owed", "€10.00");
   // The browser's own cache could hide that something is missing in ours, which the system clears less readily.
   const missing = await page.evaluate(async () => {
     const files = performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname);
@@ -59,7 +59,7 @@ test("offline, the groups and an opened one are there as last loaded, with when 
   expect(missing.missing).toEqual([]);
 
   await page.getByText("SecretDinner").click();
-  await expect(dialog(page)).toContainText("Ben owes €10.00");
+  await expectShare(dialog(page), "Ben €10.00");
   await dialog(page).getByRole("button", { name: "Close" }).click();
   await openTab(page, "Balances");
   await expect(page.getByRole("main")).toContainText("€10.00");
@@ -70,14 +70,14 @@ test("offline, the groups and an opened one are there as last loaded, with when 
 
   await page.goto("/");
   await expect(note(page)).toBeVisible();
-  await page.getByRole("link", { name: /SecretFlat/ }).click();
+  await groupLink(page, "SecretFlat").click();
   await expect(page.getByText("SecretDinner")).toBeVisible();
   await page.goto("/");
-  await page.getByRole("link", { name: /NeverOpened/ }).click();
+  await groupLink(page, "NeverOpened").click();
   await expect(page.getByText("This group wasn't opened on this device yet")).toBeVisible();
   await expect(page).toHaveURL(`/groups/${never.id}`);
   await page.getByRole("link", { name: "Your groups" }).click();
-  await page.getByRole("link", { name: /NeverOpened/ }).click();
+  await groupLink(page, "NeverOpened").click();
   await expect(page.getByText("This group wasn't opened on this device yet")).toBeVisible();
 
   // Back online it's noticed without doing anything.
@@ -89,7 +89,7 @@ test("offline, the groups and an opened one are there as last loaded, with when 
 test("an expense that's added offline waits, can be changed or discarded, and is sent once", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
+  await expect(groupLink(page, "SecretFlat")).toBeVisible();
   await open(page, group);
   await connection.cut(context);
   await page.reload();
@@ -97,7 +97,7 @@ test("an expense that's added offline waits, can be changed or discarded, and is
   await add(page, "Taxi", "9");
   await add(page, "Mistake", "5");
   await expect(waiting(page)).toContainText("no balance counts them yet");
-  await expect(stat(page, "Your balance")).toHaveText("+€10.00");
+  await expectBalance(page, "You are owed", "€10.00");
 
   await page.reload();
   await expect(waiting(page)).toContainText("Taxi");
@@ -136,6 +136,8 @@ test("offline takes another currency with a typed rate, several payers and items
 
   await fill(page, "Night bus", "1000");
   await expect(dialog(page).getByText("Photos, scans and exchange rates need a connection.")).toBeVisible();
+  await openMore(dialog(page));
+  await expect(dialog(page).getByLabel("Notes (optional)")).toBeVisible();
   await expect(dialog(page).getByLabel("Repeat")).toHaveCount(0);
   await dialog(page).getByLabel("Currency").selectOption("THB");
   await dialog(page).getByLabel("1 THB in EUR").fill("0.025");
@@ -148,6 +150,7 @@ test("offline takes another currency with a typed rate, several payers and items
   await expect(dialog(page)).toHaveCount(0);
 
   await fill(page, "Hotel", "60");
+  await openSplit(dialog(page));
   await dialog(page).getByLabel("Paid by").selectOption("several");
   await dialog(page).getByLabel("Anna paid").fill("20");
   await dialog(page).getByLabel("Ben paid").fill("40");
@@ -351,7 +354,8 @@ test("a refused one stays and says why, the others go on, and it can be correcte
   await connection.cut(context);
   await add(page, "WithCleo");
   await fill(page, "Without", "7");
-  await dialog(page).getByRole("button", { name: "Exact" }).click();
+  await openSplit(dialog(page));
+  await dialog(page).getByRole("button", { name: "Exact", exact: true }).click();
   await dialog(page).getByLabel("Anna exact").fill("7");
   await dialog(page).getByLabel("Ben exact").fill("0");
   await dialog(page).getByLabel("Cleo exact").fill("0");
@@ -385,8 +389,9 @@ test("a refused one with someone who has been deleted shows them until they're r
   await open(page, group);
   await connection.cut(context);
   await fill(page, "Lamp", "9");
+  await openSplit(dialog(page));
   await dialog(page).getByLabel("Paid by").selectOption(Cleo);
-  await dialog(page).getByRole("button", { name: "Ben" }).click();
+  await dialog(page).getByRole("button", { name: "Ben", exact: true }).click();
   await save(page).click();
   await expect(dialog(page)).toHaveCount(0);
   await anna.must("DELETE", group.path(`/members/${Cleo}`));
@@ -415,7 +420,7 @@ test("removed from a group: nothing of it stays, except what was waiting, which 
   await page.context().clearCookies();
   await signInAs(page, ben);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
+  await expect(groupLink(page, "SecretFlat")).toBeVisible();
   await open(page, group);
   await connection.cut(context);
   await add(page, "Taxi");
@@ -431,7 +436,7 @@ test("removed from a group: nothing of it stays, except what was waiting, which 
   await page.goto("/");
   await expect(note(page)).toBeVisible();
   await expect(waiting(page)).toContainText("Taxi");
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toHaveCount(0);
+  await expect(groupLink(page, "SecretFlat")).toHaveCount(0);
   await connection.restore(context);
   await expect(waiting(page)).toContainText("you're no longer in it");
   await waiting(page).getByRole("button", { name: "Discard…" }).click();
@@ -443,7 +448,7 @@ test("removed from a group: nothing of it stays, except what was waiting, which 
 test("signing out offline takes everything along, in all windows, after asking about what's waiting", async ({ page, connection, context }) => {
   const { group } = await flat(page);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
+  await expect(groupLink(page, "SecretFlat")).toBeVisible();
   await open(page, group);
   const other = await newTab(context);
   await open(other, group);
@@ -456,12 +461,11 @@ test("signing out offline takes everything along, in all windows, after asking a
     asked.push(d.message());
     return agree ? d.accept() : d.dismiss();
   });
-  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
-  await signOut.click();
+  await signOut(page);
   await expect.poll(() => asked).toEqual([expect.stringContaining("hasn't been sent yet. If you sign out, it's lost.")]);
   await expect(waiting(page)).toContainText("Taxi");
   agree = true;
-  await signOut.click();
+  await signOut(page);
   await expect(page.getByText("the session couldn't be ended for good")).toBeVisible();
   for (const p of [page, other]) {
     await expect(p.getByLabel("Email")).toBeVisible();
@@ -482,7 +486,7 @@ test("the next person on the device sees nothing of the last one, whose waiting 
   const { anna, group } = await flat(page);
   const ben = await createAccount("Ben");
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
+  await expect(groupLink(page, "SecretFlat")).toBeVisible();
   await open(page, group);
   await connection.cut(context);
   await add(page, "Taxi");
@@ -512,7 +516,7 @@ test("the next person on the device sees nothing of the last one, whose waiting 
   await context.clearCookies();
   await page.goto("/");
   await fillSignIn(page, anna.email, PASSWORD);
-  await expect(page.getByRole("link", { name: /SecretFlat/ })).toBeVisible();
+  await expect(groupLink(page, "SecretFlat")).toBeVisible();
   await expect.poll(() => saved(group)).toEqual(["SecretDinner", "Taxi"]);
   await expect.poll(async () => (await onDevice(page)).waiting).toEqual([]);
 });
@@ -534,7 +538,7 @@ test("signing out keeps what someone else has waiting, and neither asks about it
     asked.push(d.message());
     return d.accept();
   });
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(page.getByText("An expense that was added offline is still on this device.")).toBeVisible();
   await expect(page.getByText(/Secret|Taxi/)).toHaveCount(0);
   expect(asked).toEqual([]);
@@ -562,7 +566,7 @@ test("an answer that comes late, here or in another window, doesn't bring the si
   };
   await Promise.all([focus(page), focus(other)]);
   await expect.poll(() => slow).toBe(2);
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await page.waitForTimeout(3000);
   connection.happens = () => null;
   expect((await context.cookies()).filter((c) => c.name.startsWith("sb-"))).toEqual([]);
@@ -612,7 +616,7 @@ test("a new version of the app replaces what's kept of the old one, and what's w
   connection.happens = () => null;
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())!.update());
   await open(page, group);
-  await expect.poll(() => page.evaluate(() => caches.keys())).toEqual(["splitwisely-v5"]);
+  await expect.poll(() => page.evaluate(() => caches.keys())).toEqual(["splitwisely-v6"]);
 
   await connection.cut(context);
   await add(page, "Taxi");
@@ -634,7 +638,7 @@ test("a new version of the app replaces what's kept of the old one, and what's w
   await page.reload();
   await expect.poll(kept).toEqual({ page: true, file: true });
   // Nothing of the version before is left.
-  expect(await page.evaluate(async () => (await (await caches.open("splitwisely-v5")).keys()).map((r) => new URL(r.url).pathname).sort())).toEqual([
+  expect(await page.evaluate(async () => (await (await caches.open("splitwisely-v6")).keys()).map((r) => new URL(r.url).pathname).sort())).toEqual([
     "/_next/static/new.js",
     "/icons/icon-192.png",
     "/icons/icon-512.png",

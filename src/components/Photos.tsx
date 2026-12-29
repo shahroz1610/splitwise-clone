@@ -6,7 +6,8 @@ import { flushSync } from "react-dom";
 import { MAX_PHOTOS, type NewPhoto, newPhoto } from "@/lib/photos";
 import { NoAnswer } from "@/lib/request";
 import { scalePhoto } from "@/lib/scale-photo";
-import { useGroup } from "./store";
+import { Section } from "./Details";
+import { useCloseGuard, useGroup } from "./store";
 import { Button, cx, ErrorText } from "./ui";
 
 type Api = ReturnType<typeof useGroup>["api"];
@@ -93,28 +94,28 @@ export function AddPhotos({
       {paused ? null : room > 0 ? (
         <div className="flex flex-wrap gap-2">
           {/* Without a touch screen there's hardly ever a camera behind this, only the same list of files. */}
-          <Button size="sm" type="button" className="hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()} disabled={off}>
-            <Camera size={15} /> Take photo
+          <Button type="button" className="hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()} disabled={off}>
+            <Camera size={18} aria-hidden /> Take photo
           </Button>
-          <Button size="sm" type="button" onClick={() => library.current?.click()} disabled={off}>
-            <ImagePlus size={15} /> {preparing ? "Preparing…" : "Add photos"}
+          <Button type="button" onClick={() => library.current?.click()} disabled={off}>
+            <ImagePlus size={18} aria-hidden /> {preparing ? "Preparing…" : "Add photos"}
           </Button>
         </div>
       ) : (
-        <p className="text-xs text-muted">That&apos;s the most photos an expense can have.</p>
+        <p className="text-small text-muted">That&apos;s the most photos an expense can have.</p>
       )}
       <ErrorText>{error}</ErrorText>
     </div>
   );
 }
 
-export const thumbnail = "h-16 w-16 rounded-lg border border-border bg-subtle object-cover";
+export const thumbnail = "h-18 w-18 rounded-control border border-border bg-subtle object-cover";
 
 /** Photos that are still only in this browser, each with an `action` under it if there is one. */
 export function PendingPhotos({ photos, onRemove, action }: { photos: NewPhoto[]; onRemove?: (photo: NewPhoto) => void; action?: (photo: NewPhoto, index: number) => ReactNode }) {
   if (!photos.length) return null;
   return (
-    <ul className={cx("flex flex-wrap", action ? "gap-3" : "gap-2")}>
+    <ul className={cx("flex flex-wrap gap-4", onRemove && "pt-2")}>
       {photos.map((photo, i) => (
         <li key={photo.id} className="relative space-y-1.5">
           <LocalImage blob={photo.blob} alt={`New photo ${i + 1}`} />
@@ -122,10 +123,13 @@ export function PendingPhotos({ photos, onRemove, action }: { photos: NewPhoto[]
             <button
               type="button"
               onClick={() => onRemove(photo)}
-              className="absolute -top-2 -right-2 rounded-full border border-border bg-surface p-1 text-muted hover:text-danger"
+              // Larger than what's drawn, for fingers.
+              className="group absolute -top-4 -right-4 flex h-11 w-11 touch-manipulation items-center justify-center rounded-full"
               aria-label={`Leave out new photo ${i + 1}`}
             >
-              <X size={14} />
+              <span className="flex h-7 w-7 items-center justify-center rounded-full border border-field bg-surface text-fg transition-colors group-hover:bg-subtle">
+                <X size={16} aria-hidden />
+              </span>
             </button>
           )}
           {action?.(photo, i)}
@@ -150,11 +154,16 @@ function LocalImage({ blob, alt }: { blob: Blob; alt: string }) {
 export function ExpensePhotos({ expenseId, description }: { expenseId: string; description: string }) {
   const { groupId, state, api } = useGroup();
   const ids = state!.photos[expenseId] ?? [];
+  const [preparing, setPreparing] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [result, setResult] = useState(NOTHING_FAILED);
   const [open, setOpen] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
   const { failed, error } = result;
+  useCloseGuard(() => {
+    if (preparing || uploading) return "Photos are still being added. Close this anyway? Any that can't be added will be lost.";
+    return failed.length ? `Close this without adding the ${failed.length === 1 ? "photo? It" : "photos? They"} will be lost.` : null;
+  });
 
   async function upload(photos: NewPhoto[]) {
     setUploading(photos.length);
@@ -171,8 +180,7 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
 
   const source = (id: string) => `/api/groups/${groupId}/expenses/${expenseId}/photos/${id}`;
   return (
-    <section ref={section} tabIndex={-1} className="mt-5 space-y-3 border-t border-border pt-4 outline-none" aria-label="Photos">
-      <h3 className="text-[13px] font-medium text-muted">Photos</h3>
+    <Section title="Photos" ref={section} tabIndex={-1} className="space-y-3">
       {ids.length > 0 && (
         <ul className="flex flex-wrap gap-2">
           {ids.map((id, i) => (
@@ -182,7 +190,7 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
                 data-photo={id}
                 onClick={() => setOpen(id)}
                 aria-label={`Open photo ${i + 1} of ${ids.length}`}
-                className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+                className="block touch-manipulation rounded-control"
               >
                 {/* biome-ignore lint/performance/noImgElement: only this browser's session can load it, not the image optimizer */}
                 <img src={source(id)} alt="" loading="lazy" className={thumbnail} />
@@ -192,25 +200,23 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
         </ul>
       )}
       {uploading > 0 && (
-        <p className="text-sm text-muted" role="status">
+        <p className="text-muted" role="status">
           Adding {count(uploading)}…
         </p>
       )}
       {failed.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-3">
           <PendingPhotos photos={failed} />
           <ErrorText>{error}</ErrorText>
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => upload(failed)}>
-              Try again
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setResult(NOTHING_FAILED)}>
+            <Button onClick={() => upload(failed)}>Try again</Button>
+            <Button variant="ghost" onClick={() => setResult(NOTHING_FAILED)}>
               Leave out
             </Button>
           </div>
         </div>
       )}
-      <AddPhotos room={MAX_PHOTOS - ids.length} onAdd={upload} paused={uploading > 0 || failed.length > 0} />
+      <AddPhotos room={MAX_PHOTOS - ids.length} onAdd={upload} onPreparing={setPreparing} paused={uploading > 0 || failed.length > 0} />
       {open && (
         <PhotoViewer
           ids={ids}
@@ -221,7 +227,7 @@ export function ExpensePhotos({ expenseId, description }: { expenseId: string; d
           onClose={close}
         />
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -304,7 +310,7 @@ function PhotoViewer({
   }
 
   const round =
-    "flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-white";
+    "flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-[#f0f1f5]/12 transition-colors hover:bg-[#f0f1f5]/24 disabled:opacity-30 focus-visible:outline-[#f0f1f5]";
   return (
     <dialog
       ref={dialog}
@@ -314,7 +320,8 @@ function PhotoViewer({
         e.preventDefault();
         onClose(id);
       }}
-      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col bg-black text-white"
+      // Dark in both themes, so that only the photo is bright.
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col bg-[#041720] text-[#f0f1f5]"
     >
       <div className="flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <button ref={closeButton} type="button" onClick={() => onClose(id)} className={round} aria-label="Close photo">
@@ -339,19 +346,21 @@ function PhotoViewer({
       </div>
       <div className="px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {error && (
-          <div className="mb-3">
+          <div className="mx-auto mb-3 max-w-sm">
             <ErrorText>{error}</ErrorText>
           </div>
         )}
         {confirming ? (
-          <div className="flex flex-wrap items-center justify-center gap-2 text-sm">
-            <span className="mr-2">Remove this photo for good?</span>
-            <Button size="sm" className="text-fg" onClick={() => setConfirming(false)} disabled={busy}>
-              Keep
-            </Button>
-            <Button size="sm" variant="danger" onClick={confirmRemove} disabled={busy}>
-              Remove
-            </Button>
+          <div className="mx-auto max-w-sm rounded-card bg-surface p-4 text-fg">
+            <p className="font-semibold">Remove this photo for good?</p>
+            <div className="mt-3 flex gap-3">
+              <Button className="flex-1" onClick={() => setConfirming(false)} disabled={busy}>
+                Keep
+              </Button>
+              <Button className="flex-1" variant="primary" onClick={confirmRemove} disabled={busy}>
+                Remove
+              </Button>
+            </div>
           </div>
         ) : (
           ids.length > 1 && (

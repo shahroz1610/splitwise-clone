@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
+import { editPayment, expect, expectBalance, groupLink, holdNext, INTERCEPT, openPerson, openSplit, openTab, signInAs, test, twoFrames } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 // Answers that come after someone went on to something else.
@@ -84,23 +84,37 @@ test("what's typed never moves to something else, whatever opens that", async ({
   await group.addPayment(Ben, Anna, 200);
   await page.goto(`/groups/${group.id}`);
   // These buttons are behind the open dialog, so nobody can reach them. This stands for anything else that opens a dialog.
-  const openBehind = (name: string, n = 0) =>
+  const openBehind = (name: string | RegExp, n = 0) =>
     page
       .getByRole("main")
-      .getByRole("button", { name, exact: true, includeHidden: true })
+      .getByRole("button", { name, includeHidden: true })
       .nth(n)
       .evaluate((button: HTMLElement) => button.click());
 
   await page.getByRole("button", { name: /^Repeating/ }).click();
   await typeTaxi(page);
+  // It asks first, and whoever says no still has it.
+  const asked: string[] = [];
+  let agree = false;
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    return agree ? d.accept() : d.dismiss();
+  });
+  await openBehind("Edit repeating Rent");
+  await expect.poll(() => asked).toEqual(["Close this without saving? What you entered will be lost."]);
+  await expect(field(page, "Description")).toHaveValue("Taxi");
+  agree = true;
   await openBehind("Edit repeating Rent");
   await expect(field(page, "Description")).toHaveValue("Rent");
+  expect(asked).toHaveLength(2);
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
 
-  await openBehind("Edit payment", 0);
+  await openBehind(/Ben paid you/, 0);
+  await dialog(page, "Payment details").getByRole("button", { name: "Edit" }).click();
   await expect(field(page, "Amount (EUR)")).toHaveValue(/^[12]\.00$/);
   await field(page, "Amount (EUR)").fill("77");
-  await openBehind("Edit payment", 1);
+  await openBehind(/Ben paid you/, 1);
+  await dialog(page, "Payment details").getByRole("button", { name: "Edit" }).click();
   await expect(field(page, "Amount (EUR)")).toHaveValue(/^[12]\.00$/);
 });
 
@@ -119,10 +133,14 @@ test("a delete or save that takes a while doesn't close what was opened since", 
   await expect(page.getByRole("main").getByRole("button", { name: /Lunch/ })).toHaveCount(0);
   await expectTaxi(page);
 
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  await editPayment(page, "Ben paid you");
   await field(page, "Amount (EUR)").fill("5");
   letGo = await holdNext(page, "PATCH", "/payments/");
   await page.getByRole("dialog").locator("button[type=submit]").click();
+  page.once("dialog", (d) => {
+    expect(d.message()).toContain("This is still being saved.");
+    return d.accept();
+  });
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await typeTaxi(page);
   await letGo();
@@ -145,7 +163,7 @@ test("a payment can't be changed while it's being saved, and can again if that f
   const amount = field(page, "Amount (EUR)");
   await form.getByLabel("Who paid").selectOption(Ben);
   await form.getByLabel("Paid to").selectOption(Anna);
-  const suggestion = form.getByRole("button", { name: /use this/ });
+  const suggestion = form.getByRole("button", { name: /Use this amount$/ });
   const plus = form.getByRole("button", { name: "Plus" });
   await amount.fill("5");
   await expect(plus).toBeVisible();
@@ -203,6 +221,7 @@ test("an expense can't be changed while it's being saved, and can again if that 
 
   await field(page, "Description").fill("Dinner");
   await field(page, "Amount (EUR)").fill("20");
+  await openSplit(form);
   await form.getByLabel("Paid by").selectOption("Several people…");
   await field(page, "Anna paid").fill("20");
   // The ones of the field before go a moment later.
@@ -212,7 +231,7 @@ test("an expense can't be changed while it's being saved, and can again if that 
   await failed("Anna paid", "20");
 
   await form.getByLabel("Paid by").selectOption(Anna);
-  await form.getByRole("button", { name: "Exact" }).click();
+  await form.getByRole("button", { name: "Exact", exact: true }).click();
   await field(page, "Ben exact").fill("20");
   await save("Ben exact");
   await failed("Ben exact", "20");
@@ -241,7 +260,7 @@ test("a group that's created after cancelling is only added to the list", async 
   await page.getByRole("button", { name: "Cancel" }).click();
   await start("Office");
   await letGo();
-  await expect(page.getByRole("link", { name: /Trip/, includeHidden: true })).toBeVisible();
+  await expect(groupLink(page, "Trip", true)).toBeVisible();
   await expect(field(page, "Group name")).toHaveValue("Office");
   await expect(page).toHaveURL("/");
 });
@@ -262,10 +281,47 @@ test("a file that takes a while to read waits until the open dialog is closed", 
   await expect(dialog(page, "Import from Splitwise")).toBeVisible();
 });
 
+test("a change that fails after someone else signed in says nothing to them", async ({ page }) => {
+  const ben = await newUser("Ben");
+  const { anna, group, Anna, Ben } = await flat(page);
+  await group.join(ben, "Ben");
+  await group.addExpense({ paidBy: Anna, among: [Ben], cents: 1000 });
+  const alert = page.getByRole("alert").filter({ hasText: "Not today." });
+  const toggle = page.getByRole("switch", { name: "Simplify debts" });
+  for (const next of [null, ben]) {
+    await signInAs(page, anna);
+    await page.goto("about:blank");
+    await page.goto(`/groups/${group.id}#balances`);
+    await expectBalance(page, "You are owed", "€10.00");
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    await page.route("**/settings", async (route) => {
+      await held;
+      await route.fulfill({ status: 500, json: { error: "Not today." } });
+    });
+    const sent = page.waitForRequest("**/settings");
+    await toggle.click();
+    await sent;
+    if (next) {
+      // In another tab.
+      await signInAs(page, next);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expectBalance(page, "You owe", "€10.00");
+    }
+    const answer = page.waitForResponse("**/settings");
+    letGo();
+    await (await answer).finished();
+    await twoFrames(page);
+    // Whoever made the change is told.
+    await expect(alert).toHaveCount(next ? 0 : 1);
+    await page.unroute("**/settings");
+  }
+});
+
 test("names typed while another one is being saved aren't lost", async ({ page }) => {
   const { group } = await flat(page);
   await page.goto(`/groups/${group.id}#people`);
-  const add = page.getByPlaceholder("Add a person by name");
+  const add = page.getByLabel("Add a person");
   await add.fill("Dan");
   let letGo = await holdNext(page, "POST", "/members");
   await add.press("Enter");
@@ -274,6 +330,7 @@ test("names typed while another one is being saved aren't lost", async ({ page }
   await expect(add).toHaveValue("");
   await expect(add).toBeEditable();
 
+  await openPerson(page, "Ben");
   await page.getByRole("button", { name: "Rename Ben" }).click();
   const rename = page
     .getByRole("main")

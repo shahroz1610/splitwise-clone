@@ -1,12 +1,14 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { currentSubscription, inTime } from "@/lib/browser-push";
 import { isInstalled } from "@/lib/device";
 import { countWaiting, dropEverything, forgetSession } from "@/lib/kept";
 import { dropAllDrafts } from "@/lib/payment-draft";
 import { NoAnswer, request, stopRequests, timeLimit } from "@/lib/request";
-import { FailedAlert } from "./ui";
+import type { Member } from "@/lib/types";
+import { Avatar, FailedAlert, Menu } from "./ui";
 
 // Without a connection. The other two reasons for the first one come from the server.
 const NOT_ENDED =
@@ -17,13 +19,14 @@ const NOT_CLEARED = "You're signed out, but what was kept on this device for off
 /**
  * Sign out here, or with `everywhere` on all of the account's devices, then load the group list from scratch (or the same page, with `stay`) so nothing from this account
  * stays in memory. It works without a connection too: then the browser forgets the sign-in, and everything that was kept here for this `account` goes
- * either way. Render `signOutError` anywhere: it shows above the page if signing out didn't work.
+ * either way. Render `signOutError` anywhere: it shows above the page if signing out didn't work. `mayLeave` asks before something open is lost.
  */
-export function useSignOut(account: string | undefined, { stay = false } = {}) {
+export function useSignOut(account: string | undefined, { stay = false, mayLeave }: { stay?: boolean; mayLeave?: () => boolean } = {}) {
   const [failed, setFailed] = useState(false);
 
   async function leave(everywhere: boolean) {
     setFailed(false);
+    if (mayLeave && !mayLeave()) return;
     // Not what others have waiting here: that stays, and the sign-in screen says so.
     const waiting = account === undefined ? 0 : await countWaiting(account);
     const lost =
@@ -64,4 +67,39 @@ export function useSignOut(account: string | undefined, { stay = false } = {}) {
   );
 
   return { signOut: () => leave(false), signOutEverywhere: () => leave(true), signOutError };
+}
+
+/** The button for the account, with what there is to do with it. In a group it shows them the way they are there, with `named` also by name. */
+export function AccountMenu({
+  viewer,
+  member,
+  named,
+  mayLeave,
+}: {
+  viewer: { email: string; account: string; name?: string; avatar_url?: string | null };
+  member?: Member | null;
+  named?: boolean;
+  mayLeave?: () => boolean;
+}) {
+  const { signOut, signOutError } = useSignOut(viewer.account, { mayLeave });
+  const person = member ?? { name: viewer.name ?? viewer.email, avatar_url: viewer.avatar_url };
+  return (
+    <>
+      <Menu
+        label={named ? `Account: ${person.name}` : "Account"}
+        trigger={
+          <>
+            <Avatar member={person} size={32} />
+            {named && <span className="min-w-0 flex-1 truncate text-left text-sm font-semibold">{person.name}</span>}
+          </>
+        }
+        header={<span className="break-words">{viewer.email}</span>}
+        items={[{ label: "Sign out", icon: LogOut, onSelect: signOut }]}
+        side={named ? "top" : "bottom"}
+        align={named ? "start" : "end"}
+        className={named ? "w-full gap-2.5 px-2 hover:bg-subtle" : undefined}
+      />
+      {signOutError}
+    </>
+  );
 }

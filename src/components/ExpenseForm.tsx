@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ScanText } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { balanceChange } from "@/lib/balances";
 import { billError, billTotal, itemLabel, splitBill } from "@/lib/bill";
 import { readAmount } from "@/lib/calculator";
 import { GENERAL } from "@/lib/categories";
 import { toCorrect } from "@/lib/correct-waiting";
-import { unitOf, unitToInput } from "@/lib/currency";
+import { convertParts, unitOf, unitToInput } from "@/lib/currency";
 import { usableDefault } from "@/lib/default-split";
 import { isInstalled } from "@/lib/device";
 import { dropWaiting, keepingSince, keepWaiting, type Waiting } from "@/lib/kept";
@@ -14,20 +17,20 @@ import { joinNames } from "@/lib/names";
 import { newId } from "@/lib/new-id";
 import { MAX_PHOTOS, type NewPhoto } from "@/lib/photos";
 import { ApiError, NoAnswer, timeLimit } from "@/lib/request";
-import { FREQUENCIES, MAX_DAYS_BACK } from "@/lib/schedules";
+import { FREQUENCIES, frequencyLabel, MAX_DAYS_BACK } from "@/lib/schedules";
 import { sentAs } from "@/lib/send-waiting";
 import { computeSplits, payersError } from "@/lib/splits";
 import { isVisible } from "@/lib/text";
 import type { Bill, Expense, ExpenseInput, ExpenseKind, Frequency, Scan, Schedule, ScheduleInput, SplitType } from "@/lib/types";
 import { AmountInput } from "./AmountInput";
-import { type BillDraft, fillBill, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
+import { type BillDraft, fillBill, goToProblem, onBill, readBill, unclearBill, usedItems } from "./BillEditor";
 import { CurrencySelect, draftRate, ExchangeFields, readExchange } from "./Exchange";
-import { draftPayers, PayersEditor } from "./PayersEditor";
+import { draftPayers, leftToPay, PayersEditor } from "./PayersEditor";
 import { AddPhotos, PendingPhotos, uploadPhotos } from "./Photos";
 import { ScanPhotos } from "./ScanPhotos";
-import { allValues, draftEntries, draftSplit, equalDraft, filled, SplitEditor, unclearEntry, withType } from "./SplitEditor";
-import { type PicksUsed, personName, useGroup, usePeople } from "./store";
-import { Button, cx, ErrorText, Field, formatDate, Input, inputClass, isoDate, Locked, Modal, Segmented, Select, today } from "./ui";
+import { allValues, draftEntries, draftSplit, equalDraft, filled, goToItems, leftToSplit, SplitEditor, splitInWords, unclearEntry, withType } from "./SplitEditor";
+import { type PicksUsed, personName, useCloseGuard, useGroup, usePeople } from "./store";
+import { Button, cx, Disclosure, ErrorText, Field, formatDate, Input, inputClass, isoDate, Locked, Modal, Notice, Segmented, Select, today } from "./ui";
 
 /** Stands for no one in particular in the list of people. */
 const SEVERAL = "several";
@@ -54,7 +57,7 @@ export function ExpenseForm({
   waiting?: Waiting;
   onClose: () => void;
 }) {
-  const { groupId, activeMembers, state, asOf, category: categoryOf, meId, api, reload } = useGroup();
+  const { groupId, activeMembers, state, asOf, category: categoryOf, meId, member, api, reload, say, fmt: fmtOwn } = useGroup();
   const own = state?.settings.currency ?? "USD";
   const [unsent] = useState(() => waiting && toCorrect(waiting.input, own));
   /** What the form starts out with. */
@@ -114,21 +117,25 @@ export function ExpenseForm({
   /** Null once they turn out to be gone. */
   const [picks, setPicks] = useState(initialPicks ?? null);
   const [error, setError] = useState<string | null>(null);
+  const form = useRef<HTMLFormElement>(null);
   const errorBox = useRef<HTMLParagraphElement>(null);
-  /** How often it was tried, so that the same error is scrolled to again. */
-  const [tries, setTries] = useState(0);
-  // It's at the end, which on a phone is most likely out of sight: then it would look as if nothing had happened.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const payersBox = useRef<HTMLDivElement>(null);
+  const splitBox = useRef<HTMLDivElement>(null);
+  const takeTotal = useRef<HTMLButtonElement>(null);
+  const amountId = useId();
+  // It stays in sight at the bottom of the form, and so does the total of the items, which has to be above it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: how high it is depends on what it says
   useLayoutEffect(() => {
-    if (error) errorBox.current?.scrollIntoView({ block: "nearest" });
-  }, [error, tries]);
+    const height = errorBox.current?.offsetHeight;
+    form.current?.style.setProperty("--under-total", height ? `${height + 8}px` : "calc(-1rem - 2px)");
+  }, [error]);
   /** What's being sent at the moment. */
   const [sending, setSending] = useState<"expense" | "photos" | null>(null);
   const saving = sending !== null;
   /** Photos to upload once the expense is saved. */
   const [photos, setPhotos] = useState<NewPhoto[]>([]);
   /** Set when the expense is saved but not all of its photos are. From then on it's only about those, so that nothing is saved twice. */
-  const [savedId, setSavedId] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; done: string } | null>(null);
   /** A new expense keeps its id however often it's sent, so that it's only saved once. The account and the currency belong to what's entered here. */
   const [sentId, setSentId] = useState(() => (waiting?.refused?.saved === null ? newId() : (waiting?.id ?? newId())));
   /** Which one on this device this is about, if there is one. */
@@ -160,10 +167,11 @@ export function ExpenseForm({
     question.current = () => {
       if (sending === "expense") return "This is still being saved. Close it anyway? If that fails, what you entered will be lost.";
       if (sending === "photos") return "Photos are still being added. Close this anyway? Any that can't be added will be lost.";
-      if (savedId) return "Close this without adding the photos? The expense is saved, but they will be lost.";
+      if (saved) return "Close this without adding the photos? The expense is saved, but they will be lost.";
       return preparing || asText(entered) !== asText(initial) ? "Close this without saving? What you entered will be lost." : null;
     };
   });
+  useCloseGuard(() => question.current());
   const close = useCallback(() => {
     const asked = question.current();
     if (!asked || window.confirm(asked)) onClose();
@@ -189,6 +197,32 @@ export function ExpenseForm({
   const notByItem = income ? "Money back can't be split by item." : repeats ? "An expense that repeats can't be split by item." : null;
   /** How the items differ from an amount that was typed before, if they do. */
   const difference = bill && amount.trim() ? differenceTo(typed.cents) : null;
+
+  /** Everyone who paid or takes part. */
+  const involved = [
+    ...(several ? draftPayers(paid, people, unit).map((p) => p.member_id) : [paidBy]),
+    ...(bill ? bill.items.flatMap((i) => i.member_ids) : draftEntries(split, people, unit.decimals).map((e) => e.member_id)),
+  ];
+  const leftToAssign = [several ? leftToPay(paid, people, amountPaid, unit) : 0, leftToSplit(split, people, amountPaid, unit.decimals)];
+  /** Something about who paid and who takes part has to be looked at: money that nobody has yet, or someone who's no longer in the group. */
+  const needsLook = leftToAssign.some(Boolean) || people.some((p) => p.archived && involved.includes(p.id));
+  const [peopleOpen, setPeopleOpen] = useState(
+    needsLook || Boolean(initialPicks || waiting?.refused) || (source !== null && (source.split_type !== "equal" || source.payers.length > 1)),
+  );
+  const [moreOpen, setMoreOpen] = useState(schedule !== undefined);
+  useEffect(() => {
+    if (needsLook) setPeopleOpen(true);
+  }, [needsLook]);
+
+  const nameOf = (id: string) => {
+    const person = people.find((p) => p.id === id) ?? member(id);
+    return id === meId ? "you" : person ? personName(person) : "someone";
+  };
+  const payerCount = draftPayers(paid, people, unit).length;
+  const paidInWords = several ? (payerCount > 1 ? `${payerCount} people` : "several people") : nameOf(paidBy);
+  const peopleInWords = `${income ? "Received" : "Paid"} by ${paidInWords}, ${splitInWords(split, people, unit.decimals, nameOf)}`;
+  const canRepeat = !expense && !waiting && (!offline || repeats);
+  const chosenMore = [income && "Money back", repeats && frequencyLabel(repeat), notes.trim()].filter(Boolean);
 
   function differenceTo(entered: number) {
     if (Number.isNaN(entered)) return `“${amount.trim()}”, which you entered as the amount, can't be read.`;
@@ -224,6 +258,7 @@ export function ExpenseForm({
     const add = how === "add";
     const next = fillBill(split.bill, scan, add, unit);
     setSplit((d) => ({ ...withType(d, "itemized", people), bill: fillBill(d.bill, scan, add, unit) }));
+    setPeopleOpen(true);
 
     const total = (draft: typeof next) => billTotal(readBill(draft, unit));
     const alone = total(fillBill(split.bill, scan, false, unit));
@@ -238,7 +273,7 @@ export function ExpenseForm({
     } else if (!add && scan.total_cents !== null && scan.total_cents !== typed.cents) {
       says.push(`The receipt says ${fmt(scan.total_cents)}. The amount you entered stays as it is.`);
     }
-    // Also here, because on a phone the items are far below.
+    // Also here, because the items are further up.
     if (scan.total_cents !== null && alone !== scan.total_cents)
       says.unshift(
         `Together that's ${fmt(alone)}, which is ${fmt(Math.abs(alone - scan.total_cents))} ${alone < scan.total_cents ? "less" : "more"} than the ${fmt(scan.total_cents)} on the receipt.`,
@@ -257,32 +292,58 @@ export function ExpenseForm({
     return [`Filled in from the receipt: ${joinNames(filledIn)}. Nothing is saved yet. Check it, and tap who had what.`, ...says, ...scan.notes];
   }
 
+  /** Say why it can't be saved like this, and go to where that's corrected. What's folded up there opens. */
+  function refuse(why: string, at?: "description" | "amount" | "payers" | "split" | "total" | "end") {
+    flushSync(() => {
+      setError(why);
+      if (at === "payers" || at === "split" || at === "total") setPeopleOpen(true);
+      if (at === "end") setMoreOpen(true);
+    });
+    if (at === "total") takeTotal.current?.focus();
+    else if (at === "split" && bill && !notByItem) goToProblem(splitBox.current!, bill);
+    else if (at === "payers" || at === "split") {
+      const box = (at === "payers" ? payersBox : splitBox).current!;
+      (box.querySelector<HTMLElement>("[aria-invalid=true]") ?? box.querySelector<HTMLElement>("li input, li button") ?? box.querySelector<HTMLElement>("select, button"))?.focus();
+    } else if (at) form.current!.querySelector<HTMLElement>(`[name="${at}"]`)?.focus();
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setTries((n) => n + 1);
-    if (!description.trim()) return setError("Add a description.");
-    if (notForeign) return setError(notForeign);
+    if (!description.trim()) return refuse("Add a description.", "description");
+    if (notForeign) return refuse(notForeign);
     if (bill) {
       const wrongBill = notByItem ? `${notByItem} Choose another way to split it.` : (unclearBill(split.bill, unit) ?? billError(bill));
-      if (wrongBill) return setError(wrongBill);
-      if (difference) return setError(`${difference} Correct the items, or use what they come to as the amount.`);
+      if (wrongBill) return refuse(wrongBill, "split");
+      if (difference) return refuse(`${difference} Correct the items, or use what they come to as the amount.`, "total");
     }
-    if (!(amountPaid > 0)) return setError(typed.error ?? "Enter an amount greater than zero.");
-    if (exchange && !exchange.rate) return setError(exchange.error ?? `Enter the exchange rate, or what it came to in ${own}.`);
-    if (!(amountCents > 0)) return setError(`At that rate it comes to nothing in ${own}.`);
+    if (!(amountPaid > 0)) return refuse(typed.error ?? "Enter an amount greater than zero.", "amount");
+    if (exchange && !exchange.rate) return refuse(exchange.error ?? `Enter the exchange rate, or what it came to in ${own}.`);
+    if (!(amountCents > 0)) return refuse(`At that rate it comes to nothing in ${own}.`);
     const payers = several ? draftPayers(paid, people, unit) : [{ member_id: paidBy, paid_cents: amountPaid }];
     const unclearPaid = several && people.map((p) => readAmount(paid[p.id] ?? "", unit.decimals).error).find(Boolean);
     const wrongPayers = unclearPaid || payersError(kind, amountPaid, payers, unit.decimals);
-    if (wrongPayers) return setError(wrongPayers);
+    if (wrongPayers) return refuse(wrongPayers, "payers");
     const unclear = !bill && unclearEntry(split, people, unit.decimals);
-    if (unclear) return setError(unclear);
+    if (unclear) return refuse(unclear, "split");
     const entries = bill ? [] : draftEntries(split, people, unit.decimals);
     const exact = split.type === "exact";
     const result = bill ? splitBill(bill, amountCents) : computeSplits(exact ? amountPaid : amountCents, split.type, entries, exact ? unit.decimals : 2);
-    if (!result.ok) return setError(result.error);
+    if (!result.ok) return refuse(result.error, "split");
 
-    if (repeats && endDate && endDate < date) return setError("The end date is before the first one.");
+    if (repeats && endDate && endDate < date) return refuse("The end date is before the first one.", "end");
+
+    /** What it changes for whoever is here, worked out as the server does it from the same numbers. */
+    const change = () => {
+      const paidParts = foreign ? convertParts(amountCents, payers, (p) => p.paid_cents) : payers.map((p) => p.paid_cents);
+      const shares = foreign && exact ? convertParts(amountCents, result.shares, (s) => s.share_cents) : result.shares.map((s) => s.share_cents);
+      const saved = {
+        kind,
+        payers: payers.map((p, i) => ({ ...p, paid_cents: paidParts[i] })),
+        splits: result.shares.map((s, i) => ({ ...s, share_cents: shares[i] })),
+      };
+      return meId ? balanceChange(saved as Expense, meId) : 0;
+    };
 
     const payload: Omit<ExpenseInput, "expense_date" | "original"> = {
       kind,
@@ -309,6 +370,7 @@ export function ExpenseForm({
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
         await api(schedule ? "PUT" : "POST", schedule ? `/schedules/${schedule.id}` : "/schedules", { ...input, seen });
+        say(schedule ? "Saved." : `Added. It repeats ${frequencyLabel(repeat).toLowerCase()}.`);
         return onClose();
       }
       const input: ExpenseInput = {
@@ -318,7 +380,7 @@ export function ExpenseForm({
       };
       const id = expense ? (await api<{ id: string }>("PUT", `/expenses/${expense.id}`, { ...input, seen, ...(picks && { picks }) })).id : await add(input);
       if (id === null) return onClose();
-      await addPhotos(id);
+      await addPhotos(id, expense || madeBefore ? "Saved." : addedInWords(change(), income, fmtOwn));
     } catch (err) {
       if (err instanceof ApiError && err.details.code === "changed_since") setSeen(err.details.seen as string);
       if (err instanceof ApiError && ["currency_changed", "changed_since", "picks_changed"].includes(String(err.details.code))) await reload();
@@ -378,22 +440,26 @@ export function ExpenseForm({
     }
   }
 
-  async function addPhotos(id: string) {
+  /** Upload the photos of what's saved. `done` is what to say if that's all of it. */
+  async function addPhotos(id: string, done: string) {
     if (photos.length) setSending("photos");
     const { failed, error } = await uploadPhotos(api, id, photos);
-    if (!failed.length) return onClose();
+    if (!failed.length) {
+      say(done);
+      return onClose();
+    }
     setPhotos(failed);
-    setSavedId(id);
+    setSaved({ id, done });
     setError(error);
   }
 
-  async function retry(id: string) {
+  async function retry({ id, done }: NonNullable<typeof saved>) {
     setError(null);
-    await addPhotos(id);
+    await addPhotos(id, done);
     setSending(null);
   }
 
-  if (savedId) {
+  if (saved) {
     return (
       <Modal
         open
@@ -402,17 +468,17 @@ export function ExpenseForm({
         title="Photos not added"
         footer={
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="ghost" className="whitespace-nowrap" onClick={onClose}>
               Leave out
             </Button>
-            <Button variant="primary" onClick={() => retry(savedId)} disabled={saving}>
+            <Button variant="primary" onClick={() => retry(saved)} disabled={saving}>
               {saving ? "Adding…" : "Try again"}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
-          <p className="text-sm">“{description.trim()}” is saved, but not all of its photos are.</p>
+          <p>“{description.trim()}” is saved, but not all of its photos are.</p>
           <PendingPhotos photos={photos} />
           <ErrorText>{error}</ErrorText>
         </div>
@@ -422,15 +488,25 @@ export function ExpenseForm({
 
   const canScan = state!.viewer.scan && !(offline && !photos.length);
   const removePhoto = saving ? undefined : (photo: NewPhoto) => setPhotos((list) => list.filter((p) => p !== photo));
-  // Next to the split if a receipt can fill that in.
-  const photoSection =
+  const receipt =
     offline && !photos.length ? (
-      <p className="text-xs text-muted">Photos, scans and exchange rates need a connection. Photos can be added once the expense is sent.</p>
+      <p className="text-small text-muted">Photos, scans and exchange rates need a connection. Photos can be added once the expense is sent.</p>
     ) : repeats ? (
-      !schedule && <p className="text-xs text-muted">Photos can be added to each expense once it&apos;s there.</p>
+      !schedule && <p className="text-small text-muted">Photos can be added to each expense once it&apos;s there.</p>
     ) : (
-      <div className="space-y-3">
-        <p className="text-[13px] font-medium text-muted">Photos of the receipt (optional)</p>
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            {canScan && !income && <ScanText size={18} className="shrink-0 text-muted" aria-hidden />}
+            {canScan && !income ? "Scan a receipt" : "Photos of the receipt"}
+          </p>
+          <AddPhotos
+            room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
+            onAdd={(more) => setPhotos((list) => [...list, ...more])}
+            onPreparing={setPreparing}
+            disabled={saving}
+          />
+        </div>
         {canScan && !income ? (
           <ScanPhotos
             photos={photos}
@@ -441,23 +517,25 @@ export function ExpenseForm({
             currency={currency}
             onBill={{ words: listed(split.bill), items: usedItems(split.bill).length }}
             onFill={fillIn}
+            onShow={() => {
+              flushSync(() => setPeopleOpen(true));
+              if (!goToItems(splitBox.current!)) splitBox.current!.querySelector<HTMLElement>("fieldset button")?.focus();
+            }}
           />
         ) : (
           <PendingPhotos photos={photos} onRemove={removePhoto} />
         )}
-        <AddPhotos
-          room={MAX_PHOTOS - photos.length - (expense ? (state!.photos[expense.id]?.length ?? 0) : 0)}
-          onAdd={(more) => setPhotos((list) => [...list, ...more])}
-          onPreparing={setPreparing}
-          disabled={saving}
-        />
       </div>
     );
+  // With more in it, all of it can still be seen.
+  const amountSize = (bill ? 0 : amount.length) > 9 ? "text-xl" : "text-[1.75rem] @xs:text-lead";
+  const amountLook = cx("h-16 font-semibold tracking-tight tabular placeholder:font-medium placeholder:text-field", amountSize);
 
   return (
     <Modal
       open
       wide
+      full
       onClose={close}
       title={
         schedule ? "Edit what repeats" : income ? (expense ? "Edit money back" : "Add money back") : expense ? "Edit expense" : waiting ? "Expense to be sent" : "Add an expense"
@@ -474,67 +552,74 @@ export function ExpenseForm({
       }
     >
       <Locked value={saving}>
-        <form id="expense-form" onSubmit={submit} className="space-y-4">
-          {waiting?.refused && <ErrorText>Not saved: {waiting.refused.message}</ErrorText>}
-          {schedule && <p className="rounded-lg bg-subtle px-3 py-2 text-sm">This changes the ones still to come. Expenses that are already there stay as they are.</p>}
+        <form
+          ref={form}
+          id="expense-form"
+          onSubmit={submit}
+          className={cx(
+            "space-y-4 [&_:is(button,input,select,textarea)]:scroll-mb-32",
+            // The error at its end. The shadow covers what scrolls behind it, all around.
+            "[&>p]:sticky [&>p]:bottom-0 [&>p]:z-20 [&>p]:shadow-[0.75rem_0_0_0.5rem_var(--surface),-0.75rem_0_0_0.5rem_var(--surface),0_1rem_0_0.5rem_var(--surface)]",
+          )}
+        >
+          {waiting?.refused && (
+            <div>
+              <ErrorText>Not saved: {waiting.refused.message}</ErrorText>
+            </div>
+          )}
+          {schedule && <Notice>This changes the ones still to come. Expenses that are already there stay as they are.</Notice>}
+          {income && (
+            <Notice>
+              <b className="font-semibold">Money back.</b> A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.
+            </Notice>
+          )}
+
           <div>
-            <Segmented
-              options={[
-                { id: "expense", label: "Expense" },
-                { id: "income", label: "Money back" },
-              ]}
-              value={kind}
-              onChange={(k) => setKind(k as ExpenseKind)}
-            />
-            {income && <p className="mt-1.5 text-xs text-muted">A refund, a returned deposit or other money the group got. Whoever received it owes the others their share.</p>}
-          </div>
-          <div className={cx("grid grid-cols-1 gap-3", schedule ? "sm:grid-cols-[1fr_9rem]" : "sm:grid-cols-[1fr_14rem]")}>
-            <Field label="Description">
-              <Input
-                autoFocus
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
-                maxLength={120}
-              />
-            </Field>
-            <div className="flex gap-2">
+            <label htmlFor={amountId} className="mb-1.5 block text-sm font-semibold">
+              Amount
+            </label>
+            <div className="flex flex-wrap gap-2 [&>output]:text-left">
               {/* What repeats can't have a rate for days to come. */}
               {!schedule && (
-                <div className="w-22 shrink-0">
-                  <CurrencySelect value={currency} onChange={changeCurrency} />
+                <div className="w-23 shrink-0">
+                  <CurrencySelect value={currency} onChange={changeCurrency} className="h-16 font-semibold" />
                 </div>
               )}
-              <div className="min-w-0 flex-1">
-                <Field label={`Amount (${currency})`} hint={bill && "From the items below"}>
-                  {bill ? (
-                    <Input
-                      readOnly
-                      aria-label={`Amount (${currency})`}
-                      value={amountPaid > 0 ? unitToInput(amountPaid, unit) : ""}
-                      placeholder={unitToInput(0, unit)}
-                      className="bg-subtle text-right tabular"
-                    />
-                  ) : (
-                    <AmountInput
-                      label={`Amount (${currency})`}
-                      value={amount}
-                      onChange={setAmount}
-                      fmt={fmt}
-                      decimals={unit.decimals}
-                      placeholder={unitToInput(0, unit)}
-                      className="tabular text-right"
-                    />
-                  )}
-                </Field>
-              </div>
+              {bill ? (
+                <Input
+                  id={amountId}
+                  readOnly
+                  aria-label={`Amount (${currency})`}
+                  value={amountPaid > 0 ? unitToInput(amountPaid, unit) : ""}
+                  placeholder={unitToInput(0, unit)}
+                  className={cx(amountLook, "min-w-0 flex-1 border-transparent bg-subtle")}
+                />
+              ) : (
+                <AmountInput
+                  id={amountId}
+                  name="amount"
+                  // An amount and a word is all that most need. What's changed later can be anything.
+                  autoFocus={!source}
+                  label={`Amount (${currency})`}
+                  value={amount}
+                  onChange={setAmount}
+                  fmt={fmt}
+                  decimals={unit.decimals}
+                  placeholder={unitToInput(0, unit)}
+                  className={amountLook}
+                  wrapperClassName="min-w-0 flex-1"
+                />
+              )}
             </div>
+            {bill && <p className="mt-1.5 text-small text-muted">From the items below</p>}
           </div>
 
           {notForeign ? (
-            <ErrorText>
-              {notForeign} Choose {own} as the currency, or add it each time.
-            </ErrorText>
+            <div>
+              <ErrorText>
+                {notForeign} Choose {own} as the currency, or add it each time.
+              </ErrorText>
+            </div>
           ) : (
             foreign && (
               <ExchangeFields
@@ -549,23 +634,98 @@ export function ExpenseForm({
             )
           )}
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Field label={income ? "Who received it" : "Paid by"}>
-              <Select
-                value={several ? SEVERAL : paidBy}
-                onChange={(e) => {
-                  setSeveral(e.target.value === SEVERAL);
-                  if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
-                }}
-              >
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.id === meId ? `${p.name} (you)` : personName(p)}
-                  </option>
-                ))}
-                {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
-              </Select>
-            </Field>
+          <Field label="Description">
+            <Input
+              name="description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={income ? "Refund, returned deposit…" : "Dinner, groceries, rent…"}
+              maxLength={120}
+            />
+          </Field>
+
+          <Disclosure
+            label={peopleInWords}
+            summary={peopleOpen ? undefined : "Change"}
+            open={peopleOpen}
+            onOpenChange={setPeopleOpen}
+            // The label is a sentence here, so that's what gets the room.
+            className={cx(
+              "[&>button]:min-h-13 [&>button]:bg-subtle [&>button]:px-3.5 [&>button]:py-2 [&>div]:pt-4 [&>div]:pb-1",
+              "[&>button>span:first-child]:flex-1 [&>button>span:first-child]:shrink [&>button>span:first-child]:text-body [&>button>span:first-child]:font-medium [&>button>span:first-child]:text-balance [&>button>span:first-child]:break-words",
+              "[&>button>span:nth-child(2)]:flex-none [&>button>span:nth-child(2)]:font-semibold [&>button>span:nth-child(2)]:text-link",
+            )}
+          >
+            <div className="space-y-6">
+              <div ref={payersBox} className="space-y-4">
+                <Field label={income ? "Who received it" : "Paid by"}>
+                  <Select
+                    value={several ? SEVERAL : paidBy}
+                    onChange={(e) => {
+                      setSeveral(e.target.value === SEVERAL);
+                      if (e.target.value !== SEVERAL) setPaidBy(e.target.value);
+                    }}
+                  >
+                    {people.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id === meId ? `${p.name} (you)` : personName(p)}
+                      </option>
+                    ))}
+                    {(people.length > 1 || several) && <option value={SEVERAL}>Several people…</option>}
+                  </Select>
+                </Field>
+                {several && (
+                  <PayersEditor
+                    people={people}
+                    paid={paid}
+                    first={paidBy}
+                    onChange={(change) => setPaid((p) => ({ ...p, ...change }))}
+                    amount={amountPaid}
+                    unit={unit}
+                    income={income}
+                  />
+                )}
+              </div>
+
+              {initialPicks && bill && (
+                <Notice tone={notPicked.length ? "alert" : "info"}>
+                  <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
+                  {notPicked.length > 0 && (
+                    <p className="mt-1 font-semibold">
+                      Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
+                    </p>
+                  )}
+                </Notice>
+              )}
+
+              <div ref={splitBox}>
+                <SplitEditor
+                  people={people}
+                  draft={split}
+                  onChange={setSplit}
+                  amountCents={amountCents}
+                  paid={foreign ? { amount: amountPaid, unit } : undefined}
+                  income={income}
+                  byItem={{
+                    refused: notByItem,
+                    onType: changeType,
+                    notice: difference && (
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                        <p className="min-w-40 flex-1 text-small font-medium text-alert">{difference}</p>
+                        {amountPaid > 0 && (
+                          <Button ref={takeTotal} type="button" size="sm" onClick={() => setAmount("")}>
+                            Use {fmt(amountPaid)} as the amount
+                          </Button>
+                        )}
+                      </div>
+                    ),
+                  }}
+                />
+              </div>
+            </div>
+          </Disclosure>
+
+          <div className="grid grid-cols-2 gap-3">
             <Field label={schedule ? "Next one on" : repeats ? "First one on" : "Date"}>
               <Input
                 type="date"
@@ -575,101 +735,88 @@ export function ExpenseForm({
                 required
               />
             </Field>
-            <div className="col-span-2 sm:col-span-1">
-              <Field label="Category">
-                <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
-                  {state!.categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
+            <Field label="Category">
+              <Select value={categoryOf(category).id} onChange={(e) => setCategory(e.target.value)}>
+                {state!.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
           </div>
 
-          {!expense && !waiting && (!offline || repeats) && (
-            <div>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Repeat">
-                  <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
-                    {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
-                    {FREQUENCIES.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                {repeats && (
-                  <Field label="Until (optional)">
-                    <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
-                  </Field>
-                )}
-              </div>
-              {repeats && <p className="mt-1.5 text-xs text-muted">{repeatHint(repeat, date, !schedule)}</p>}
-            </div>
-          )}
+          {receipt}
 
-          {several && (
-            <PayersEditor people={people} paid={paid} first={paidBy} onChange={(change) => setPaid((p) => ({ ...p, ...change }))} amount={amountPaid} unit={unit} income={income} />
-          )}
-
-          {initialPicks && bill && (
-            <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-sm">
-              <p>The people on the items are the ones who picked them. Look them over and save: that ends the link.</p>
-              {notPicked.length > 0 && (
-                <p className="font-medium break-words text-owe">
-                  Nobody is on {joinNames(notPicked)}. Choose who had {notPicked.length === 1 ? "it" : "them"}.
-                </p>
-              )}
-            </div>
-          )}
-
-          {canScan && photoSection}
-
-          <SplitEditor
-            people={people}
-            draft={split}
-            onChange={setSplit}
-            amountCents={amountCents}
-            paid={foreign ? { amount: amountPaid, unit } : undefined}
-            income={income}
-            byItem={{
-              refused: notByItem,
-              onType: changeType,
-              notice: difference && (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-owe">{difference}</p>
-                  {amountPaid > 0 && (
-                    <Button type="button" size="sm" onClick={() => setAmount("")}>
-                      Use {fmt(amountPaid)} as the amount
-                    </Button>
-                  )}
+          <Disclosure
+            label="More options"
+            summary={chosenMore.join(" · ") || (canRepeat ? "Repeat, notes, money back" : "Notes, money back")}
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            className="border-t-2 border-rule pt-2"
+          >
+            <div className="space-y-4 pt-1">
+              {canRepeat && (
+                <div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Repeat">
+                      <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
+                        {!schedule && <option value={ONCE}>Doesn&apos;t repeat</option>}
+                        {FREQUENCIES.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    {repeats && (
+                      <Field label="Until (optional)">
+                        <Input type="date" name="end" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={date} />
+                      </Field>
+                    )}
+                  </div>
+                  {repeats && <p className="mt-2 text-small text-muted">{repeatHint(repeat, date, !schedule)}</p>}
                 </div>
-              ),
-            }}
-          />
+              )}
 
-          <Field label="Notes (optional)">
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={2}
-              maxLength={1000}
-              readOnly={saving}
-              className={cx(inputClass, "h-auto py-2")}
-              placeholder="Anything worth remembering"
-            />
-          </Field>
+              <Field label="Notes (optional)">
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={2}
+                  maxLength={1000}
+                  readOnly={saving}
+                  className={cx(inputClass, "h-auto py-2.5")}
+                  placeholder="Anything worth remembering"
+                />
+              </Field>
 
-          {!canScan && photoSection}
+              <div>
+                <p className="mb-1.5 text-sm font-semibold">Kind</p>
+                <Segmented
+                  options={[
+                    { id: "expense", label: "Expense" },
+                    { id: "income", label: "Money back" },
+                  ]}
+                  value={kind}
+                  onChange={(k) => setKind(k as ExpenseKind)}
+                />
+                {!income && <p className="mt-2 text-small text-muted">Money back is a refund, a returned deposit or other money the group got.</p>}
+              </div>
+            </div>
+          </Disclosure>
 
           <ErrorText ref={errorBox}>{error}</ErrorText>
         </form>
       </Locked>
     </Modal>
   );
+}
+
+/** What to say about a new expense that changed someone's balance by this much. */
+function addedInWords(change: number, income: boolean, fmt: (cents: number) => string) {
+  if (!change) return "Added.";
+  return `Added. ${change > 0 ? (income ? "You're owed" : "You lent") : income ? "You owe" : "You borrowed"} ${fmt(Math.abs(change))}.`;
 }
 
 /** What's on a bill, for a list: "1 item", "tip". */

@@ -1,4 +1,5 @@
-import { expect, openTab, signInAs, stat, test } from "../support/browser";
+import { devices } from "@playwright/test";
+import { expect, expectBalance, INTERCEPT, openTab, signInAs, test, twoFrames } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 const CSV = `Date,Description,Category,Cost,Currency,Anna,Benny,Cleo
@@ -71,7 +72,7 @@ test("look at a file from Splitwise, say who is who, import it, and import it ag
   await openTab(page, "Activity");
   await expect(page.getByText("Imported 2 expenses and 1 payment from Splitwise, and added Cleo to the group")).toBeVisible();
   await openTab(page, "Expenses");
-  await expect(stat(page, "Your balance")).toHaveText("+€35.00");
+  await expectBalance(page, "You are owed", "€35.00");
   await expect(page.getByRole("button", { name: /Dinner, by the sea/ })).toBeVisible();
 });
 
@@ -93,4 +94,108 @@ test("every row that may be there already can be left out by itself, however man
   await expect(page.getByText("Imported 129 expenses and 0 payments.")).toBeVisible();
   const names = (await group.state()).expenses.map((e) => e.description);
   expect([names.length, names.includes("New 128"), names.includes("New 129")]).toEqual([259, true, false]);
+});
+
+test.describe("another file while the preview of one is next to the page", () => {
+  const { isMobile, hasTouch } = devices["Desktop Chrome"];
+  test.use({ ...INTERCEPT, viewport: { width: 1440, height: 900 }, isMobile, hasTouch });
+
+  /** One expense of 30 euros that Anna paid and the others share, with a column for each of `people`. */
+  const file = (what: string, people: string[]) => {
+    const share = 30 / (people.length - 1);
+    const net = people.map((name) => (name === "Anna" ? "30.00" : `-${share.toFixed(2)}`));
+    return upload(`Date,Description,Category,Cost,Currency,${people.join(",")}\n\n2026-07-04,${what},General,30.00,EUR,${net.join(",")}\n`);
+  };
+
+  for (const [what, second, late] of [
+    ["with the people in another order", ["Cleo", "Anna", "Ben"], false],
+    ["with one more person", ["Dan", "Anna", "Ben", "Cleo"], false],
+    ["and the first one's answer comes after the second's", ["Cleo", "Anna", "Ben"], true],
+  ] as const) {
+    test(`${what}: it starts afresh, and what's imported is right`, async ({ page }) => {
+      const anna = await newUser("Anna");
+      const group = await newGroup(anna, { name: "Trip", currency: "EUR", people: ["Ben", "Cleo"] });
+      await signInAs(page, anna);
+      const asked: string[] = [];
+      page.on("dialog", (d) => {
+        asked.push(d.message());
+        return d.dismiss();
+      });
+      await page.goto(`/groups/${group.id}#settings`);
+      const input = page.getByLabel("File from Splitwise");
+      const dialog = page.getByRole("dialog", { name: "Import from Splitwise" });
+      let letGo = () => {};
+      const held = new Promise<void>((resolve) => (letGo = resolve));
+      const first = (r: { postData(): string | null }) => Boolean(r.postData()?.includes("First"));
+      if (late)
+        await page.route("**/import/preview", async (route) => {
+          if (first(route.request())) await held;
+          await route.continue();
+        });
+      const asksFirst = page.waitForRequest((r) => r.url().endsWith("/import/preview") && first(r));
+      await input.setInputFiles(file("First", ["Anna", "Ben", "Cleo"]));
+      await asksFirst;
+      if (!late) await expect(dialog.getByLabel("Ben is")).toHaveValue(group.people.Ben);
+      await input.setInputFiles(file("Second", [...second]));
+      // The order of the rows says whose file it is.
+      const rows = dialog.getByRole("combobox");
+      const expected = second.map((name) => (name === "Dan" ? "" : group.people[name]));
+      const check = async () => {
+        await expect(dialog).toHaveCount(1);
+        await expect.poll(() => rows.evaluateAll((all) => all.map((el) => (el as HTMLSelectElement).value))).toEqual(expected);
+      };
+      await check();
+      if (late) {
+        const answer = page.waitForResponse((r) => r.url().endsWith("/import/preview") && first(r.request()));
+        letGo();
+        await (await answer).finished();
+        await twoFrames(page);
+        await check();
+      }
+      const save = dialog.getByRole("button", { name: "Import 1 row" });
+      if (second.length > 3) {
+        await expect(save).toBeDisabled();
+        await dialog.getByLabel("Dan is").selectOption("Someone new");
+      }
+      const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/import"));
+      await save.click();
+      const body = (await sent).postDataJSON();
+      expect(body.csv).toContain("Second");
+      expect(body.people).toEqual(second.map((name) => (name === "Dan" ? { name } : { member_id: group.people[name] })));
+      await expect(page.getByText("Imported 1 expense and 0 payments.")).toBeVisible();
+      const { expenses, members } = await group.state();
+      expect(expenses).toMatchObject([{ description: "Second", amount_cents: 3000 }]);
+      const share = 3000 / (second.length - 1);
+      const names = Object.fromEntries(expenses[0].splits.filter((s) => s.share_cents).map((s) => [members.find((m) => m.id === s.member_id)!.name, s.share_cents]));
+      expect(names).toEqual(Object.fromEntries(second.filter((name) => name !== "Anna").map((name) => [name, share])));
+      expect(asked).toEqual([]);
+    });
+  }
+
+  test("asks first if something was chosen for the one that's there", async ({ page }) => {
+    const anna = await newUser("Anna");
+    const group = await newGroup(anna, { name: "Trip", currency: "EUR", people: ["Ben", "Cleo"] });
+    await signInAs(page, anna);
+    const asked: string[] = [];
+    let yes = false;
+    page.on("dialog", (d) => {
+      asked.push(d.message());
+      return yes ? d.accept() : d.dismiss();
+    });
+    await page.goto(`/groups/${group.id}#settings`);
+    const input = page.getByLabel("File from Splitwise");
+    const dialog = page.getByRole("dialog", { name: "Import from Splitwise" });
+    await input.setInputFiles(file("First", ["Anna", "Benny", "Cleo"]));
+    await dialog.getByLabel("Benny is").selectOption("Ben");
+    const other = file("Second", ["Cleo", "Anna", "Ben"]);
+    await input.setInputFiles(other);
+    const question = "Close this without importing? What you chose here will be lost.";
+    await expect.poll(() => asked).toEqual([question]);
+    await expect(dialog.getByLabel("Benny is")).toHaveValue(group.people.Ben);
+    yes = true;
+    await input.setInputFiles(other);
+    for (const name of ["Cleo", "Anna", "Ben"]) await expect(dialog.getByLabel(`${name} is`)).toHaveValue(group.people[name]);
+    await expect(dialog.getByRole("combobox")).toHaveCount(3);
+    expect(asked).toEqual([question, question]);
+  });
 });
