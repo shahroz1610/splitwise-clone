@@ -2,8 +2,9 @@
 
 import { useSyncExternalStore } from "react";
 import App from "./App";
+import { CenteredCard } from "./AuthScreen";
 import { Groups } from "./Groups";
-import { Loading } from "./ui";
+import { Button, buttonClass, Loading } from "./ui";
 
 const never = () => () => {};
 
@@ -23,14 +24,18 @@ export function OfflinePage() {
   const groupId = /^\/groups\/([0-9a-f-]{36})\/?$/.exec(path)?.[1];
   if (groupId) return <App key={groupId} groupId={groupId} />;
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-center">
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-lg font-semibold text-accent-fg">S</div>
-      <h1 className="text-xl font-semibold tracking-tight">You&apos;re offline</h1>
-      <p className="mt-2 max-w-xs text-sm text-muted">This page needs a connection. Try again when you&apos;re back online.</p>
-      {/* A full page load on purpose: only a real request tells if we're back online. */}
-      <a href="/" className="mt-6 inline-flex h-11 items-center rounded-lg bg-accent px-4 text-base font-medium text-accent-fg">
-        Your groups
-      </a>
-    </main>
+    <CenteredCard>
+      <h2 className="text-section">You&apos;re offline</h2>
+      <p className="mt-1 text-muted">This page needs a connection. Try again when you&apos;re back online.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {/* Full page loads on purpose: only a real request tells if we're back online. */}
+        <Button variant="primary" onClick={() => window.location.reload()}>
+          Try again
+        </Button>
+        <a href="/" className={buttonClass()}>
+          Your groups
+        </a>
+      </div>
+    </CenteredCard>
   );
 }

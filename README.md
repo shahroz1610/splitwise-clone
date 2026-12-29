@@ -9,7 +9,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 
 - **Groups** — the home screen lists your groups with your balance in each and an overall total per currency
   (different currencies are never added together). Each group has its own people, currency and settings.
-- **Invite links** — anyone in a group can copy its link from Settings, or replace it, which stops the old one working.
+- **Invite links** — anyone in a group can copy its link under **Group**, or replace it there, which stops the old one working.
 - **Expenses** — description, amount, who paid (one person, or several who each paid part), date, category, notes. Split **equally**, by **exact amounts**,
   **percentages**, or **shares**, with a live per-person preview and a button that shares
   out what's left of an exact or percent split. Amounts can be typed as `1,250.00` or `1.250,00`,
@@ -24,11 +24,12 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   after 14 days. If the bill changes meanwhile, an item with another name or another amount keeps its picks, but one with both counts as another item and loses them. Only people in the group can be chosen, so add anyone who's missing first.
 - **Other currencies** — choose the currency next to the amount and enter everything as it's on the receipt. It looks up the exchange rate of that day, and shows what it comes to in
   the group's currency. Correct the rate, or the total to what your bank took. Both the original amount and the rate stay with the expense. [How it works](#expenses-in-other-currencies).
-- **Asks before closing** — closing an expense form with something unsaved in it asks first, and so does reloading the page.
+- **Asks before closing** — closing a form with something unsaved in it asks first, and so does opening something else in its place. That goes for a comment you haven't sent, too.
+  With an expense, an import or a comment, reloading the page asks too.
 - **Money back** — refunds, returned deposits and other income, shared the same way. Whoever received it owes the others their part,
   and it's taken off what the group spent.
-- **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** when adding an expense, and it's added every week, every 2 weeks, every
-  month or every year, on the right day where you are. Something from the 31st is on the last day of shorter months. The list above the expenses
+- **Repeating expenses** — rent, internet, a cleaner: choose **Repeat** under **More options** when adding an expense, and it's added every week, every 2 weeks, every
+  month or every year, on the right day where you are. Something from the 31st is on the last day of shorter months. **Repeating** above the expenses
   shows what's next, and is where to change or stop one. That's only ever about the ones still to come: expenses that are already there stay
   as they are, and can be changed or deleted one by one. If someone in it leaves the group, it's paused and says so until you choose who's in it
   now; the ones missed meanwhile aren't added later. What's due by now is always added before one is changed or stopped, or someone is removed.
@@ -37,33 +38,34 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Receipt photos** — up to five per expense, from the camera or your photos. They're made smaller before they're sent, and lose where they were
   taken. iPhone photos in HEIC format work where the browser can open them, such as in Safari. Removing a photo deletes it for good.
   The server takes files of up to 4 MB, 25 megapixels and 8,000 pixels on the longest side, which is more than the app sends.
-- **Scan receipts** — add a photo of a receipt to an expense, or open one that has a photo, and tap **Scan**. An AI service reads it and the form is filled in **by item**: items, tax, tip and
+- **Scan receipts** — add a photo of a receipt to an expense, or edit one that has a photo, and tap **Scan**. An AI service reads it and the form is filled in **by item**: items, tax, tip and
   discount, and for a new expense also the description and date if you haven't changed them. Nothing is saved until you've checked it, said who had what (tap who had all of it, then change
   single items) and saved. If the items don't come to the total on the receipt, it says by how much. What can't be read stays empty and is named. Off until you
   [set it up](#scanning-receipts).
-- **Categories** — each group has its own list: add, rename and remove them in Settings, with an icon and a colour.
+- **Categories** — each group has its own list: add, rename and remove them under **Group → Categories**, with an icon and a colour.
   Expenses from a removed category move to General, which always stays.
-- **Default split** — choose in Settings how new expenses and money back start out: equally between some people, or by percentages or shares.
+- **Default split** — choose under **Group → Settings** how new expenses and money back start out: equally between some people, or by percentages or shares.
 - **Balances** — total balance per person and a "who owes whom" list. **Simplify debts** toggle minimises the number
   of payments (greedy largest-debtor ↔ largest-creditor matching, at most _n − 1_ payments); off shows plain pairwise debts.
-- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Payments can be edited and deleted. If someone else changes what's owed while you're
+- **Settle up** — record a payment between two people; one-click "Settle" on any debt prefills it. Tap a payment in the list for its details, where it can be edited and deleted. If someone else changes what's owed while you're
   paying, the form says so and keeps the amount, because that's what you paid. It also says if the same payment was recorded meanwhile.
 - **Pay off specific expenses** — tick what a payment is for, or tap **Settle this** in an expense's details. The expense then shows who has marked it as paid, and how much is
   still open. It's optional, and never changes a balance. [How it works](#paying-off-specific-expenses).
-- **Pay with UPI** — in groups in Indian rupees, add your own UPI ID under **Settings** if you like. Whoever settles up with you then sees it, with a button to copy it and a QR code
+- **Pay with UPI** — in groups in Indian rupees, add your own UPI ID under **Group → Settings** if you like. Whoever settles up with you then sees it, with a button to copy it and a QR code
   with the amount filled in. The app doesn't handle the money: they pay in their own UPI app and record the payment here. [How it works](#paying-with-upi).
-- **Notifications** — turn them on under **Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
+- **Notifications** — turn them on under **Group → Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
   expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
 - **Offline** — without a connection the installed app shows your groups as they were last loaded, says when that was, and takes new expenses, which are sent once there's a connection
   again. [How it works](#offline-use).
 - **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
   have no notifications for the group, it says so instead.
-- **People** — add, rename, delete (if they have no history, such as a comment or something deleted) or archive (once settled up) members.
+- **People** — in **Balances**: add, rename, delete (if they have no history, such as a comment or something deleted) or archive (**Remove from group**, once settled up) members.
+  Archived ones are under **Former members**, where they can be restored.
 - **Personal view** — everything is shown from the signed-in member's side: "you owe / you are owed / you lent / you borrowed".
-- **Activity feed** — every change is logged with who made it. Deleted expenses and payments can be **restored** from here, exactly as they
+- **Activity feed** — every change is logged with who made it: under **Group**, the latest ones and **All activity**. Deleted expenses and payments can be **restored** there or under **Deleted items**, exactly as they
   were, except that one from a category removed since goes to General. They're kept indefinitely, so nothing is ever erased by deleting it.
-  The list shows the latest 200 changes; **Deleted items** next to it has everything that can be restored, however old.
+  The feed shows the latest 200 changes; **Deleted items** has everything that can be restored, however old.
 - **Insights** — spending by category, by month, and paid-vs-share per person; whole group or just your share. Money back is
   taken off its category and month.
 - **Export** — every expense and payment as a CSV file, with a column for each person's share. When several people paid, "Paid by"
@@ -72,7 +74,11 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   semicolons: import the file with **Data → From Text/CSV** instead.
 - **Import from Splitwise** — bring in a group's expenses and payments from the spreadsheet Splitwise exports. You see what's in it and say who
   is who before anything is saved, and importing a newer export later only adds what's new. [How it works](#importing-from-splitwise).
-- **Settings** — group name, display currency, invite link, categories, default split, simplify-debts default, and signing out, here or on all devices.
+- **Settings** — under **Group**: group name, display currency, simplify debts, default split, export and import, your UPI ID, notifications, and signing out, here or on all devices.
+- **Phone and computer** — on a phone there are four tabs at the bottom, **Expenses**, **Balances**, **Insights** and **Group**, with the button to add an expense in the middle. On a wide
+  screen your groups are on the left, and details and forms open next to the list. Light or dark follows the device.
+
+What the app is for is in [`PRODUCT.md`](PRODUCT.md), and how it looks and why in [`DESIGN.md`](DESIGN.md).
 
 ## Access: sign-in, groups and invites
 
@@ -87,7 +93,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
   (not-yet-claimed) person or join as a new one. The link is stored in `members.auth_user_id`, once per group,
   so every later visit is just signing in. The invite is kept through Google sign-in and the email code.
 - **The link is the key.** Codes are 128 random bits. Anyone who has one can join, so send it only to the group and
-  replace it in **Settings** if it gets out.
+  replace it under **Group** if it gets out.
 - **Only a group's active members can see or change its data.** To everyone else the group looks like it doesn't exist. The one exception is what a link for picking items shows.
 - **A link for picking shows one bill to whoever has it**: its description, date, items, amounts, tax, tip and discount, the group's name, the names and colors of the people who are
   in the group now, and who picked what. Not who paid or who's on the items, no balances, notes, comments, photos, other expenses or email addresses, and not who has an account.
@@ -126,7 +132,7 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Notifications go through the push service of the browser's maker** (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them. The
   server only sends to those, because the address comes from the browser. Each belongs to one sign-in and stops when that ends. When someone else signs in
   where an account was left signed in, that account's are turned off there.
-- **Signing out** is about the device you're on. **Sign out on all devices** in Settings is for a lost phone: it ends every sign-in of the account and
+- **Signing out**, in the account menu, is about the device you're on. **Sign out on all devices** under **Group → Settings** is for a lost phone: it ends every sign-in of the account and
   all of its notifications, and a new password does the same for the other devices. What a device already has on its screen stays there, and it can
   still load data for up to an hour, until its access token expires.
 - Money is stored as integer cents. Split amounts are computed on the server and saved atomically through the
@@ -140,7 +146,7 @@ A payment can say which expenses it's for, and how much of it goes to each. That
 
 - **What someone owes on an expense** is their share, divided between those who paid in proportion to what they paid. If two people owe each other on it, only the difference counts. For
   money back it's the other way round: whoever received it owes the others.
-- **In the form**, the open expenses between the two people are listed, newest first. The amount is the sum of what's ticked until you type another one. If that's less, the oldest are
+- **In the form**, **What it's for** lists the open expenses between the two people, newest first. The amount is the sum of what's ticked until you type another one. If that's less, the oldest are
   paid first and the last one partly; if it's more, the rest is a payment that isn't for any expense.
 - **"Marked as paid"** only means that a payment says so. A group that settles up with plain payments sees nothing about it on its expenses, because they may well be settled:
   that's under **Balances**. **Settle this** is only there for someone who still owes the other person. It isn't if the two are even between themselves, although with
@@ -214,7 +220,7 @@ apart from Safari's. So don't leave expenses waiting for weeks. If something can
 
 ## Importing from Splitwise
 
-On Splitwise's website, open the group and choose **Export as spreadsheet**. Then choose that file here under **Settings → Import from Splitwise**.
+On Splitwise's website, open the group and choose **Export as spreadsheet**. Then choose that file here under **Group → Settings → Import from Splitwise**.
 
 **What's in the file.** Splitwise doesn't document it. This is based on exports people have published and on open-source projects that read them: the columns
 `Date, Description, Category, Cost, Currency` in the language of the account, then one for each person, and a "Total balance" row for each
@@ -272,7 +278,7 @@ description. You can leave those out. If you import a changed one, delete the ol
    ```
 
    Open http://localhost:3000, create an account (or continue with Google), and create a group with the passcode. Then add
-   the others in **People** (they can claim their entry when they join) and send them the invite link from **Settings**.
+   the others under **Balances** (they can claim their entry when they join) and send them the invite link from **Group**.
 
 Bun is the package manager, type checker (`bun run typecheck`), test runner (`bun test`) and the runtime for Next.js. Use the
 version in `package.json` or newer; 1.3 can't read `bun.lock` and has no type checker.
@@ -310,7 +316,7 @@ bun test                                          # unit tests, no Docker needed
 bunx playwright install chromium --no-shell       # once, for the browser tests
 bun run test:e2e                                  # builds the app, then runs both suites below on it
 bun run test:api                                  # API and database rules, with bun test
-bun run test:browser                              # phone-sized Chromium, with Playwright
+bun run test:browser                              # Chromium, mostly phone-sized, with Playwright
 ```
 
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
@@ -468,7 +474,7 @@ the service role key it was built with, and its code shows every group's data to
 everyone who had joined still has access. It runs in one transaction, so if it fails nothing has changed. The old
 `settings` table is kept but no longer used.
 
-The passcode no longer lets people join: send them the invite link from **Settings**. If nobody had joined yet, no one can
+The passcode no longer lets people join: send them the invite link from **Group**. If nobody had joined yet, no one can
 open that screen, so read the code with `select name, invite_code from groups;` in the SQL editor and open `/join/<code>`.
 
 ## Project layout

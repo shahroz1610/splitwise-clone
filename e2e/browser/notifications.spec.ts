@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fillSignIn, openTab, signInAs, test } from "../support/browser";
+import { expect, fillSignIn, groupLink, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser, PASSWORD, stack, type User } from "../support/fixtures";
 import { Device } from "../support/push";
 import { readSession } from "../support/session";
@@ -103,7 +103,7 @@ test("whoever signs in after someone's session ended doesn't get their notificat
   await page.context().clearCookies();
   await page.goto("/");
   await fillSignIn(page, anna.email, PASSWORD);
-  await expect(page.getByRole("link", { name: /Flat/ })).toBeVisible();
+  await expect(groupLink(page, "Flat")).toBeVisible();
   await expect.poll(() => inBrowser(page)).toBeNull();
   await expect.poll(() => isOn(ben, device)).toBe(false);
   expect(await isOn(anna, device)).toBe(false);
@@ -142,7 +142,7 @@ test("the same account signing in again keeps them, and a server without keys do
   await page.context().clearCookies();
   await page.goto("/");
   await fillSignIn(page, ben.email, PASSWORD);
-  await page.getByRole("link", { name: /Flat/ }).click();
+  await groupLink(page, "Flat").click();
   await openTab(page, "Settings");
   await expect(toggle).toBeChecked();
   expect(await inBrowser(page)).toBe("1");

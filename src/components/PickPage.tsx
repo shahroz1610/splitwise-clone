@@ -1,6 +1,7 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, CircleCheck, Unlink } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { splitBill } from "@/lib/bill";
@@ -9,7 +10,7 @@ import { formatMoney } from "@/lib/money";
 import { joinNames } from "@/lib/names";
 import { ApiError, request, useLatest } from "@/lib/request";
 import type { PickView } from "@/lib/types";
-import { Avatar, Button, Card, cx, ErrorText, formatDate, isoDate, LoadFailed, Loading } from "./ui";
+import { Avatar, Button, Card, CardRule, cx, ErrorText, formatDate, isoDate, Money, Notice, Skeleton } from "./ui";
 
 const onHash = (changed: () => void) => {
   window.addEventListener("hashchange", changed);
@@ -24,7 +25,7 @@ export function PickPage() {
     () => window.location.hash.slice(1),
     () => null,
   );
-  return token === null ? <Loading /> : <Picker key={token} token={token} />;
+  return token === null ? <Opening /> : <Picker key={token} token={token} />;
 }
 
 const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
@@ -148,15 +149,32 @@ function Picker({ token }: { token: string }) {
   if (problem?.ended) {
     return (
       <Screen>
-        <Card className="p-6 text-center">
-          <p className="font-medium">This link doesn&apos;t work any more</p>
-          <p className="mt-1 text-sm text-muted">Ask whoever sent it to you for a new one.</p>
+        <Card className="px-6 py-8 text-center">
+          <Unlink size={24} className="mx-auto mb-3 text-muted" aria-hidden />
+          <h1 className="text-title">This link doesn&apos;t work any more</h1>
+          <p className="mt-2">Ask whoever sent it to you for a new one.</p>
+          <p className="mt-2 text-sm text-muted">A link stops working after a while, when it&apos;s turned off or replaced, or once the picks were used.</p>
+          <Link href="/" className="mt-3 inline-flex min-h-11 items-center font-semibold text-link underline underline-offset-2">
+            Go to Splitwisely
+          </Link>
         </Card>
       </Screen>
     );
   }
-  if (problem) return <LoadFailed title="Couldn't open the bill" message={problem.message} onRetry={load} />;
-  if (!view) return <Loading />;
+  if (problem) {
+    return (
+      <Screen>
+        <Card className="px-6 py-8 text-center">
+          <h1 className="text-title">Couldn&apos;t open the bill</h1>
+          <p className="mt-2 text-muted">{problem.message}</p>
+          <Button variant="primary" className="mt-4" onClick={load}>
+            Try again
+          </Button>
+        </Card>
+      </Screen>
+    );
+  }
+  if (!view) return <Opening />;
 
   const { people, picks } = view;
   const { fmt, ...bill } = printed(view.bill);
@@ -210,26 +228,77 @@ function Picker({ token }: { token: string }) {
     }
   }
 
+  const owes = person ? shareOf(view, person.id, ticked) : 0;
   return (
-    <Screen>
-      <Card className="p-5">
-        <p className="text-xs text-muted">{view.group_name}</p>
-        <h1 className="mt-0.5 text-lg leading-tight font-semibold break-words">{bill.description}</h1>
-        <p className="mt-1 text-sm text-muted">
-          {formatDate(bill.expense_date)} · <span className="tabular">{fmt(totalOf(bill))}</span>
-          {view.bill.original && <span className="tabular"> · {own(totalOf(view.bill))} in the group</span>}
+    <Screen
+      bar={
+        <>
+          <ErrorText>{error}</ErrorText>
+          {asking ? (
+            // biome-ignore lint/a11y/useSemanticElements: a fieldset can't get the focus
+            <div ref={question} role="group" aria-labelledby="replace-question" tabIndex={-1} className="space-y-3 outline-none">
+              <p id="replace-question" className="font-semibold">
+                Replace what was picked for {person?.name}?
+              </p>
+              <div className="flex gap-3">
+                <Button className="flex-1" onClick={stopAsking}>
+                  Go back
+                </Button>
+                <Button variant="primary" className="flex-1" onClick={save}>
+                  Replace
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-4">
+              <div ref={status} tabIndex={-1} className="min-w-0 flex-1 outline-none" role="status">
+                {person ? (
+                  <p>
+                    <span className="block text-sm font-semibold">You&apos;d owe </span>
+                    <Money cents={owes} currency={bill.currency} className={cx("text-[1.75rem] leading-9 font-semibold tracking-[-0.03em]", owes > 0 && "text-owe")} />
+                  </p>
+                ) : (
+                  <p className="font-semibold">Choose who you are</p>
+                )}
+                {saved ? (
+                  <p className="flex items-start gap-1.5 text-small">
+                    <CircleCheck size={16} className="mt-px shrink-0" aria-hidden />
+                    <span>
+                      <b className="font-semibold">Saved.</b> You can close this page.
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-small text-muted">{person ? "Going by what's picked so far" : "Then tick what you had."}</p>
+                )}
+              </div>
+              <Button variant="primary" size="lg" className="shrink-0" onClick={save} disabled={!person || !isEdited || saving}>
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          )}
+        </>
+      }
+    >
+      <div className="px-1">
+        <h1 className="text-title break-words">{bill.description}</h1>
+        <p className="mt-1 text-muted">
+          A bill in <span className="font-semibold break-words text-fg">{view.group_name}</span> from {formatDate(bill.expense_date)}
         </p>
-      </Card>
+        <p className="text-muted">
+          <span className="tabular">{fmt(totalOf(bill))}</span> in total
+          {view.bill.original && <span className="tabular">, {own(totalOf(view.bill))} in the group</span>}
+        </p>
+      </div>
 
       {notice && (
-        <p role="alert" className="rounded-xl border border-border bg-owe-soft px-4 py-3 text-sm text-owe">
+        <Notice tone="alert" role="alert">
           {notice}
-        </p>
+        </Notice>
       )}
 
-      <Card className="p-5">
+      <Card className="p-4">
         <fieldset>
-          <legend className="text-sm font-medium">Who are you?</legend>
+          <legend className="text-section">Who are you?</legend>
           <div className="mt-3 flex flex-wrap gap-2">
             {people.map((p) => (
               <button
@@ -239,60 +308,62 @@ function Picker({ token }: { token: string }) {
                 disabled={saving}
                 aria-pressed={p.id === me}
                 className={cx(
-                  "flex min-h-11 max-w-full touch-manipulation items-center gap-2 rounded-full border py-1.5 pr-3.5 pl-1.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg",
-                  p.id === me ? "border-fg bg-subtle font-medium" : "border-border hover:bg-subtle",
+                  "flex min-h-12 max-w-full touch-manipulation items-center gap-2.5 rounded-control border py-1.5 pr-4 pl-2.5 text-left font-semibold transition-colors",
+                  p.id === me ? "border-accent bg-subtle ring-1 ring-accent" : "border-field hover:bg-subtle/60",
                 )}
               >
-                <Avatar member={p} size={28} />
-                <span className="min-w-0 truncate">{p.name}</span>
-                {picks[p.id] && <Check size={14} className="shrink-0 text-owed" aria-label="has picked" />}
+                <Avatar member={p} size={32} />
+                <span className="min-w-0 break-words">{p.name}</span>
+                {picks[p.id] && (
+                  <span className="flex shrink-0 items-center gap-1 text-small font-medium text-muted">
+                    <Check size={16} aria-label="has picked" />
+                    <span aria-hidden>picked</span>
+                  </span>
+                )}
               </button>
             ))}
           </div>
         </fieldset>
-        <p className="mt-3 text-xs text-muted">Not in the list? Ask whoever sent you the link to add you to the group first.</p>
+        <p className="mt-3 text-small text-muted">Not in the list? Ask whoever sent you the link to add you to the group first.</p>
       </Card>
 
-      <Card className="py-2">
+      <Card className="overflow-hidden">
         <fieldset disabled={!person || saving}>
-          <legend className="sr-only">What did you have?</legend>
-          <p className="px-5 pt-3 pb-1 text-sm font-medium" aria-hidden>
-            What did you have?
-          </p>
-          <p className="px-5 pb-2 text-xs text-muted">
+          <legend className="px-4 pt-4 text-section">What did you have?</legend>
+          <p className="px-4 pt-0.5 pb-2 text-sm text-muted">
             {!person
               ? "Choose who you are first."
               : before.size > 0 && me !== mine
                 ? `Something was picked for ${person.name} already. It's ticked here.`
                 : "What several people tick is shared equally between them."}
           </p>
-          <ul aria-label="Items" className="divide-y divide-border">
+          <ul aria-label="Items" className="divide-y-2 divide-rule border-t-2 border-rule">
             {bill.items.map((i) => {
               const also = others(i.id);
               const on = ticked.has(i.id);
               return (
                 <li key={i.id}>
-                  <label className={cx("flex min-h-14 touch-manipulation items-center gap-3 px-5 py-2.5", person ? "cursor-pointer hover:bg-subtle" : "opacity-60")}>
+                  <label className={cx("flex min-h-14 touch-manipulation items-center gap-3 px-4 py-2.5", person && "cursor-pointer hover:bg-subtle/60")}>
                     <input type="checkbox" checked={on} onChange={() => toggle(i.id)} className="peer sr-only" />
                     <span
                       aria-hidden
                       className={cx(
-                        "flex h-6 w-6 shrink-0 items-center justify-center rounded-md border peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-fg",
-                        on ? "border-fg bg-fg text-bg" : "border-border",
+                        "flex h-6 w-6 shrink-0 items-center justify-center rounded-md border peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent",
+                        on ? "border-accent bg-accent text-accent-fg" : person ? "border-field" : "border-border bg-subtle",
                       )}
                     >
-                      {on && <Check size={15} strokeWidth={3} />}
+                      {on && <Check size={16} strokeWidth={2.25} />}
                     </span>
-                    <span className="min-w-0 flex-1 text-sm">
-                      <span className="block break-words">
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold break-words">
                         {i.name}
-                        {changed.has(i.id) && <span className="ml-2 rounded bg-owe-soft px-1.5 py-0.5 text-xs font-medium text-owe">Changed</span>}
+                        {changed.has(i.id) && <span className="ml-2 rounded bg-alert-soft px-1.5 py-0.5 text-small text-alert">Changed</span>}
                       </span>
-                      <span className="block text-xs break-words text-muted">
+                      <span className="block text-small break-words text-muted">
                         {also.length ? `${joinNames(also.map((p) => p.name))}${on ? " too" : ""}` : on ? "Only you" : "Nobody yet"}
                       </span>
                     </span>
-                    <span className="shrink-0 text-sm tabular">{fmt(i.amount_cents)}</span>
+                    <span className="shrink-0 tabular">{fmt(i.amount_cents)}</span>
                   </label>
                 </li>
               );
@@ -302,38 +373,10 @@ function Picker({ token }: { token: string }) {
         <Extras bill={bill} fmt={fmt} />
       </Card>
 
-      <p className="px-1 text-xs text-muted">
+      <p className="px-1 text-small text-muted">
         This only says what you had. Someone in the group looks it over before it counts. You can change it here until {formatDate(isoDate(new Date(view.expires_at)))}, or until
         it&apos;s used.
       </p>
-
-      <div className="sticky bottom-0 -mx-4 space-y-2 border-t border-border bg-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:mx-0 sm:rounded-t-xl sm:border-x">
-        <ErrorText>{error}</ErrorText>
-        {asking ? (
-          // biome-ignore lint/a11y/useSemanticElements: a fieldset can't get the focus
-          <div ref={question} role="group" aria-labelledby="replace-question" tabIndex={-1} className="flex flex-wrap items-center justify-end gap-2 outline-none">
-            <span id="replace-question" className="w-full text-sm sm:mr-auto sm:w-auto">
-              Replace what was picked for {person?.name}?
-            </span>
-            <Button variant="ghost" onClick={stopAsking}>
-              Go back
-            </Button>
-            <Button variant="danger" onClick={save}>
-              Replace
-            </Button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-3">
-            <div ref={status} tabIndex={-1} className="min-w-0 flex-1 outline-none" role="status">
-              <p className="font-semibold tabular">{person ? `You'd owe ${own(shareOf(view, person.id, ticked))}` : "Who are you?"}</p>
-              <p className="text-xs text-muted">{saved ? "Saved." : person ? "Going by what's picked so far" : "Then tick what you had."}</p>
-            </div>
-            <Button variant="primary" className="shrink-0" onClick={save} disabled={!person || !isEdited || saving}>
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        )}
-      </div>
     </Screen>
   );
 }
@@ -362,30 +405,54 @@ function Extras({ bill, fmt }: { bill: PickView["bill"]; fmt: (cents: number) =>
   ] as const;
   if (extras.every(([, cents]) => cents === 0)) return null;
   return (
-    <div className="space-y-1.5 border-t border-border px-5 py-3 text-sm text-muted">
-      {extras.map(
-        ([label, cents]) =>
-          cents !== 0 && (
-            <p key={label} className="flex justify-between gap-3">
-              {label} <span className="tabular">{fmt(cents)}</span>
-            </p>
-          ),
-      )}
-      <p className="text-xs">Shared in proportion to what everyone had.</p>
-    </div>
+    <>
+      <CardRule />
+      <div className="space-y-1 p-4">
+        {extras.map(
+          ([label, cents]) =>
+            cents !== 0 && (
+              <p key={label} className="flex justify-between gap-3">
+                {label} <span className="tabular">{fmt(cents)}</span>
+              </p>
+            ),
+        )}
+        <p className="text-small text-muted">Shared in proportion to what everyone had.</p>
+      </div>
+    </>
   );
 }
 
-function Screen({ children }: { children: ReactNode }) {
+function Opening() {
   return (
-    <main className="mx-auto min-h-dvh max-w-lg space-y-4 px-4 pt-[max(1.5rem,env(safe-area-inset-top))]">
-      <p className="flex items-center justify-center gap-2 text-sm font-semibold tracking-tight">
-        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-fg" aria-hidden>
-          S
-        </span>
-        Splitwisely
-      </p>
-      {children}
+    <Screen>
+      <div role="status" aria-label="Loading" className="space-y-4">
+        <Skeleton className="h-7 w-1/2" />
+        <Skeleton className="h-5 w-2/3" />
+        <Skeleton className="h-40 rounded-card" />
+        <Skeleton className="h-64 rounded-card" />
+      </div>
+    </Screen>
+  );
+}
+
+/** `bar` stays at the bottom of the screen. */
+function Screen({ children, bar }: { children: ReactNode; bar?: ReactNode }) {
+  return (
+    <main className="flex min-h-dvh flex-col">
+      <div className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-6">
+        <p className="mb-6 flex items-center gap-2.5 text-section">
+          <span className="flex h-8 w-8 items-center justify-center rounded-[0.5rem] bg-accent text-base text-accent-fg" aria-hidden>
+            S
+          </span>
+          Splitwisely
+        </p>
+        {children}
+      </div>
+      {bar && (
+        <div className="sticky bottom-0 border-t border-border bg-bar">
+          <div className="mx-auto w-full max-w-lg space-y-3 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{bar}</div>
+        </div>
+      )}
     </main>
   );
 }

@@ -1,63 +1,51 @@
 "use client";
 
-import { Activity, BarChart3, ChevronLeft, LogOut, Plus, Receipt, Scale, Settings, Users } from "lucide-react";
+import { BarChart3, ChevronLeft, LayoutGrid, Plus, Receipt, Scale } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { signed } from "@/lib/balances";
 import { findDraft } from "@/lib/payment-draft";
 import { AuthScreen, CenteredCard } from "./AuthScreen";
+import { CategoriesCard } from "./Categories";
 import { Dialogs } from "./Dialogs";
+import { Lead, useHasLead } from "./Lead";
 import { usePushOwner } from "./Notifications";
 import { InstallPrompt } from "./Pwa";
-import { useSignOut } from "./SignOut";
-import { GroupProvider, useGroup } from "./store";
+import { PlacesContext, useHashPlaces, usePlaces, type View } from "./places";
+import { Rail } from "./Rail";
+import { ShellSkeleton } from "./ShellSkeleton";
+import { GroupSidebar } from "./Sidebar";
+import { AccountMenu } from "./SignOut";
+import { GroupProvider, Said, useGroup } from "./store";
 import { ActivityTab } from "./tabs/ActivityTab";
 import { BalancesTab } from "./tabs/BalancesTab";
 import { ExpensesTab } from "./tabs/ExpensesTab";
+import { GroupTab } from "./tabs/GroupTab";
 import { InsightsTab } from "./tabs/InsightsTab";
-import { PeopleTab } from "./tabs/PeopleTab";
 import { SettingsTab } from "./tabs/SettingsTab";
-import { Avatar, Button, Card, cx, LoadFailed, Loading } from "./ui";
+import { Button, cx, DialogColumn, LoadFailed, useWide } from "./ui";
 import { AsOfNote, NotCounted } from "./Waiting";
 
-const TABS = [
+const PLACES = [
   { id: "expenses", label: "Expenses", icon: Receipt },
   { id: "balances", label: "Balances", icon: Scale },
-  { id: "people", label: "People", icon: Users },
-  { id: "activity", label: "Activity", icon: Activity },
   { id: "insights", label: "Insights", icon: BarChart3 },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "group", label: "Group", icon: LayoutGrid },
 ] as const;
-type TabId = (typeof TABS)[number]["id"];
+
+/** The ones under Group. */
+const GROUP_VIEWS = [
+  { id: "group", label: "Overview" },
+  { id: "activity", label: "Activity" },
+  { id: "categories", label: "Categories" },
+  { id: "settings", label: "Settings" },
+] as const satisfies { id: View; label: string }[];
 
 export default function App({ groupId }: { groupId: string }) {
   return (
     <GroupProvider groupId={groupId}>
       <Shell />
-      <Dialogs />
     </GroupProvider>
   );
-}
-
-function useHashTab(): [TabId, (t: TabId) => void] {
-  const [tab, setTab] = useState<TabId>("expenses");
-  useEffect(() => {
-    const read = () => {
-      const h = window.location.hash.slice(1) as TabId;
-      setTab(TABS.some((t) => t.id === h) ? h : "expenses");
-    };
-    read();
-    window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
-  }, []);
-  const select = (t: TabId) => {
-    if (t === tab) return;
-    // Not location.hash: that adds a history entry Next doesn't recognise, so Back from another page would
-    // change the URL without changing the screen. With the path, so that a linked expense that isn't there yet doesn't open any more.
-    window.history.pushState(null, "", `${window.location.pathname}#${t}`);
-    setTab(t);
-  };
-  return [tab, select];
 }
 
 /**
@@ -95,21 +83,45 @@ function useUnfinishedPayment() {
   }, [groupId, account, setDialog]);
 }
 
+/** Opens the form for a new expense if the address says so, once the group is there, and takes that out of it again. */
+function useLinkedAdd(add: () => void) {
+  const { state } = useGroup();
+  const latest = useRef(add);
+  useEffect(() => {
+    latest.current = add;
+  });
+  useEffect(() => {
+    if (!state) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("add")) return;
+    url.searchParams.delete("add");
+    window.history.replaceState(null, "", url);
+    latest.current();
+  }, [state]);
+}
+
 function Shell() {
   const { state, asOf, blocked, loadError, waiting, reload, setDialog, activeMembers } = useGroup();
+  const places = useHashPlaces(state !== null);
+  const { place, go } = places;
+  const wide = useWide();
+  const hasLead = useHasLead();
+  const [column, setColumn] = useState<HTMLElement | null>(null);
+  const addExpense = () => (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : go("people"));
+
   useUnfinishedPayment();
   // After that one, so if there are both, this is what opens.
   useLinkedExpense();
+  useLinkedAdd(addExpense);
   usePushOwner(state?.viewer.email);
-  const [tab, setTab] = useHashTab();
 
   if (blocked === "signed_out") return <AuthScreen />;
   if (blocked === "not_found") {
     return (
       <CenteredCard>
-        <p className="font-medium">Group not found</p>
-        <p className="mt-1 text-sm text-muted">It doesn&apos;t exist, or you&apos;re not a member. If you were invited, open the invite link again.</p>
-        <Link href="/" className="mt-4 inline-block text-sm font-medium underline underline-offset-2">
+        <p className="text-section">Group not found</p>
+        <p className="mt-1 text-muted">It doesn&apos;t exist, or you&apos;re not a member. If you were invited, open the invite link again.</p>
+        <Link href="/" className="mt-4 inline-block font-semibold text-link underline underline-offset-2">
           Your groups
         </Link>
       </CenteredCard>
@@ -125,191 +137,186 @@ function Shell() {
         onRetry={reload}
       >
         {/* An installed app has no Back button of its own. */}
-        <Link href="/" className="mt-4 block text-sm font-medium underline underline-offset-2">
+        <Link href="/" className="mt-4 block font-semibold text-link underline underline-offset-2">
           Your groups
         </Link>
       </LoadFailed>
     ) : (
-      <Loading />
+      <ShellSkeleton />
     );
 
-  const addExpense = () => (activeMembers.length ? setDialog({ kind: "expense", expense: null }) : setTab("people"));
-  const settleUp = () => setDialog({ kind: "settle", prefill: {} });
-
+  const hasRail = wide && place === "expenses" && hasLead;
   return (
-    <div className="mx-auto min-h-dvh max-w-5xl">
-      <Header onAdd={addExpense} onSettle={settleUp} />
-      <main className="px-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:px-6 md:pb-12">
-        <InstallPrompt className="mb-4 md:hidden" />
-        <AsOfNote asOf={asOf} onRetry={reload} className="mb-4" />
-        <Summary />
-
-        <nav className="mb-5 hidden overflow-x-auto border-b border-border md:block" aria-label="Sections">
-          <div className="flex gap-1">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cx(
-                  "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
-                  tab === t.id ? "border-fg text-fg" : "border-transparent text-muted hover:text-fg",
-                )}
-              >
-                <t.icon size={15} />
-                {t.label}
-              </button>
-            ))}
+    <PlacesContext value={places}>
+      <DialogColumn value={column}>
+        <div className="ui-shell" data-rail={hasRail || undefined}>
+          {wide && <GroupSidebar />}
+          <div className="flex min-h-dvh min-w-0 flex-col lg:col-start-2">
+            <Header onAdd={addExpense} />
+            <main className="@container mx-auto w-full max-w-[40rem] flex-1 px-4 pt-3 pb-[calc(var(--bar-height)+1.5rem+env(safe-area-inset-bottom))] lg:max-w-none lg:px-6 lg:pt-6 lg:pb-12">
+              <InstallPrompt className="mb-4 lg:hidden" />
+              <AsOfNote asOf={asOf} onRetry={reload} className="mb-4" />
+              {(place === "balances" || place === "insights") && <NotCounted list={waiting} onShow={() => go("expenses")} className="mb-4" />}
+              {/* Next to the expenses it's in the rail. */}
+              {(place === "balances" || (place === "expenses" && !wide)) && <Lead listed={place === "balances"} className="mb-4" />}
+              {place === "expenses" && <ExpensesTab onAdd={addExpense} />}
+              {place === "balances" && <BalancesTab />}
+              {place === "insights" && <InsightsTab />}
+              {place === "group" && <GroupPlace />}
+            </main>
+            <Said />
           </div>
-        </nav>
-
-        {(tab === "balances" || tab === "insights") && <NotCounted list={waiting} onShow={() => setTab("expenses")} className="mb-5" />}
-        {tab === "expenses" && <ExpensesTab onAdd={addExpense} />}
-        {tab === "balances" && <BalancesTab />}
-        {tab === "people" && <PeopleTab onOpenSettings={() => setTab("settings")} />}
-        {tab === "activity" && <ActivityTab />}
-        {tab === "insights" && <InsightsTab />}
-        {tab === "settings" && <SettingsTab />}
-      </main>
-
-      <BottomNav tab={tab} setTab={setTab} />
-    </div>
+          <aside aria-label="Details" className="ui-column lg:col-start-3">
+            {hasRail && (
+              <div className="ui-rail h-full overflow-y-auto py-5 pr-6 pl-0.5">
+                <Rail />
+              </div>
+            )}
+            <div ref={setColumn} />
+            <Dialogs />
+          </aside>
+          <BottomBar onAdd={addExpense} />
+        </div>
+      </DialogColumn>
+    </PlacesContext>
   );
 }
 
-function BottomNav({ tab, setTab }: { tab: TabId; setTab: (t: TabId) => void }) {
+function Header({ onAdd }: { onAdd: () => void }) {
+  const { state, activeMembers, me, mayLeave, setDialog } = useGroup();
+  const { place, go } = usePlaces();
+  const { settings, viewer } = state!;
+  return (
+    <>
+      <header className="sticky top-0 z-30 bg-bg lg:static">
+        <div className="mx-auto flex max-w-[40rem] items-center gap-1 px-4 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 lg:max-w-none lg:gap-3 lg:px-6 lg:pt-5 lg:pb-4">
+          <Link
+            href="/"
+            onNavigate={(e) => {
+              if (!mayLeave()) e.preventDefault();
+            }}
+            className="ui-icon-button -ml-3 lg:hidden"
+            aria-label="Back to your groups"
+            title="Your groups"
+          >
+            <ChevronLeft size={24} />
+          </Link>
+          <div className="mr-auto min-w-0">
+            <h1 className="truncate text-title">{settings.group_name}</h1>
+            <p className="text-small text-muted">
+              {activeMembers.length} {activeMembers.length === 1 ? "person" : "people"}
+            </p>
+          </div>
+          <div className="-mr-1.5 shrink-0 lg:hidden">
+            <AccountMenu viewer={viewer} member={me} mayLeave={mayLeave} />
+          </div>
+          <div className="hidden shrink-0 gap-2 lg:flex">
+            <Button onClick={() => setDialog({ kind: "settle", prefill: {} })}>Settle up</Button>
+            <Button variant="primary" onClick={onAdd}>
+              <Plus size={18} aria-hidden /> Add expense
+            </Button>
+          </div>
+        </div>
+      </header>
+      <nav aria-label="Sections" className="hidden px-6 lg:block">
+        <div className="ui-segments">
+          {PLACES.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => go(p.id)}
+              aria-current={place === p.id ? "page" : undefined}
+              className="ui-segment text-small tracking-[0.04em] uppercase xl:px-5"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </>
+  );
+}
+
+function BottomBar({ onAdd }: { onAdd: () => void }) {
+  const { place, go } = usePlaces();
+  const [first, second, ...others] = PLACES.map(({ id, label, icon: Icon }) => {
+    const active = place === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => go(id)}
+        aria-current={active ? "page" : undefined}
+        className={cx(
+          "flex min-w-0 touch-manipulation flex-col items-center justify-center gap-1 text-xs leading-none",
+          active ? "font-bold text-accent" : "font-medium text-muted",
+        )}
+      >
+        <Icon size={22} strokeWidth={active ? 2.25 : 1.75} aria-hidden />
+        <span className="max-w-full truncate">{label}</span>
+      </button>
+    );
+  });
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       aria-label="Primary"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bar pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] lg:hidden"
     >
-      <div className="flex">
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              aria-current={active ? "page" : undefined}
-              className={cx(
-                "flex min-h-14 min-w-0 flex-1 touch-manipulation flex-col items-center justify-center gap-1 px-0.5 text-[10px] leading-none font-medium",
-                active ? "text-fg" : "text-muted",
-              )}
-            >
-              <t.icon size={20} strokeWidth={active ? 2.35 : 1.75} />
-              <span className="max-w-full truncate">{t.label}</span>
-            </button>
-          );
-        })}
+      <div className="mx-auto grid h-(--bar-height) max-w-[40rem] grid-cols-5 px-1">
+        {first}
+        {second}
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label="Add expense"
+          className="m-auto flex h-13 w-13 touch-manipulation items-center justify-center rounded-card bg-accent text-accent-fg transition-colors hover:bg-accent-hover"
+        >
+          <Plus size={26} strokeWidth={2.25} aria-hidden />
+        </button>
+        {others}
       </div>
     </nav>
   );
 }
 
-function Header({ onAdd, onSettle }: { onAdd: () => void; onSettle: () => void }) {
-  const { state, activeMembers, me } = useGroup();
-  const { signOut, signOutError } = useSignOut(state?.viewer.account);
-  const s = state!;
-
+/** The group itself and its other views. With enough room there's a list of them, otherwise each leads back to the first. */
+function GroupPlace() {
+  const { view, go } = usePlaces();
+  const title = GROUP_VIEWS.find((v) => v.id === view)!.label;
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-bg/90 backdrop-blur md:static md:border-b-0 md:bg-transparent">
-      <div className="flex items-center gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 md:px-6 md:pt-7 md:pb-7">
-        <Link
-          href="/"
-          className="-mr-1 -ml-3 flex h-11 w-9 shrink-0 touch-manipulation items-center justify-center rounded-lg text-muted hover:bg-subtle hover:text-fg"
-          aria-label="Back to your groups"
-          title="Your groups"
-        >
-          <ChevronLeft size={22} />
-        </Link>
-        <div className="mr-auto min-w-0">
-          <h1 className="truncate text-lg font-semibold tracking-tight md:text-2xl">{s.settings.group_name}</h1>
-          <div className="mt-1.5 flex items-center gap-2">
-            <div className="flex -space-x-1.5">
-              {activeMembers.slice(0, 6).map((m) => (
-                <span key={m.id} className="rounded-full ring-2 ring-bg">
-                  <Avatar member={m} size={22} />
-                </span>
-              ))}
-            </div>
-            <span className="text-xs text-muted">
-              {activeMembers.length} {activeMembers.length === 1 ? "person" : "people"}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onAdd}
-            className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-accent text-accent-fg md:hidden"
-            aria-label="Add expense"
-          >
-            <Plus size={20} />
+    <div className="@2xl:grid @2xl:grid-cols-[11rem_minmax(0,1fr)] @2xl:items-start @2xl:gap-6">
+      <nav aria-label="Group" className="hidden @2xl:block">
+        <ul className="space-y-1">
+          {GROUP_VIEWS.map((v) => (
+            <li key={v.id}>
+              <button
+                type="button"
+                onClick={() => go(v.id)}
+                aria-current={view === v.id ? "page" : undefined}
+                className={cx(
+                  "min-h-10 w-full rounded-control border border-transparent px-3 text-left font-semibold transition-colors",
+                  view === v.id ? "border-(--card-line)! bg-surface shadow-card" : "text-muted hover:bg-subtle hover:text-fg",
+                )}
+              >
+                {v.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="min-w-0">
+        {view !== "group" && (
+          <button type="button" onClick={() => go("group")} className="-mt-1 -ml-1.5 flex min-h-11 touch-manipulation items-center gap-1 pr-3 font-semibold text-link @2xl:hidden">
+            <ChevronLeft size={20} aria-hidden /> Group
           </button>
-          <div className="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pr-1 pl-1">
-            <Avatar member={me} size={28} />
-            <span className="hidden max-w-32 truncate text-[13px] font-medium md:inline">{me?.name}</span>
-            <button
-              type="button"
-              onClick={signOut}
-              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-fg md:h-8 md:w-8"
-              title={`Sign out ${s.viewer.email}`}
-              aria-label="Sign out"
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
-          <div className="hidden gap-2 md:flex">
-            <Button onClick={onSettle}>Settle up</Button>
-            <Button variant="primary" onClick={onAdd}>
-              <Plus size={16} /> Add expense
-            </Button>
-          </div>
-        </div>
+        )}
+        {/* Categories say it themselves. */}
+        {view !== "categories" && <h2 className={view === "group" ? "sr-only" : "mb-3 text-title"}>{title}</h2>}
+        {view === "group" && <GroupTab />}
+        {view === "activity" && <ActivityTab />}
+        {view === "categories" && <CategoriesCard />}
+        {view === "settings" && <SettingsTab />}
       </div>
-      {signOutError}
-    </header>
-  );
-}
-
-function Summary() {
-  const { state, me, stats, debts, fmt } = useGroup();
-  const s = state!;
-  const total = s.expenses.reduce((a, e) => a + signed(e, e.amount_cents), 0);
-
-  if (me) {
-    const net = stats.get(me.id)?.net ?? 0;
-    const owe = debts.filter((d) => d.from === me.id).reduce((a, d) => a + d.amount, 0);
-    const owed = debts.filter((d) => d.to === me.id).reduce((a, d) => a + d.amount, 0);
-    return (
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Your balance" value={net === 0 ? "Settled up" : `${net > 0 ? "+" : "−"}${fmt(Math.abs(net))}`} tone={net > 0 ? "owed" : net < 0 ? "owe" : undefined} />
-        <Stat label="You owe" value={fmt(owe)} tone={owe ? "owe" : undefined} />
-        <Stat label="You are owed" value={fmt(owed)} tone={owed ? "owed" : undefined} />
-        <Stat label="Your total share" value={fmt(stats.get(me.id)?.share ?? 0)} sub={`of ${fmt(total)} group spend`} />
-      </div>
-    );
-  }
-
-  const outstanding = debts.reduce((a, d) => a + d.amount, 0);
-  return (
-    <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <Stat label="Total group spend" value={fmt(total)} />
-      <Stat label="Expenses" value={String(s.expenses.length)} />
-      <Stat label="Outstanding" value={fmt(outstanding)} tone={outstanding ? "owe" : undefined} />
-      <Stat label="Payments to settle" value={String(debts.length)} sub={s.settings.simplify_debts ? "debts simplified" : "not simplified"} />
     </div>
-  );
-}
-
-function Stat({ label, value, tone, sub }: { label: string; value: string; tone?: "owe" | "owed"; sub?: string }) {
-  return (
-    <Card className="px-4 py-3">
-      <p className="text-xs text-muted">{label}</p>
-      <p className={cx("mt-0.5 truncate text-lg font-semibold tabular", tone === "owe" && "text-owe", tone === "owed" && "text-owed")}>{value}</p>
-      {sub && <p className="truncate text-[11px] text-muted">{sub}</p>}
-    </Card>
   );
 }

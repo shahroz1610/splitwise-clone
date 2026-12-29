@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { expect, openTab, signInAs, stat, test } from "../support/browser";
+import { deletePayment, expect, expectBalance, openPerson, openTab, signInAs, test } from "../support/browser";
 import { expense, newGroup, newUser, stack } from "../support/fixtures";
 
 test("delete an expense and a payment, and restore both from the activity log", async ({ page }) => {
@@ -11,23 +11,23 @@ test("delete an expense and a payment, and restore both from the activity log", 
   const before = await group.state();
   await signInAs(page, anna);
   await page.goto(`/groups/${group.id}`);
-  await expect(stat(page, "Your balance")).toHaveText("+€11.00");
+  await expectBalance(page, "You are owed", "€11.00");
 
   await page.getByRole("button", { name: /Lamp/ }).click();
   const details = page.getByRole("dialog", { name: "Expense details" });
   await details.getByRole("button", { name: "Delete" }).click();
-  await expect(details.getByText("Delete this expense? You can restore it from Activity.")).toBeVisible();
+  await expect(details.getByText("Delete this expense? You can restore it under Group, in Deleted items.")).toBeVisible();
   await details.getByRole("button", { name: "Delete" }).click();
   await expect(details).toBeHidden();
-  await page.getByRole("button", { name: "Delete payment" }).click();
-  await expect(page.getByText("You can restore it from Activity.")).toBeVisible();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await deletePayment(page, "Ben paid you");
   await expect(page.getByText("No expenses yet")).toBeVisible();
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expectBalance(page, "You're settled up");
 
   // Nobody has anything open, but the people on what was deleted can't be deleted themselves.
   await openTab(page, "People");
-  await expect(page.getByRole("button", { name: "Archive Ben" })).toBeEnabled();
+  await openPerson(page, "Ben");
+  await openPerson(page, "Cleo");
+  for (const name of ["Archive Ben", "Archive Cleo"]) await expect(page.getByRole("button", { name })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Delete Cleo" })).toHaveCount(0);
 
   await openTab(page, "Activity");
@@ -36,11 +36,14 @@ test("delete an expense and a payment, and restore both from the activity log", 
   await restore.last().click();
   await expect(page.getByText("Restored “Lamp” — €20.00")).toBeVisible();
   await expect(restore).toHaveCount(1);
-  await expect(stat(page, "Your balance")).toHaveText("+€15.00");
+  await openTab(page, "Expenses");
+  await expectBalance(page, "You are owed", "€15.00");
+  await openTab(page, "Activity");
   await restore.click();
   await expect(page.getByText("Restored payment: Ben → Anna €4.00")).toBeVisible();
   await expect(restore).toHaveCount(0);
-  await expect(stat(page, "Your balance")).toHaveText("+€11.00");
+  await openTab(page, "Expenses");
+  await expectBalance(page, "You are owed", "€11.00");
   const after = await group.state();
   expect([after.expenses, after.payments]).toEqual([before.expenses, before.payments]);
 });
@@ -79,9 +82,10 @@ test("restore something deleted so long ago that it's no longer in the list of c
   await restore.last().click();
   await expect(restore).toHaveCount(200);
   await expect(page.getByText(/Old lamp/)).toHaveCount(0);
-  await expect(stat(page, "Your balance")).toHaveText("+$10.00");
   await page.getByRole("button", { name: "All changes" }).click();
   await expect(page.getByText("Restored “Old lamp” — $10.00")).toBeVisible();
+  await openTab(page, "Expenses");
+  await expectBalance(page, "You are owed", "$10.00");
 });
 
 test("a list of deleted items that's out of date is loaded again, so that the newest entry is there", async ({ page }) => {

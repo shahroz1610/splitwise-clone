@@ -7,7 +7,7 @@ import { computeSplits } from "@/lib/splits";
 import type { DefaultSplit } from "@/lib/types";
 import { draftEntries, draftSplit, equalDraft, SplitEditor } from "./SplitEditor";
 import { useGroup, usePeople } from "./store";
-import { Button, Card, closeEditor, ErrorText } from "./ui";
+import { Button, Card, closeEditor, ErrorText, SectionTitle } from "./ui";
 
 export function DefaultSplitCard() {
   const { state, api, reload, member, activeMembers } = useGroup();
@@ -54,12 +54,12 @@ export function DefaultSplitCard() {
   }
 
   return (
-    <Card className="space-y-3 p-5">
+    <Card className="@container space-y-3 p-4">
       <div>
-        <p className="text-sm font-medium">Default split</p>
-        <p className="text-xs text-muted">How new expenses start out. You can still change it on each one, and existing expenses stay as they are.</p>
+        <SectionTitle>Default split</SectionTitle>
+        <p className="mt-0.5 text-small text-muted">How new expenses start out. You can still change it on each one, and existing expenses stay as they are.</p>
       </div>
-      {!editing && <p className="text-sm">{current ? capitalise(describeSplit(current, (id) => member(id)?.name ?? "Someone who was deleted")) : "Equally between everyone"}</p>}
+      {!editing && <p>{current ? capitalise(describeSplit(current, (id) => member(id)?.name ?? "Someone who was deleted")) : "Equally between everyone"}</p>}
       {current && !usable && (
         <ErrorText>
           Not in use, because {gone!.join(" and ")} {gone!.length === 1 ? "is" : "are"} no longer in the group. New expenses start out split equally between everyone until you
@@ -135,9 +135,9 @@ function Editor({
   }
 
   return (
-    <form ref={ref as Ref<HTMLFormElement>} onSubmit={submit} className="space-y-3">
+    <form ref={ref as Ref<HTMLFormElement>} onSubmit={submit} className="space-y-4">
       <SplitEditor people={people} draft={draft} onChange={setDraft} />
-      <p className="text-xs text-muted">People who join later aren&apos;t included until you add them here.</p>
+      <p className="text-small text-muted">People who join later aren&apos;t included until you add them here.</p>
       <ErrorText>{problem ?? refused}</ErrorText>
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>

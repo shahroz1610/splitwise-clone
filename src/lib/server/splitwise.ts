@@ -153,7 +153,7 @@ function readPeople(value: unknown, file: SplitwiseFile, used: Set<number>, { gr
     if (person.member_id != null) {
       const member = isUuid(person.member_id) ? group.members.get(person.member_id) : undefined;
       if (!member) throw new HttpError(400, `The person chosen for ${label} isn't in the group.`);
-      if (member.archived) throw new HttpError(400, `${member.name} is no longer in the group. Restore them in People first.`);
+      if (member.archived) throw new HttpError(400, `${member.name} is no longer in the group. Restore them under Balances first.`);
       if ([...ids.values()].includes(member.id)) throw new HttpError(400, `${member.name} is chosen twice. Each person in the file has to be someone else.`);
       ids.set(column, member.id);
     } else {

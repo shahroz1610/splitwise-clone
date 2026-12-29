@@ -1,38 +1,80 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #fafafa;
+  --bg: #f0f1f5;
   --surface: #ffffff;
-  --subtle: #f4f4f5;
-  --border: #e4e4e7;
-  --fg: #18181b;
-  --muted: #71717a;
-  --accent: #18181b;
+  --subtle: #e6e8ef;
+  --bar: #ffffff;
+  --rule: var(--bg);
+  --border: #dddfe9;
+  --field: #7f86a3;
+  --fg: #20294c;
+  --muted: #5c6080;
+  --accent: #0a2d67;
   --accent-fg: #ffffff;
-  --owed: #059669;
-  --owed-soft: #ecfdf5;
-  --owe: #ea580c;
-  --owe-soft: #fff7ed;
-  --danger: #dc2626;
+  --accent-hover: #0d3a85;
+  --link: #1a62bb;
+  --owed: #11722f;
+  --owed-soft: #e2f5e7;
+  --owe: #b3261e;
+  --owe-soft: #fde5e4;
+  --alert: #7a4a00;
+  --alert-soft: #fff1d2;
+  --backdrop: rgb(32 41 76 / 0.5);
+  /* The chosen key on a tray. The line is a bit stronger than that of a field, which wouldn't stand out enough there. */
+  --pressed: var(--surface);
+  --pressed-line: #767d9b;
+  /* What's drawn around a card. In the dark that's a line, because a shadow wouldn't show. */
+  --card-line: transparent;
+  --lift-card: 0 4px 11px rgb(32 41 76 / 0.07), 0 1px 3px rgb(32 41 76 / 0.12);
+  --lift-control: 0 1px 4px rgb(32 41 76 / 0.1);
+  --lift-floating: 0 9px 25px rgb(32 41 76 / 0.12);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235c6080' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --title-size: 1.375rem;
+  --lead-size: 2.5rem;
+  /* How high the bar at the bottom of a phone is, without the safe area below it. */
+  --bar-height: 4rem;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #09090b;
-    --surface: #131316;
-    --subtle: #1f1f23;
-    --border: #2a2a2f;
-    --fg: #fafafa;
-    --muted: #a1a1aa;
-    --accent: #fafafa;
-    --accent-fg: #18181b;
-    --owed: #34d399;
-    --owed-soft: #052e22;
-    --owe: #fb923c;
-    --owe-soft: #2f1606;
-    --danger: #f87171;
+    --bg: #041720;
+    --surface: #091e2c;
+    --subtle: #12293a;
+    --bar: #022332;
+    --rule: #1b3041;
+    --border: #2b3950;
+    --field: #5f7189;
+    --fg: #f0f1f5;
+    --muted: #9aa6b6;
+    --accent: #459af8;
+    --accent-fg: #041720;
+    --accent-hover: #6bb0fa;
+    --link: #7db8fb;
+    --owed: #4cd471;
+    --owed-soft: #0b2f24;
+    --owe: #ff8f89;
+    --owe-soft: #33191f;
+    --alert: #f5c264;
+    --alert-soft: #2e2612;
+    --backdrop: rgb(1 9 14 / 0.7);
+    --pressed: #31506a;
+    --pressed-line: #7d92aa;
+    --card-line: var(--border);
+    --lift-card: 0 0 #0000;
+    --lift-control: 0 0 #0000;
+    --lift-floating: 0 0 #0000;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa6b6' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     color-scheme: dark;
+  }
+}
+
+@media (width >= 64rem) {
+  :root {
+    --title-size: 1.625rem;
+    --lead-size: 2.75rem;
+    --bar-height: 0rem;
   }
 }
 
@@ -40,41 +82,431 @@
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-subtle: var(--subtle);
+  --color-bar: var(--bar);
+  --color-rule: var(--rule);
   --color-border: var(--border);
+  --color-field: var(--field);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
+  --color-accent-hover: var(--accent-hover);
+  --color-link: var(--link);
   --color-owed: var(--owed);
   --color-owed-soft: var(--owed-soft);
   --color-owe: var(--owe);
   --color-owe-soft: var(--owe-soft);
-  --color-danger: var(--danger);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-alert: var(--alert);
+  --color-alert-soft: var(--alert-soft);
+  --color-backdrop: var(--backdrop);
+  /* Deleting has no colour of its own: red is money someone owes. */
+  --color-danger: var(--fg);
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: var(--lift-card);
+  --shadow-control: var(--lift-control);
+  --shadow-floating: var(--lift-floating);
+  --radius-control: 0.625rem;
+  --radius-tray: 0.75rem;
+  --radius-card: 0.875rem;
+  --text-lead: var(--lead-size);
+  --text-lead--line-height: 1;
+  --text-lead--letter-spacing: -0.03em;
+  --text-lead--font-weight: 600;
+  --text-title: var(--title-size);
+  --text-title--line-height: 1.2;
+  --text-title--letter-spacing: -0.03em;
+  --text-title--font-weight: 700;
+  --text-section: 1.0625rem;
+  --text-section--line-height: 1.3;
+  --text-section--letter-spacing: -0.02em;
+  --text-section--font-weight: 700;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.45;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.4;
+  --animate-sheet: sheet 200ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  @keyframes sheet {
+    from {
+      transform: translateY(100%);
+    }
+  }
 }
 
-html {
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  html {
+    background: var(--bg);
+    caret-color: var(--accent);
+    accent-color: var(--accent);
+    scrollbar-color: var(--field) transparent;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  /* Icons that don't say how thick their lines are. */
+  .lucide[stroke-width="2"] {
+    stroke-width: 1.75;
+  }
+
+  ::-webkit-calendar-picker-indicator {
+    opacity: 0.6;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    appearance: textfield;
+  }
 }
 
-body {
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
+/* The shared parts of ui.tsx. They're in this layer so that any utility in a className someone passes wins over them. */
+@layer components {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ui-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4375rem;
+    min-height: 2.75rem;
+    padding: 0.25rem 1rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    touch-action: manipulation;
+    transition:
+      background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+
+    &:disabled {
+      pointer-events: none;
+      opacity: 0.5;
+    }
+  }
+  .ui-button-primary {
+    background: var(--accent);
+    color: var(--accent-fg);
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--accent-hover);
+      }
+    }
+  }
+  .ui-button-secondary {
+    border-color: var(--field);
+    background: var(--surface);
+    color: var(--fg);
+
+    @media (hover: hover) {
+      &:hover {
+        background: color-mix(in srgb, var(--subtle) 60%, var(--surface));
+      }
+    }
+  }
+  .ui-button-ghost {
+    color: var(--fg);
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--subtle);
+      }
+    }
+  }
+  .ui-button-sm {
+    min-height: 2.5rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+
+    /* A finger needs a bit more than what's drawn. */
+    &::before {
+      position: absolute;
+      inset: -3px -1px;
+      content: "";
+    }
+  }
+  .ui-button-lg {
+    min-height: 3.25rem;
+    padding-inline: 1.25rem;
+    border-radius: var(--radius-tray);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .ui-icon-button {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    touch-action: manipulation;
+    transition:
+      background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--subtle);
+        color: var(--fg);
+      }
+    }
+    &:disabled {
+      pointer-events: none;
+      opacity: 0.4;
+    }
+  }
+
+  .ui-input {
+    width: 100%;
+    height: 3rem;
+    padding-inline: 0.875rem;
+    border: 1px solid var(--field);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    color: var(--fg);
+    /* With anything smaller an iPhone zooms in. */
+    font-size: 1rem;
+
+    &:focus {
+      border-color: var(--accent);
+      outline: 1px solid var(--accent);
+      outline-offset: 0;
+    }
+    &:disabled {
+      opacity: 0.6;
+    }
+  }
+  .ui-input[type="date"] {
+    padding-inline: 0.625rem;
+  }
+  .ui-select {
+    padding-right: 2.25rem;
+    background-image: var(--chevron);
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1.125rem;
+    text-overflow: ellipsis;
+    appearance: none;
+  }
+
+  .ui-card {
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    box-shadow: var(--lift-card);
+  }
+
+  .ui-segments {
+    display: inline-flex;
+    flex-shrink: 0;
+    max-width: 100%;
+    padding: 0.25rem;
+    border-radius: var(--radius-tray);
+    background: var(--subtle);
+  }
+  .ui-segment {
+    position: relative;
+    display: inline-flex;
+    flex-grow: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2.25rem;
+    padding: 0.0625rem 0.75rem;
+    border: 1px solid transparent;
+    border-radius: 0.5625rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.15;
+    touch-action: manipulation;
+    transition:
+      background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* The tray around it can be tapped as well. */
+    &::before {
+      position: absolute;
+      inset: -0.25rem 0;
+      content: "";
+    }
+    @media (hover: hover) {
+      &:hover {
+        background: color-mix(in srgb, var(--surface) 60%, transparent);
+      }
+    }
+    &[aria-pressed="true"] {
+      border-color: var(--pressed-line);
+      background: var(--pressed);
+      box-shadow: var(--lift-control);
+    }
+    /* Only where someone is has the colour of the main button. */
+    &[aria-current="page"] {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+    &:disabled {
+      opacity: 0.6;
+    }
+  }
+
+  .ui-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--radius-control);
+    background: var(--subtle);
+    font-size: 0.875rem;
+  }
+  .ui-notice-alert {
+    background: var(--alert-soft);
+    color: var(--alert);
+  }
+
+  .ui-avatar {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--person) 30%, var(--surface));
+    color: var(--fg);
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  /* As high as the digits next to it, which are 0.7 of their size. */
+  .ui-money-sign {
+    margin-inline-end: 0.06em;
+    font-size: 0.6em;
+    font-weight: 500;
+    line-height: 0;
+    vertical-align: 0.467em;
+  }
+  .ui-money-minus {
+    opacity: 0.65;
+  }
+
+  .ui-row {
+    display: flex;
+    width: 100%;
+    min-height: 3.5rem;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 1rem;
+    text-align: left;
+    transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  @media (hover: hover) {
+    :is(a, button).ui-row:hover {
+      background: color-mix(in srgb, var(--subtle) 60%, transparent);
+    }
+  }
+
+  .ui-skeleton {
+    border-radius: var(--radius-control);
+    background: var(--subtle);
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  @media (width >= 64rem) {
+    .ui-button {
+      min-height: 2.5rem;
+    }
+    .ui-button-sm {
+      min-height: 2rem;
+      padding-inline: 0.625rem;
+    }
+    .ui-button-lg {
+      min-height: 3.25rem;
+    }
+    .ui-icon-button {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+    .ui-input {
+      height: 2.75rem;
+      font-size: 0.9375rem;
+    }
+    .ui-segment {
+      min-height: 2rem;
+    }
+
+    .ui-column {
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+    }
+    /* Groups, the page, and next to that its rail or whatever is open. Without either the page takes the room. */
+    .ui-shell {
+      display: grid;
+      max-width: 105rem;
+      margin-inline: auto;
+      grid-template-columns: 15.5rem minmax(0, 1fr);
+    }
+    .ui-shell:is([data-rail], :has(> .ui-column [role="dialog"])) {
+      grid-template-columns: 15.5rem minmax(0, 1fr) clamp(23rem, 29vw, 28rem);
+    }
+    .ui-shell:not([data-rail], :has(> .ui-column [role="dialog"])) > .ui-column {
+      display: none;
+    }
+    /* It's behind what's open, so nothing in it can be reached. */
+    .ui-column:has([role="dialog"]) > .ui-rail {
+      visibility: hidden;
+    }
+  }
 }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
 }
 
-input[type="number"]::-webkit-inner-spin-button,
-input[type="number"]::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-input[type="number"] {
-  -moz-appearance: textfield;
+/* Outside of any layer, so that it wins over all of them. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    /* Not a very short one: a style that's set from code has to be there when it measures next. */
+    transition: none;
+  }
 }

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, holdNext, INTERCEPT, signInAs, stat, test } from "../support/browser";
+import { expect, expectBalance, expectShare, holdNext, INTERCEPT, openMore, openSplit, signInAs, test } from "../support/browser";
 import { expense, itemized, newGroup, newUser } from "../support/fixtures";
 
 async function flat(page: Page, people = ["Ben", "Cleo"]) {
@@ -13,10 +13,12 @@ async function flat(page: Page, people = ["Ben", "Cleo"]) {
   return { anna, group, saved };
 }
 
-async function openForm(page: Page, groupId: string) {
+async function openForm(page: Page, groupId: string, split = openSplit) {
   await page.goto(`/groups/${groupId}`);
   await page.getByRole("button", { name: "Add expense" }).first().click();
-  return page.getByRole("dialog");
+  const form = page.getByRole("dialog");
+  await split(form);
+  return form;
 }
 
 const splitBy = (form: Locator, name: string) => form.getByRole("button", { name, exact: true }).click();
@@ -62,14 +64,15 @@ test("split a bill by item, look at it, change it, and split it another way", as
   await save(form);
   await expect(form).toBeHidden();
   expect(await saved()).toMatchObject({ amount_cents: 3150, split_type: "itemized", shares: { [Anna]: 2205, [Cleo]: 945 } });
-  await expect(stat(page, "Your balance")).toHaveText("+€9.45");
+  await expectBalance(page, "You are owed", "€9.45");
 
   const row = page.getByRole("main").getByRole("button", { name: /Dinner/ });
   await row.click();
   const details = page.getByRole("dialog", { name: "Expense details" });
   await expect(details).toContainText("split by item");
   await expect(details.getByRole("region", { name: "Items" }).getByRole("listitem")).toHaveText([/PastaYou€12\.00/, /WineYou and Cleo€18\.00/, /Tip €3\.00/, /Discount -€1\.50/]);
-  await expect(details).toContainText("Cleo owes €9.45");
+  await expect(details).toContainText("You lent €9.45");
+  await expectShare(details, "Cleo €9.45");
 
   // It opens as it was, and items can go.
   await details.getByRole("button", { name: "Edit" }).click();
@@ -174,6 +177,7 @@ test("not for money back or what repeats, but the items are kept until that's de
   await field(form, "Item 1 name").fill("Pasta");
   await field(form, "Item 1 amount").fill("30");
   await tap(form, 0, "Everyone");
+  await openMore(form);
   for (const [there, back, reason] of [
     [() => splitBy(form, "Money back"), () => splitBy(form, "Expense"), "Money back can't be split by item."],
     [
@@ -226,7 +230,7 @@ test("Enter goes on from tax, tip and discount too, and doesn't save", async ({ 
   await field(form, "Description").fill("Dinner");
   await splitBy(form, "By item");
   await field(form, "Tax").focus();
-  for (const next of ["Tip", "Discount", "Notes (optional)"]) {
+  for (const next of ["Tip", "Discount", "Date"]) {
     await page.keyboard.press("Enter");
     await expect(field(form, next)).toBeFocused();
   }
@@ -306,14 +310,14 @@ test("ten items fit on a small phone, with room for thumbs", async ({ page }) =>
 test("with the keyboard alone", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { group, saved } = await flat(page, ["Ben"]);
-  const form = await openForm(page, group.id);
+  const form = await openForm(page, group.id, (form) => form.getByRole("button", { name: /^Paid by you/ }).press("Enter"));
   await field(form, "Description").fill("Dinner");
   await form.getByRole("button", { name: "By item" }).press("Enter");
   await field(form, "Item 1 name").focus();
   await page.keyboard.type("Soup");
   for (const key of ["Tab", "8", "Tab", "Tab", "Tab"]) await page.keyboard.press(key);
   // Past the button to remove it and the one for everyone.
-  await expect(form.getByRole("group", { name: "Who had Item 1 (“Soup”)" }).getByRole("button", { name: "Anna" })).toBeFocused();
+  await expect(form.getByRole("group", { name: "Who had Item 1 (“Soup”)" }).getByRole("button", { name: "Anna", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Space");
   await form.getByRole("button", { name: "Save" }).press("Enter");
@@ -355,7 +359,7 @@ test.describe("when loading the items", () => {
     await page.unroute("**/state");
     await details.getByRole("button", { name: "Try again" }).click();
     await expect(details.getByText("Cake")).toBeVisible();
-    await expect(details).toContainText("Cleo owes €7.00");
+    await expectShare(details, "Cleo €7.00");
     await expect(details.getByRole("button", { name: "Edit" })).toBeEnabled();
   });
 
@@ -385,10 +389,10 @@ test.describe("when loading the items", () => {
     const letGo = await holdNext(page, "GET", "/bill");
     await page.getByRole("button", { name: /Dinner/ }).click();
     const details = page.getByRole("dialog", { name: "Expense details" });
-    await expect(details).toContainText("Ben owes €10.00");
+    await expectShare(details, "Ben €10.00");
     await anna.must("PUT", group.path(`/expenses/${id}`), itemized({ paidBy: Anna, items: [["Cake", 700, [Cleo]]] }));
     await letGo();
-    await expect(details).toContainText("Cleo owes €7.00");
+    await expectShare(details, "Cleo €7.00");
     await expect(details.getByText("Cake")).toBeVisible();
     await expect(details.getByText("Soup")).toHaveCount(0);
 

@@ -3,8 +3,8 @@
 import { readAmount } from "@/lib/calculator";
 import type { Unit } from "@/lib/currency";
 import type { ExpensePayer, Member } from "@/lib/types";
-import { AmountInput } from "./AmountInput";
-import { ShareRest } from "./SplitEditor";
+import { AmountInput, suffixClass } from "./AmountInput";
+import { Remaining, ShareRest } from "./SplitEditor";
 import { personName } from "./store";
 import { Avatar, cx } from "./ui";
 
@@ -12,6 +12,10 @@ import { Avatar, cx } from "./ui";
 export function draftPayers(paid: Record<string, string>, people: Member[], { decimals }: Unit): ExpensePayer[] {
   return people.map((p) => ({ member_id: p.id, paid_cents: paid[p.id]?.trim() ? readAmount(paid[p.id], decimals).cents : 0 })).filter((p) => p.paid_cents !== 0);
 }
+
+/** What nobody paid yet, below zero if it's too much, and NaN while that isn't clear. */
+export const leftToPay = (paid: Record<string, string>, people: Member[], amount: number, unit: Unit) =>
+  amount > 0 ? amount - draftPayers(paid, people, unit).reduce((a, p) => a + p.paid_cents, 0) : NaN;
 
 /** How much each person paid or received, when it's more than one. */
 export function PayersEditor({
@@ -37,42 +41,36 @@ export function PayersEditor({
   income: boolean;
 }) {
   const { fmt, decimals } = unit;
-  const left = amount - draftPayers(paid, people, unit).reduce((a, p) => a + p.paid_cents, 0);
+  const left = leftToPay(paid, people, amount, unit);
 
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] font-medium text-muted">How much each person {income ? "received" : "paid"}</span>
-        {amount > 0 && left !== 0 && !Number.isNaN(left) && (
-          <span className="text-xs font-medium text-owe">
-            {fmt(Math.abs(left))} {left > 0 ? "left" : "over"}
-          </span>
-        )}
-      </div>
-      <ul className="divide-y divide-border rounded-lg border border-border">
+      <p className="mb-1 text-sm font-semibold">How much each person {income ? "received" : "paid"}</p>
+      <ul className="divide-y-2 divide-rule">
         {people.map((p) => {
           const text = paid[p.id] ?? "";
           const cents = text.trim() ? readAmount(text, decimals).cents : 0;
           return (
-            <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
-              <Avatar member={p} size={26} />
-              <span className={cx("min-w-0 flex-1 text-sm break-words", !(cents > 0) && "text-muted")}>{personName(p)}</span>
+            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
+              <Avatar member={p} />
+              <span className="min-w-0 flex-1 break-words">{personName(p)}</span>
               <AmountInput
                 label={`${p.name} ${income ? "received" : "paid"}`}
                 value={text}
                 onChange={(value) => onChange({ [p.id]: value })}
                 fmt={fmt}
                 decimals={decimals}
-                suffix={<span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted">{unit.currency}</span>}
+                suffix={<span className={suffixClass}>{unit.currency}</span>}
                 placeholder="0"
-                className={cx("h-8 pr-10 text-right tabular", Number.isNaN(cents) && "border-owe text-owe")}
-                wrapperClassName="w-32 shrink-0"
+                className={cx("h-11 pr-12 text-right tabular", Number.isNaN(cents) && "border-alert text-alert")}
+                wrapperClassName="w-34 shrink-0"
                 aria-invalid={Number.isNaN(cents)}
               />
             </li>
           );
         })}
       </ul>
+      <Remaining left={left} text={fmt(Math.abs(left))} whole={fmt(amount)} />
       <ShareRest
         type="exact"
         total={amount}

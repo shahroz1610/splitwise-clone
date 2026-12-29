@@ -1,4 +1,4 @@
-import { type BrowserContext, test as base, expect, type Page } from "@playwright/test";
+import { type BrowserContext, test as base, expect, type Locator, type Page } from "@playwright/test";
 import { BASE_URL } from "./app";
 import type { User } from "./fixtures";
 
@@ -111,9 +111,112 @@ export async function fillSignIn(page: Page, email: string, password: string) {
 /** The form's own button. The tabs above it have the same names. */
 export const submit = (page: Page, name: string) => page.locator("form").getByRole("button", { name, exact: true });
 
-const nav = (page: Page) => page.getByRole("navigation", { name: "Primary" });
-export const openTab = (page: Page, name: string) => nav(page).getByRole("button", { name }).click();
-export const expectTab = (page: Page, name: string) => expect(nav(page).locator("[aria-current=page]")).toHaveText(name);
+/** The bar at the bottom of a phone, or with more room the one at the top of a group. */
+const nav = (page: Page) => page.getByRole("navigation", { name: /^(Primary|Sections)$/ });
+/** What's further inside of one of the places in that. */
+const INSIDE: Record<string, string> = { People: "Balances", Activity: "Group", Categories: "Group", Settings: "Group" };
 
-/** One of the figures at the top of a group. */
-export const stat = (page: Page, label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::p[1]");
+/** Go somewhere in the group, by the same way as someone would. */
+export async function openTab(page: Page, name: string) {
+  const place = nav(page).getByRole("button", { name: INSIDE[name] ?? name, exact: true });
+  await place.click();
+  if (!INSIDE[name] || name === "People") return;
+  await expect(place).toHaveAttribute("aria-current", "page");
+  // With enough room there's a list of them next to the page, otherwise they're on it.
+  const list = page.getByRole("navigation", { name: "Group", exact: true });
+  const main = page.getByRole("main");
+  if (await list.isVisible()) await list.getByRole("button", { name }).click();
+  else await main.getByRole("button", { name: name === "Activity" ? "All activity" : new RegExp(`^${name}`) }).click();
+  await expectTab(page, name);
+}
+
+/** Where the page is, by what's marked in the navigation, and for what's inside of a place also by its heading. */
+export async function expectTab(page: Page, name: string) {
+  await expect(nav(page).locator("[aria-current=page]")).toHaveText(INSIDE[name] ?? name);
+  if (INSIDE[name]) await expect(page.getByRole("main").getByRole("heading", { name, exact: true, level: 2 })).toBeVisible();
+}
+
+/** What a group says about the person looking, like "You are owed" and "€10.25", or only "You're settled up". It's above the expenses and the balances. */
+export async function expectBalance(page: Page, words: "You are owed" | "You owe" | "You owe as much as you are owed" | "You're settled up", amount?: string) {
+  const [first, second] = [0, 1].map((n) => page.getByRole("region", { name: "Where you stand" }).getByRole("paragraph").nth(n));
+  await expect(first).toHaveText(words);
+  if (amount !== undefined) await expect(second).toHaveText(amount);
+  else expect(words).toBe("You're settled up");
+}
+
+/** Open a part of a page or form that's folded up, if it is. */
+export async function unfold(button: Locator) {
+  // It has to be there before it can say whether it's open.
+  await expect(button).toBeVisible();
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+/** In the form of an expense: who paid, and how it's split. */
+export const openSplit = (form: Locator) => unfold(form.getByRole("button", { name: /^(Paid|Received) by / }));
+/** In the form of an expense: repeat, notes and money back. */
+export const openMore = (form: Locator) => unfold(form.getByRole("button", { name: /^More options/ }));
+/** In the form of a payment: which expenses it's for. */
+export const openParts = (form: Locator) => unfold(form.getByRole("button", { name: /^What it's for/ }));
+/** Under Balances: what one person's balance comes from, and what can be done about them. */
+export const openPerson = (page: Page, name: string) => unfold(page.locator("#people").getByRole("button", { name: new RegExp(`^${name}\\b`) }));
+/** On a phone they're behind a button. */
+export async function openFilters(page: Page) {
+  const button = page.getByRole("button", { name: /^Filters/ });
+  // It's next to this one, if it's there at all.
+  await expect(page.getByLabel("Search expenses")).toBeVisible();
+  if (await button.isVisible()) await unfold(button);
+}
+
+/** The details of a payment, by what the list says about it, like "Ben paid you". */
+export async function openPayment(page: Page, name: string | RegExp) {
+  await page.getByRole("main").getByRole("button", { name }).click();
+  const details = page.getByRole("dialog", { name: "Payment details" });
+  await expect(details).toBeVisible();
+  return details;
+}
+export async function editPayment(page: Page, name: string | RegExp) {
+  await (await openPayment(page, name)).getByRole("button", { name: "Edit" }).click();
+  return page.getByRole("dialog", { name: "Edit payment" });
+}
+export async function deletePayment(page: Page, name: string | RegExp) {
+  const details = await openPayment(page, name);
+  await details.getByRole("button", { name: "Delete" }).click();
+  await expect(details).toContainText("Delete this payment? You can restore it under Group, in Deleted items.");
+  await details.getByRole("button", { name: "Delete" }).click();
+  await expect(details).toBeHidden();
+}
+
+/** From the button at the top of a group. On a computer, Balances has another one that does the same. With several to choose from, `choice` is the one, like "You owe Ben". */
+export async function settleUp(page: Page, choice?: string | RegExp) {
+  await page.getByRole("button", { name: "Settle up", exact: true }).first().click();
+  const form = page.getByRole("dialog", { name: "Settle up" });
+  if (choice) await form.getByRole("button", { name: choice }).click();
+  return form;
+}
+
+/** From the menu of the account. */
+export async function signOut(page: Page) {
+  await page.getByRole("button", { name: /^Account\b/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+}
+
+/** The link to a group in the list of them. There's another one next to it that adds an expense. */
+export const groupLink = (page: Page, name: string, includeHidden = false) => page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}\\b`), includeHidden });
+
+/** The details of an expense say this about someone under who paid it, like "Ben €20.00", with nothing before or after it. */
+export const expectPaid = (details: Locator, line: string) => expectPart(details, 0, line);
+/** The same under what each person's share of it is. */
+export const expectShare = (details: Locator, line: string) => expectPart(details, 1, line);
+/** The line about someone in one of the two. */
+export const partOf = (details: Locator, list: number, name: string) =>
+  details
+    .getByRole("region", { name: /^(Paid|Received) by$/ })
+    .getByRole("list")
+    .nth(list)
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`${name}\\s`) });
+async function expectPart(details: Locator, list: number, line: string) {
+  // The letter in their picture is part of the text as well.
+  const words = line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+  await expect(partOf(details, list, line.split(" ")[0])).toHaveText(new RegExp(`^\\s*[A-Z]{1,2}${words}\\s*$`));
+}

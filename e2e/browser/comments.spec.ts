@@ -1,5 +1,8 @@
+import { devices } from "@playwright/test";
 import { expect, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
+
+const LOST = "Close this without sending? Your comment will be lost.";
 
 test("two people talk about an expense", async ({ page }) => {
   const [anna, ben] = await Promise.all([newUser("Anna"), newUser("Ben")]);
@@ -45,7 +48,12 @@ test("two people talk about an expense", async ({ page }) => {
   await expect(comments).not.toContainText("room");
   await expect(box).toHaveValue("Not sent yet");
 
+  const asked = page.waitForEvent("dialog").then(async (d) => {
+    await d.accept();
+    return d.message();
+  });
   await details.getByRole("button", { name: "Close" }).click();
+  expect(await asked).toBe(LOST);
   await expect(page.getByRole("button", { name: /Lamp\s*1\s*comment/ })).toBeVisible();
   await openTab(page, "Activity");
   await expect(page.getByText("Commented on “Lamp”")).toHaveCount(2);
@@ -66,3 +74,54 @@ test("an expense that someone else deletes while it's open says so", async ({ pa
   await expect(comments.getByText("This was deleted in the meantime.")).toBeVisible();
   await expect(comments.getByLabel("Add a comment")).toHaveValue("Too late");
 });
+
+const { isMobile, hasTouch } = devices["Desktop Chrome"];
+for (const [device, use, leave] of [
+  ["a computer, opening another expense", { viewport: { width: 1440, height: 900 }, isMobile, hasTouch }, /Taxi/],
+  ["a phone, closing it", {}, "Close"],
+] as const) {
+  test.describe(`on ${device}`, () => {
+    test.use(use);
+
+    test("asks once before a comment that isn't sent is lost", async ({ page }) => {
+      const anna = await newUser("Anna");
+      const group = await newGroup(anna, { name: "Flat", people: ["Ben"] });
+      for (const description of ["Lamp", "Taxi"]) await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description });
+      await signInAs(page, anna);
+      const asked: string[] = [];
+      let yes = false;
+      page.on("dialog", (d) => {
+        asked.push(d.message());
+        return yes ? d.accept() : d.dismiss();
+      });
+      await page.goto(`/groups/${group.id}`);
+      const details = page.getByRole("dialog", { name: "Expense details" });
+      const box = details.getByLabel("Add a comment");
+      const go = () => page.getByRole("button", { name: leave }).click();
+      await page.getByRole("button", { name: /Lamp/ }).click();
+      // Only spaces are nothing to lose.
+      await box.fill("  ");
+      await go();
+      if (leave !== "Close") await expect(details).toContainText("Taxi");
+      else await expect(details).toHaveCount(0);
+      expect(asked).toEqual([]);
+
+      await page.getByRole("button", { name: /Lamp/ }).click();
+      await expect(details).toContainText("Lamp");
+      await box.fill("Which room?");
+      await go();
+      await expect.poll(() => asked).toEqual([LOST]);
+      await expect(details).toHaveCount(1);
+      await expect(details).toContainText("Lamp");
+      await expect(box).toHaveValue("Which room?");
+      yes = true;
+      await go();
+      if (leave !== "Close") {
+        await expect(details).toContainText("Taxi");
+        await expect(box).toHaveValue("");
+      } else await expect(details).toHaveCount(0);
+      expect(asked).toEqual([LOST, LOST]);
+      expect((await group.state()).comment_counts).toEqual({});
+    });
+  });
+}

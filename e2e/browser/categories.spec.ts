@@ -1,4 +1,4 @@
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openFilters, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 test("add a category, file an expense under it, rename it, and remove it", async ({ page }) => {
@@ -6,7 +6,7 @@ test("add a category, file an expense under it, rename it, and remove it", async
   const group = await newGroup(anna, { name: "Flat", currency: "EUR", people: ["Ben"] });
   await group.addExpense({ paidBy: group.people.Anna, among: [group.people.Ben], description: "Bread" });
   await signInAs(page, anna);
-  await page.goto(`/groups/${group.id}#settings`);
+  await page.goto(`/groups/${group.id}#categories`);
 
   await page.getByRole("button", { name: "Add category" }).click();
   await page.getByLabel("Category name").fill("food & drink");
@@ -37,6 +37,7 @@ test("add a category, file an expense under it, rename it, and remove it", async
 
   // The list's filter, the details and the chart all follow.
   await openTab(page, "Expenses");
+  await openFilters(page);
   await page.getByLabel("Filter by category").selectOption("Animals");
   await expect(page.getByRole("button", { name: /Bread/ })).toBeHidden();
   await page.getByRole("button", { name: /Cat food/ }).click();
@@ -45,7 +46,7 @@ test("add a category, file an expense under it, rename it, and remove it", async
   await openTab(page, "Insights");
   await expect(page.getByRole("listitem").filter({ hasText: "Animals" })).toContainText("€10.00");
 
-  await openTab(page, "Settings");
+  await openTab(page, "Categories");
   await expect(page.getByRole("button", { name: "Remove General" })).toHaveCount(0);
   await page.getByRole("button", { name: "Remove Animals" }).click();
   await page.getByRole("button", { name: "Keep" }).click();
@@ -55,7 +56,7 @@ test("add a category, file an expense under it, rename it, and remove it", async
   expect((await group.state()).categories).toHaveLength(12);
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("button", { name: "Edit Animals" })).toHaveCount(0);
-  await expect(page.getByText("Categories", { exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Categories" })).toBeFocused();
   expect((await group.state()).expenses.find((e) => e.description === "Cat food")!.category).toBe("general");
   await openTab(page, "Expenses");
   await page.getByRole("button", { name: /Cat food/ }).click();
@@ -69,7 +70,7 @@ test.describe("a slow save", () => {
     const anna = await newUser("Anna");
     const group = await newGroup(anna, { name: "Flat", currency: "EUR" });
     await signInAs(page, anna);
-    await page.goto(`/groups/${group.id}#settings`);
+    await page.goto(`/groups/${group.id}#categories`);
     const release = await holdNext(page, "PATCH", "/categories/food");
     await page.getByRole("button", { name: "Edit Food & drink" }).click();
     await page.getByLabel("Category name").fill("Meals");
@@ -85,13 +86,13 @@ test.describe("a slow save", () => {
     const anna = await newUser("Anna");
     const group = await newGroup(anna, { name: "Flat", currency: "EUR" });
     await signInAs(page, anna);
-    await page.goto(`/groups/${group.id}#settings`);
+    await page.goto(`/groups/${group.id}#categories`);
     const release = await holdNext(page, "DELETE", "/categories/food");
     await page.getByRole("button", { name: "Remove Food & drink" }).click();
     await page.getByRole("button", { name: "Remove", exact: true }).click();
-    await page.getByLabel("Group name").focus();
+    await page.getByRole("button", { name: "Edit Groceries" }).focus();
     await release();
     await expect(page.getByRole("button", { name: "Edit Food & drink" })).toHaveCount(0);
-    await expect(page.getByLabel("Group name")).toBeFocused();
+    await expect(page.getByRole("button", { name: "Edit Groceries" })).toBeFocused();
   });
 });

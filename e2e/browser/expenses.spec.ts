@@ -1,4 +1,4 @@
-import { expect, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
+import { editPayment, expect, expectBalance, expectPaid, expectShare, INTERCEPT, openFilters, openMore, openSplit, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 async function flat(people = ["Ben"]) {
@@ -19,30 +19,32 @@ test("add, edit and delete an expense", async ({ page }) => {
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
   await expect(main.getByRole("button", { name: /Corner shop/ })).toContainText("€20.50");
-  await expect(stat(page, "Your balance")).toHaveText("+€10.25");
+  await expectBalance(page, "You are owed", "€10.25");
 
   await main.getByRole("button", { name: /Corner shop/ }).click();
   const details = page.getByRole("dialog", { name: "Expense details" });
-  await expect(details).toContainText("Ben owes €10.25");
+  await expect(details).toContainText("You lent €10.25");
+  await expectShare(details, "Ben €10.25");
   await details.getByRole("button", { name: "Edit" }).click();
   const edit = page.getByRole("dialog", { name: "Edit expense" });
   await expect(edit.getByLabel("Amount (EUR)")).toHaveValue("20.50");
   await edit.getByLabel("Description").fill("Big shop");
   await edit.getByLabel("Amount (EUR)").fill("1.250,00");
-  await edit.getByRole("button", { name: "Exact" }).click();
+  await openSplit(edit);
+  await edit.getByRole("button", { name: "Exact", exact: true }).click();
   await edit.getByLabel("Anna exact").fill("250");
   await edit.getByLabel("Ben exact").fill("1.000,00");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toBeHidden();
   await expect(main.getByRole("button", { name: /Big shop/ })).toContainText("€1,250.00");
-  await expect(stat(page, "Your balance")).toHaveText("+€1,000.00");
+  await expectBalance(page, "You are owed", "€1,000.00");
   await expect(main.getByText("Corner shop")).toHaveCount(0);
 
   await main.getByRole("button", { name: /Big shop/ }).click();
   await details.getByRole("button", { name: "Delete" }).click();
   await details.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No expenses yet")).toBeVisible();
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expectBalance(page, "You're settled up");
 });
 
 test("an amount that could be read two ways is refused until it's clear", async ({ page }) => {
@@ -58,7 +60,8 @@ test("an amount that could be read two ways is refused until it's clear", async 
   await expect(form.getByText("Type 12500 or 12.50.")).toBeVisible();
   // The same in a split.
   await form.getByLabel("Amount (EUR)").fill("12.50");
-  await form.getByRole("button", { name: "Exact" }).click();
+  await openSplit(form);
+  await form.getByRole("button", { name: "Exact", exact: true }).click();
   await form.getByLabel("Anna exact").fill("12.500");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByText("Type 12500 or 12.50.")).toBeVisible();
@@ -77,6 +80,7 @@ test("sums can be typed as amounts, with buttons for the signs a phone keypad la
   await page.getByRole("button", { name: "Add expense" }).first().click();
   const form = page.getByRole("dialog", { name: "Add an expense" });
   await form.getByLabel("Description").fill("Market");
+  await openSplit(form);
   await expect(form.getByRole("button", { name: "Plus" })).toBeHidden();
 
   // Only digits from the keyboard, as on a phone. The buttons type at the cursor and leave the field focused.
@@ -100,7 +104,7 @@ test("sums can be typed as amounts, with buttons for the signs a phone keypad la
   await form.getByRole("button", { name: "Save" }).tap();
   await expect(form.getByText("Type 12500 or 12.5000.")).toHaveCount(2);
   await amount.fill("12,50 + 8 * 2");
-  await form.getByRole("button", { name: "Exact" }).tap();
+  await form.getByRole("button", { name: "Exact", exact: true }).tap();
   // Gone once the field isn't in use.
   await expect(form.getByRole("button", { name: "Plus" })).toBeHidden();
   await form.getByLabel("Anna exact").fill("5 / 0");
@@ -120,8 +124,7 @@ test("a payment can be typed as a sum", async ({ page }) => {
   const id = await group.addPayment(group.people.Ben, group.people.Anna, 1000);
   await signInAs(page, anna);
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Edit payment" }).click();
-  const form = page.getByRole("dialog", { name: "Edit payment" });
+  const form = await editPayment(page, "Ben paid you");
   await form.getByLabel(/^Amount/).fill("10 - 12");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByText("That sum has to come to more than zero.")).toHaveCount(2);
@@ -139,7 +142,8 @@ test("percentages can have three decimals", async ({ page }) => {
   const form = page.getByRole("dialog", { name: "Add an expense" });
   await form.getByLabel("Description").fill("Thirds");
   await form.getByLabel("Amount (EUR)").fill("90");
-  await form.getByRole("button", { name: "Percent" }).click();
+  await openSplit(form);
+  await form.getByRole("button", { name: "Percent", exact: true }).click();
   await form.getByLabel("Anna percent").fill("33.333");
   await form.getByLabel("Ben percent").fill("33.333");
   await form.getByLabel("Cleo percent").fill("33.334");
@@ -156,7 +160,8 @@ test("share what's left of an exact or percent split", async ({ page }) => {
   const form = page.getByRole("dialog", { name: "Add an expense" });
   const field = (name: string) => form.getByLabel(name, { exact: true });
   await field("Description").fill("Hotel");
-  await form.getByRole("button", { name: "Exact" }).click();
+  await openSplit(form);
+  await form.getByRole("button", { name: "Exact", exact: true }).click();
   await expect(form.getByRole("button", { name: /^Split the remaining/ })).toBeDisabled();
   await expect(form.getByText("Enter the amount first.")).toBeVisible();
 
@@ -167,7 +172,7 @@ test("share what's left of an exact or percent split", async ({ page }) => {
   // The button is gone, but the focus is still where it was.
   await expect(page.locator(":focus")).toHaveText("Nothing is left to split.");
   await page.keyboard.press("Tab");
-  await expect(field("Notes (optional)")).toBeFocused();
+  await expect(field("Date")).toBeFocused();
   await expect(field("Ben exact")).toHaveValue("25.01");
   await expect(field("Cleo exact")).toHaveValue("25.00");
   await expect(form.getByRole("button", { name: /remaining/ })).toHaveCount(0);
@@ -181,9 +186,9 @@ test("share what's left of an exact or percent split", async ({ page }) => {
   await expect(form.getByText("Already over the total, so there's nothing left to split.")).toBeVisible();
 
   // Someone unticked under "Equally" gets nothing.
-  await form.getByRole("button", { name: "Equally" }).click();
-  await form.getByRole("button", { name: "Cleo" }).click();
-  await form.getByRole("button", { name: "Percent" }).click();
+  await form.getByRole("button", { name: "Equally", exact: true }).click();
+  await form.getByRole("button", { name: "Cleo", exact: true }).click();
+  await form.getByRole("button", { name: "Percent", exact: true }).click();
   await field("Anna percent").fill("33.333");
   await form.getByRole("button", { name: "Give the remaining 66.667% to Ben" }).click();
   await expect(field("Ben percent")).toHaveValue("66.667");
@@ -205,6 +210,7 @@ test("an expense paid by several people", async ({ page }) => {
   const field = (name: string) => form.getByLabel(name, { exact: true });
   await field("Description").fill("Hotel");
   await field("Amount (EUR)").fill("90");
+  await openSplit(form);
   await expect(field("Anna paid")).toHaveCount(0);
   await form.getByLabel("Paid by").selectOption("Several people…");
 
@@ -227,7 +233,8 @@ test("an expense paid by several people", async ({ page }) => {
   const row = main.getByRole("button", { name: /Hotel/ });
   await expect(row).toContainText("You and Ben paid €90.00");
   await expect(row).toContainText("you lent€40.00");
-  await expect(stat(page, "Your balance")).toHaveText("+€40.00");
+  await expectBalance(page, "You are owed", "€40.00");
+  await openFilters(page);
   await page.getByLabel("Filter by person").selectOption(Ben);
   await expect(row).toBeVisible();
   await page.getByLabel("Filter by person").selectOption("all");
@@ -238,8 +245,8 @@ test("an expense paid by several people", async ({ page }) => {
   await openTab(page, "Expenses");
   await row.click();
   const details = page.getByRole("dialog", { name: "Expense details" });
-  await expect(details).toContainText("You paid €70.00");
-  await expect(details).toContainText("Ben paid €20.00");
+  await expectPaid(details, "You €70.00");
+  await expectPaid(details, "Ben €20.00");
   await details.getByRole("button", { name: "Edit" }).click();
   const edit = page.getByRole("dialog", { name: "Edit expense" });
   await expect(edit.getByLabel("Paid by")).toHaveValue("several");
@@ -252,6 +259,7 @@ test("an expense paid by several people", async ({ page }) => {
   await expect(row).toContainText("you borrowed€30.00");
   await row.click();
   await details.getByRole("button", { name: "Edit" }).click();
+  await openSplit(edit);
   await edit.getByLabel("Paid by").selectOption(Cleo);
   await expect(edit.getByLabel("Ben paid")).toHaveCount(0);
   await edit.getByRole("button", { name: "Save" }).click();
@@ -271,14 +279,16 @@ test("money back, with several receivers, in every place it shows", async ({ pag
   const main = page.getByRole("main");
   await page.getByRole("button", { name: "Add expense" }).first().click();
   const form = page.getByRole("dialog");
-  await expect(form.getByRole("button", { name: "Expense", pressed: true })).toBeVisible();
+  await openMore(form);
+  await expect(form.getByRole("button", { name: "Expense", exact: true, pressed: true })).toBeVisible();
   await form.getByLabel("Description").fill("Deposit");
-  await form.getByRole("button", { name: "Money back" }).click();
+  await form.getByRole("button", { name: "Money back", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Add money back" })).toBeVisible();
   // What was filled in stays.
   await expect(form.getByLabel("Description")).toHaveValue("Deposit");
   await form.getByLabel("Amount (EUR)").fill("40");
   await form.getByLabel("Category").selectOption("Shopping");
+  await openSplit(form);
   await expect(form.getByLabel("Cleo shares")).toHaveValue("2");
   await form.getByLabel("Who received it").selectOption("Several people…");
   await form.getByLabel("Ben received").fill("10");
@@ -295,27 +305,31 @@ test("money back, with several receivers, in every place it shows", async ({ pag
   await expect(row).toContainText("You and Ben got back €40.00");
   await expect(row).toContainText("you owe€20.00");
   // 20 owed for the groceries, less the 20 that's the others'.
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
-  await expect(page.getByText("of -€10.00 group spend")).toBeVisible();
-  await page.getByPlaceholder("Search expenses").fill("refund");
+  await expectBalance(page, "You're settled up");
+  await page.getByLabel("Search expenses").fill("refund");
   await expect(main.getByRole("button", { name: /Groceries/ })).toBeHidden();
   await row.click();
   const details = page.getByRole("dialog", { name: "Money back" });
-  await expect(details).toContainText("You received €30.00");
-  await expect(details).toContainText("Cleo gets €20.00");
+  await expect(details).toContainText("You owe €20.00");
+  await expectPaid(details, "You €30.00");
+  await expect(details.getByRole("heading", { name: "Each person gets" })).toBeVisible();
+  await expectShare(details, "Cleo €20.00 2 shares");
   await details.getByRole("button", { name: "Edit" }).click();
-  await expect(page.getByRole("dialog", { name: "Edit money back" }).getByRole("button", { name: "Money back", pressed: true })).toBeVisible();
+  await openMore(form);
+  await expect(page.getByRole("dialog", { name: "Edit money back" }).getByRole("button", { name: "Money back", exact: true, pressed: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
 
   await openTab(page, "Activity");
   await expect(page.getByText("Added money back “Deposit” — €40.00 received by Anna and Ben")).toBeVisible();
   await openTab(page, "Insights");
-  await expect(page.getByText("-€10.00 total, after money back")).toBeVisible();
-  const legend = page.getByRole("listitem");
+  await expect(page.getByRole("region", { name: "Totals" })).toHaveText(/^Spent by the group-€10\.00.*After money back\.$/);
+  // Only what cost something has a bar.
+  const legend = page.getByRole("main").getByRole("listitem");
   await expect(legend.nth(0)).toHaveText("Food & drink100%€30.00");
   await expect(legend.nth(1)).toHaveText("Not in the chart, because more came back than was spent:");
   await expect(legend.nth(2)).toHaveText("Shopping-€40.00");
-  await expect(page.locator(".recharts-pie-sector")).toHaveCount(1);
+  await expect(legend.nth(0).locator(".bg-accent")).toHaveCount(1);
+  await expect(legend.nth(2).locator(".bg-accent")).toHaveCount(0);
 });
 
 test("settle up", async ({ page }) => {
@@ -323,10 +337,10 @@ test("settle up", async ({ page }) => {
   await group.addExpense({ paidBy: group.people.Ben, among: [group.people.Anna, group.people.Ben], cents: 5000 });
   await signInAs(page, anna);
   await page.goto(`/groups/${group.id}`);
-  await expect(stat(page, "You owe")).toHaveText("€25.00");
+  await expectBalance(page, "You owe", "€25.00");
 
   await openTab(page, "Balances");
-  await expect(page.getByText("You owe Ben")).toBeVisible();
+  await expect(page.getByText("You owe Ben", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Settle", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Settle up" });
   await expect(form.getByLabel(/^Amount/)).toHaveValue("25.00");
@@ -338,9 +352,9 @@ test("settle up", async ({ page }) => {
 
   await expect(form).toBeHidden();
   await expect(page.getByText("Everyone is settled up")).toBeVisible();
-  await expect(stat(page, "Your balance")).toHaveText("Settled up");
+  await expectBalance(page, "You're settled up");
   await openTab(page, "Expenses");
-  await expect(page.getByText("You paid Ben €25.00")).toBeVisible();
+  await expect(page.getByRole("button", { name: /You paid Ben €25\.00/ })).toBeVisible();
 });
 
 test("an expense and a payment of someone who was archived can still be edited", async ({ page }) => {
@@ -362,8 +376,7 @@ test("an expense and a payment of someone who was archived can still be edited",
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
 
-  await page.getByRole("button", { name: "Edit payment" }).click();
-  const payment = page.getByRole("dialog", { name: "Edit payment" });
+  const payment = await editPayment(page, "Ben paid you");
   await expect(payment.getByLabel("Who paid")).toHaveValue(Ben);
   await payment.getByLabel("Note (optional)").fill("Cash");
   await payment.getByRole("button", { name: "Save" }).click();
@@ -385,7 +398,7 @@ test("someone removed from the group while a form is open stays in its split", a
   const form = page.getByRole("dialog");
   const refreshed = async (people: number) => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.getByText(`${people} ${people === 1 ? "person" : "people"}`)).toBeVisible();
+    await expect(page.getByText(`${people} ${people === 1 ? "person" : "people"}`, { exact: true })).toBeVisible();
   };
   const saved = async (description: string) => {
     await form.getByRole("button", { name: "Save" }).click();
@@ -398,6 +411,7 @@ test("someone removed from the group while a form is open stays in its split", a
   await page.getByRole("button", { name: "Add expense" }).first().click();
   await form.getByLabel("Description").fill("Taxi");
   await form.getByLabel("Amount (EUR)").fill("9");
+  await openSplit(form);
   await form.getByLabel("Dan shares").fill("3");
   await anna.must("PATCH", group.path(`/members/${Cleo}`), { archived: true });
   await anna.must("DELETE", group.path(`/members/${Dan}`));
@@ -427,9 +441,8 @@ test("correct a recorded payment", async ({ page }) => {
   await group.addPayment(group.people.Ben, group.people.Anna, 1000);
   await signInAs(page, anna);
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Edit payment" }).click();
+  const form = await editPayment(page, "Ben paid you");
 
-  const form = page.getByRole("dialog", { name: "Edit payment" });
   await expect(form.getByLabel(/^Amount/)).toHaveValue("10.00");
   await expect(form.getByLabel("Who paid")).toHaveValue(group.people.Ben);
   await expect(form.getByLabel("Date")).toHaveValue("2026-06-02");
@@ -440,8 +453,7 @@ test("correct a recorded payment", async ({ page }) => {
   await form.getByRole("button", { name: "Save" }).click();
 
   await expect(form).toBeHidden();
-  await expect(page.getByText("Cleo paid you €12.50")).toBeVisible();
-  await expect(page.getByText("Cash")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Cleo paid you Cash €12\.50/ })).toBeVisible();
   expect((await group.state()).payments).toMatchObject([{ from_member: group.people.Cleo, amount_cents: 1250, payment_date: "2026-06-05", note: "Cash" }]);
   await openTab(page, "Activity");
   await expect(page.getByText("Updated payment: Cleo → Anna €12.50")).toBeVisible();

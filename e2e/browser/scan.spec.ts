@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { URL_WITHOUT_KEY } from "../support/app";
-import { expect, holdNext, INTERCEPT, signInAs, test, twoFrames } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openMore, openSplit, signInAs, test, twoFrames } from "../support/browser";
 import type { FakeReply } from "../support/fake-openrouter";
 import { newGroup, newUser } from "../support/fixtures";
 import { DINNER, photoOf, receipt } from "../support/receipts";
@@ -117,6 +117,7 @@ test("scan a photo that an expense already has: what's there stays unless it's o
 test("asks what to do with items that are there already", async ({ page }) => {
   const { group } = await flat(page);
   const form = await openForm(page, group.id);
+  await openSplit(form);
   await button(form, "By item").click();
   await field(form, "Item 1 name").fill("Bread");
   await field(form, "Item 1 amount").fill("4");
@@ -223,6 +224,7 @@ test("an answer that comes late changes nothing that was typed since", async ({ 
   await field(form, "Description").fill("Mine");
   await field(form, "Date").fill("2026-01-05");
   await field(form, "Amount (EUR)").fill("50");
+  await openSplit(form);
   await button(form, "By item").click();
   await field(form, "Item 1 name").fill("Bread");
   await letGo();
@@ -272,6 +274,7 @@ test("an answer that comes after stopping, closing or turning it into money back
   await untouched();
 
   await scan();
+  await openMore(form);
   await button(form, "Money back").click();
   await expect(button(form, "Scan new photo 1")).toHaveCount(0);
   await expect(button(form, "Save")).toBeEnabled();
@@ -311,6 +314,7 @@ test("money back and what repeats can't be scanned", async ({ page }) => {
   const form = await openForm(page, group.id);
   await choose(form, DINNER);
   await expect(button(form, "Scan new photo 1")).toBeVisible();
+  await openMore(form);
   await button(form, "Money back").click();
   await expect(form.getByRole("img", { name: "New photo 1" })).toBeVisible();
   await expect(form.getByText(/\bscan|\bAI\b/i)).toHaveCount(0);

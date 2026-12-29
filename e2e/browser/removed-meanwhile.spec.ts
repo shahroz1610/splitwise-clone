@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, signInAs, test } from "../support/browser";
+import { editPayment, expect, openFilters, openSplit, settleUp, signInAs, test } from "../support/browser";
 import { expense, type Group, newGroup, newUser } from "../support/fixtures";
 
 // What a form does when someone else removes what's chosen in it: what it shows has to be what it saves.
@@ -22,13 +22,12 @@ async function refreshed(page: Page, people: number) {
 const expectShown = (select: Locator, text: string) => expect(select.locator("option:checked")).toHaveText(text);
 
 test("both people of a new payment", async ({ page }) => {
-  // The button for a blank payment is only there on wide screens.
+  // Without any debts, the button is only there on wide screens.
   await page.setViewportSize({ width: 1280, height: 900 });
   const { group } = await flat(page);
   const { Ben, Cleo } = group.people;
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Settle up" }).click();
-  const form = page.getByRole("dialog", { name: "Settle up" });
+  const form = await settleUp(page, "Record a payment");
   await form.getByLabel("Who paid").selectOption(Ben);
   await form.getByLabel("Paid to").selectOption(Cleo);
   await archive(group, Ben);
@@ -69,8 +68,7 @@ test("both people of a payment that's being edited", async ({ page }) => {
   await group.addPayment(Cleo, Ben, 500);
   const id = await group.addPayment(Ben, Cleo, 500);
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Edit payment" }).first().click();
-  const form = page.getByRole("dialog", { name: "Edit payment" });
+  const form = await editPayment(page, "Ben paid Cleo");
   await expectShown(form.getByLabel("Who paid"), "Ben");
   await archive(group, Ben);
   await archive(group, Cleo);
@@ -89,8 +87,7 @@ test("someone deleted altogether can't be in a payment until another person is c
   const { anna, group } = await flat(page);
   const { Anna, Ben, Dan } = group.people;
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Settle up" }).click();
-  const form = page.getByRole("dialog", { name: "Settle up" });
+  const form = await settleUp(page, "Record a payment");
   await form.getByLabel("Paid to").selectOption(Dan);
   await form.getByLabel(/^Amount/).fill("5");
   await anna.must("DELETE", group.path(`/members/${Dan}`));
@@ -110,8 +107,7 @@ test("alone in a group, a payment asks for someone else", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { group } = await flat(page, []);
   await page.goto(`/groups/${group.id}`);
-  await page.getByRole("button", { name: "Settle up" }).click();
-  const form = page.getByRole("dialog", { name: "Settle up" });
+  const form = await settleUp(page, "Record a payment");
   await expectShown(form.getByLabel("Paid to"), "Anna (you)");
   await form.getByLabel(/^Amount/).fill("5");
   await form.getByRole("button", { name: "Record payment" }).click();
@@ -126,6 +122,7 @@ test("the payer of an expense, even one who joined after the form was opened", a
   const form = page.getByRole("dialog", { name: "Add an expense" });
   const { id: Eve } = await anna.must("POST", group.path("/members"), { name: "Eve" });
   await refreshed(page, 3);
+  await openSplit(form);
   await form.getByLabel("Paid by").selectOption(Eve);
   await archive(group, Eve);
   await refreshed(page, 2);
@@ -133,7 +130,7 @@ test("the payer of an expense, even one who joined after the form was opened", a
   await expectShown(form.getByLabel("Paid by"), "Eve (former member)");
   await form.getByLabel("Description").fill("Taxi");
   await form.getByLabel("Amount (EUR)").fill("10");
-  await form.getByRole("button", { name: "Ben" }).click();
+  await form.getByRole("button", { name: "Ben", exact: true }).click();
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
   const [saved] = (await group.state()).expenses;
@@ -155,8 +152,9 @@ test("someone deleted while the details of an expense are open isn't in the form
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Edit expense" });
 
+  await openSplit(form);
   await expectShown(form.getByLabel("Paid by"), "Anna (you)");
-  await expect(form.getByRole("button", { name: "Anna", pressed: true })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Anna", exact: true, pressed: true })).toBeVisible();
   await expect(form.getByRole("button", { name: /Deleted person|Dan/ })).toHaveCount(0);
   await form.getByLabel("Paid by").selectOption(Ben);
   await form.getByRole("button", { name: "Save" }).click();
@@ -171,6 +169,7 @@ test("someone renamed and then archived has their new name", async ({ page }) =>
   await page.goto(`/groups/${group.id}`);
   await page.getByRole("button", { name: "Add expense" }).first().click();
   const form = page.getByRole("dialog", { name: "Add an expense" });
+  await openSplit(form);
   await form.getByLabel("Paid by").selectOption(Ben);
   await anna.must("PATCH", group.path(`/members/${Ben}`), { name: "Benedict" });
   await archive(group, Ben);
@@ -199,7 +198,7 @@ test("someone in a default split that's being set", async ({ page }) => {
   const { Anna, Ben } = group.people;
   await page.goto(`/groups/${group.id}#settings`);
   await page.getByRole("button", { name: "Set a default" }).click();
-  await page.getByRole("button", { name: "Shares" }).click();
+  await page.getByRole("button", { name: "Shares", exact: true }).click();
   await archive(group, group.people.Cleo);
   await refreshed(page, 2);
   await expect(page.getByText("Cleo (former member)")).toBeVisible();
@@ -217,6 +216,7 @@ test("the person the expenses are filtered by", async ({ page }) => {
   const { Anna, Dan } = group.people;
   await group.addExpense({ paidBy: Anna, among: [Anna], description: "Lamp" });
   await page.goto(`/groups/${group.id}`);
+  await openFilters(page);
   await page.getByLabel("Filter by person").selectOption(Dan);
   await expect(page.getByText("Nothing matches those filters.")).toBeVisible();
   await anna.must("DELETE", group.path(`/members/${Dan}`));

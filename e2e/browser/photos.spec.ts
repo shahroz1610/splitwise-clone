@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { receiptImage } from "../../scripts/receipt-image";
-import { expect, holdNext, INTERCEPT, openTab, signInAs, test } from "../support/browser";
+import { expect, holdNext, INTERCEPT, openTab, signInAs, signOut, test } from "../support/browser";
 import { type Group, newGroup, newUser } from "../support/fixtures";
 import { EXIF, SECRET, withSegments } from "../support/images";
 
@@ -164,7 +164,7 @@ test("photos aren't left behind in the browser", async ({ page }) => {
   expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(page.getByLabel("Email")).toBeVisible();
   const left = await page.evaluate(
     async (url) => {

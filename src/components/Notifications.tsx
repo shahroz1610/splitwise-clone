@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { currentSubscription, loadPushStatus, type PushStatus, setHideDetails, turnOff, turnOn } from "@/lib/browser-push";
 import { isInstalled, isIos } from "@/lib/device";
 import { useGroup } from "./store";
-import { Card, ErrorText, Toggle } from "./ui";
+import { Card, CardRule, ErrorText, Notice, Row, Toggle } from "./ui";
 
 /** Once it's known who's signed in, give up a subscription that's someone else's, see loadPushStatus. */
 export function usePushOwner(email: string | undefined) {
@@ -58,65 +58,68 @@ export function NotificationsCard() {
   }
 
   return (
-    <Card className="space-y-4 p-5">
-      <div className="flex items-center gap-4">
-        <div className="flex-1">
-          <p className="text-sm font-medium">Notifications on this device</p>
-          <p className="text-xs text-muted">When someone adds or changes something you&apos;re part of, in any of your groups, or reminds you.</p>
-        </div>
-        {status && (
-          <Toggle
-            checked={status.on}
-            label="Notifications on this device"
-            onChange={(on) =>
-              change(async () => {
-                if (on) await turnOn(status.key!);
-                else await turnOff();
-                setStatus({ ...status, on, hide_details: false });
-              })
-            }
-          />
-        )}
-      </div>
+    <Card>
+      <Row
+        className="py-4"
+        title="Notifications on this device"
+        detail="When someone adds or changes something you're part of, in any of your groups, or reminds you."
+        end={
+          status && (
+            <Toggle
+              checked={status.on}
+              label="Notifications on this device"
+              onChange={(on) =>
+                change(async () => {
+                  if (on) await turnOn(status.key!);
+                  else await turnOff();
+                  setStatus({ ...status, on, hide_details: false });
+                })
+              }
+            />
+          )
+        }
+      />
       {!supported && (
-        <p className="rounded-lg bg-subtle px-3 py-2 text-sm">
+        <Notice className="mx-4 mb-4">
           {isIos() && !isInstalled()
             ? "On an iPhone or iPad this only works in the installed app: tap Share, then Add to Home Screen, open Splitwisely from there and turn them on here."
             : "This browser doesn't support notifications."}
-        </p>
+        </Notice>
+      )}
+      {error && (
+        <div className="px-4 pb-4">
+          <ErrorText>{error}</ErrorText>
+        </div>
       )}
       {status?.on && (
-        <Row
-          title="Hide details"
-          text="Only say that something changed, not what, who or how much. For when others can see your lock screen."
-          checked={status.hide_details}
-          onChange={(hide) =>
-            change(async () => {
-              await setHideDetails(hide);
-              setStatus({ ...status, hide_details: hide });
-            })
-          }
-        />
+        <>
+          <CardRule />
+          <Row
+            className="py-4"
+            title="Hide details"
+            detail="Only say that something changed, not what, who or how much. For when others can see your lock screen."
+            end={
+              <Toggle
+                checked={status.hide_details}
+                label="Hide details"
+                onChange={(hide) =>
+                  change(async () => {
+                    await setHideDetails(hide);
+                    setStatus({ ...status, hide_details: hide });
+                  })
+                }
+              />
+            }
+          />
+        </>
       )}
+      <CardRule />
       <Row
+        className="py-4"
         title="Notifications about this group"
-        text="On all your devices where they're on."
-        checked={notifications}
-        onChange={(on) => change(() => api("PATCH", "/notifications", { on }))}
+        detail="On all your devices where they're on."
+        end={<Toggle checked={notifications} label="Notifications about this group" onChange={(on) => change(() => api("PATCH", "/notifications", { on }))} />}
       />
-      <ErrorText>{error}</ErrorText>
     </Card>
-  );
-}
-
-function Row({ title, text, checked, onChange }: { title: string; text: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center gap-4 border-t border-border pt-4">
-      <div className="flex-1">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted">{text}</p>
-      </div>
-      <Toggle checked={checked} label={title} onChange={onChange} />
-    </div>
   );
 }

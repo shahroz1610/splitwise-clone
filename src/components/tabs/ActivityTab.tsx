@@ -20,8 +20,9 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, useLatest } from "@/lib/request";
 import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
+import { DELETED, usePlaces } from "../places";
 import { useGroup } from "../store";
-import { Button, Card, Empty, ErrorText, Segmented, TimeAgo } from "../ui";
+import { Button, Card, Empty, ErrorText, formatDate, isoDate, Segmented, Skeleton, TimeAgo } from "../ui";
 
 const ICONS: Record<string, typeof Plus> = {
   group_created: Plus,
@@ -56,18 +57,18 @@ const ICONS: Record<string, typeof Plus> = {
 };
 
 export function ActivityTab() {
-  const [view, setView] = useState("all");
+  const { address, go } = usePlaces();
   return (
-    <div className="space-y-4">
+    <div className="max-w-2xl space-y-4">
       <Segmented
         options={[
-          { id: "all", label: "All changes" },
-          { id: "deleted", label: "Deleted items" },
+          { id: "activity", label: "All changes" },
+          { id: DELETED, label: "Deleted items" },
         ]}
-        value={view}
-        onChange={setView}
+        value={address}
+        onChange={(to) => go(to === DELETED ? DELETED : "activity")}
       />
-      {view === "deleted" ? <DeletedItems /> : <LatestChanges />}
+      {address === DELETED ? <DeletedItems /> : <LatestChanges />}
     </div>
   );
 }
@@ -84,18 +85,50 @@ function LatestChanges() {
       </Card>
     );
   }
+  return <Days list={items} restoring={{}} />;
+}
+
+/** "Today", "Yesterday" or the date, for a day like "2026-01-31". */
+function dayName(day: string) {
+  const now = new Date();
+  if (day === isoDate(now)) return "Today";
+  if (day === isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return "Yesterday";
+  const year = day.startsWith(`${now.getFullYear()}-`) ? undefined : "numeric";
+  return formatDate(day, { weekday: "long", month: "long", day: "numeric", year });
+}
+
+/** Changes, the latest first, under the day they were made. */
+function Days({ list, restoring }: { list: Activity[]; restoring: Restoring }) {
+  const days: { day: string; entries: Activity[] }[] = [];
+  for (const entry of list) {
+    const day = isoDate(new Date(entry.created_at));
+    if (days.at(-1)?.day === day) days.at(-1)!.entries.push(entry);
+    else days.push({ day, entries: [entry] });
+  }
+  return days.map(({ day, entries }) => (
+    <section key={day}>
+      <h3 className="mb-2 text-sm font-semibold">{dayName(day)}</h3>
+      <Entries list={entries} restoring={restoring} />
+    </section>
+  ));
+}
+
+/** Without `restoring` it's only to read, and says how long ago each was. With it, what day it was is above this. */
+export function Entries({ list, restoring }: { list: Activity[]; restoring?: Restoring }) {
   return (
-    <Card className="divide-y divide-border">
-      {items.map((a) => (
-        <Entry key={a.id} entry={a} />
-      ))}
+    <Card>
+      <ul className="divide-y-2 divide-rule">
+        {list.map((a) => (
+          <Entry key={a.id} entry={a} restoring={restoring} />
+        ))}
+      </ul>
     </Card>
   );
 }
 
 /** Everything that can be restored, however long ago it was deleted. */
 function DeletedItems() {
-  const { api } = useGroup();
+  const { api, say } = useGroup();
   const [items, setItems] = useState<Activity[]>([]);
   /** Where to go on; undefined before the first page. */
   const [next, setNext] = useState<number | null | undefined>(undefined);
@@ -133,23 +166,38 @@ function DeletedItems() {
     load();
   }
 
+  if (next === undefined && busy) {
+    return (
+      <Card className="space-y-5 p-4">
+        <div role="status" aria-label="Loading" className="space-y-5">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3">
+              <Skeleton className="h-9 w-9" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-4 w-3/4" />
+                <Skeleton className="h-3 w-1/3" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  }
   return (
     <div className="space-y-4">
       <ErrorText>{outdated}</ErrorText>
       {items.length > 0 ? (
-        <Card className="divide-y divide-border">
-          {items.map((a) => (
-            <Entry
-              key={a.id}
-              entry={a}
-              onRestored={() => {
-                setOutdated(null);
-                setItems((list) => list.filter((other) => other.id !== a.id));
-              }}
-              onOutdated={onOutdated}
-            />
-          ))}
-        </Card>
+        <Days
+          list={items}
+          restoring={{
+            onRestored: (id) => {
+              setOutdated(null);
+              setItems((list) => list.filter((other) => other.id !== id));
+              say("Restored");
+            },
+            onOutdated,
+          }}
+        />
       ) : (
         next === null && (
           <Card>
@@ -161,7 +209,7 @@ function DeletedItems() {
       )}
       <ErrorText>{error}</ErrorText>
       {(busy || error || next) && (
-        <Button onClick={() => load(next ?? undefined)} disabled={busy}>
+        <Button className="w-full" onClick={() => load(next ?? undefined)} disabled={busy}>
           {busy ? "Loading…" : error ? "Try again" : "Show more"}
         </Button>
       )}
@@ -170,28 +218,37 @@ function DeletedItems() {
 }
 
 interface Restoring {
-  onRestored?: () => void;
+  onRestored?: (id: number) => void;
   /** It has changed since the list was loaded. */
   onOutdated?: (message: string) => void;
 }
 
-function Entry({ entry: a, ...restoring }: { entry: Activity } & Restoring) {
+function Entry({ entry: a, restoring }: { entry: Activity; restoring?: Restoring }) {
   const Icon = ICONS[a.kind] ?? ActivityIcon;
-  const destructive = a.kind.endsWith("deleted");
+  const at = new Date(a.created_at);
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <span className={`mt-0.5 rounded-lg p-1.5 ${destructive ? "bg-owe-soft text-owe" : a.kind.startsWith("payment") ? "bg-owed-soft text-owed" : "bg-subtle text-muted"}`}>
-        <Icon size={15} />
+    <li className="flex items-start gap-3 px-4 py-3">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-subtle text-muted">
+        <Icon size={18} aria-hidden />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm">{a.message}</p>
-        <p className="text-xs text-muted">
-          {a.actor_name ? `by ${a.actor_name} · ` : ""}
-          <TimeAgo iso={a.created_at} />
-        </p>
-        {a.can_restore && <Restore id={a.id} {...restoring} />}
+      {/* What there is to do goes below the text where that would get too narrow. */}
+      <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-52">
+          <p className="break-words">{a.message}</p>
+          <p className="text-small text-muted">
+            {a.actor_name ? `by ${a.actor_name} · ` : ""}
+            {restoring ? (
+              <time dateTime={a.created_at} title={at.toLocaleString()}>
+                {at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+              </time>
+            ) : (
+              <TimeAgo iso={a.created_at} />
+            )}
+          </p>
+        </div>
+        {restoring && a.can_restore && <Restore id={a.id} {...restoring} />}
       </div>
-    </div>
+    </li>
   );
 }
 
@@ -205,7 +262,7 @@ function Restore({ id, onRestored, onOutdated }: { id: number } & Restoring) {
     setError(null);
     try {
       await api("POST", `/activity/${id}/restore`);
-      onRestored?.();
+      onRestored?.(id);
     } catch (err) {
       if (onOutdated && err instanceof ApiError && err.status === 409) onOutdated(err.message);
       else setError(err instanceof Error ? err.message : "Could not restore it.");
@@ -215,11 +272,15 @@ function Restore({ id, onRestored, onOutdated }: { id: number } & Restoring) {
   }
 
   return (
-    <div className="mt-2 space-y-2">
+    <>
       <Button size="sm" onClick={restore} disabled={busy}>
-        <RotateCcw size={14} /> Restore
+        <RotateCcw size={16} aria-hidden /> Restore
       </Button>
-      <ErrorText>{error}</ErrorText>
-    </div>
+      {error && (
+        <div className="basis-full">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
+    </>
   );
 }

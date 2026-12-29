@@ -1,4 +1,4 @@
-import { expect, INTERCEPT, openTab, signInAs, stat, test } from "../support/browser";
+import { expect, expectBalance, groupLink, INTERCEPT, openMore, openTab, signInAs, test } from "../support/browser";
 import { newGroup, newUser, utcDate } from "../support/fixtures";
 
 test("make an expense repeat, change what comes next, and stop it", async ({ page }) => {
@@ -12,9 +12,12 @@ test("make an expense repeat, change what comes next, and stop it", async ({ pag
   const form = page.getByRole("dialog", { name: "Add an expense" });
   await form.getByLabel("Description").fill("Internet");
   await form.getByLabel("Amount (EUR)").fill("40");
-  await expect(form.getByText("Photos of the receipt (optional)")).toBeVisible();
+  await expect(form.getByText("Scan a receipt")).toBeVisible();
+  await expect(form.getByLabel("Choose photos")).toBeAttached();
+  await openMore(form);
   await form.getByLabel("Repeat").selectOption("Every month");
-  await expect(form.getByText("Photos of the receipt (optional)")).toBeHidden();
+  await expect(form.getByText("Scan a receipt")).toBeHidden();
+  await expect(form.getByLabel("Choose photos")).toHaveCount(0);
   await expect(form.getByLabel("First one on")).toBeVisible();
   await expect(form.getByText(/It stays the same each time/)).toBeVisible();
   await form.getByRole("button", { name: "Save" }).click();
@@ -23,7 +26,7 @@ test("make an expense repeat, change what comes next, and stop it", async ({ pag
   // Today's is there already, marked, and in the balance.
   const row = main.getByRole("button", { name: /Internet Repeating/ });
   await expect(row).toHaveCount(1);
-  await expect(stat(page, "Your balance")).toHaveText("+€20.00");
+  await expectBalance(page, "You are owed", "€20.00");
   await row.click();
   const details = page.getByRole("dialog", { name: "Expense details" });
   await expect(details.getByText(/Added automatically: every month/)).toBeVisible();
@@ -82,7 +85,7 @@ test("one from an earlier day adds the missed ones straight away", async ({ page
   await group.addSchedule({ paidBy: Anna, among: [Ben], frequency: "weekly", date: utcDate(-14), description: "Cleaner" });
   await signInAs(page, anna);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /Flat/ })).toContainText("€30.00");
+  await expect(groupLink(page, "Flat")).toContainText("€30.00");
 });
 
 test.describe("when what's due can't be added", () => {

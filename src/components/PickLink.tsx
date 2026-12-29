@@ -109,15 +109,21 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
     }
   }
 
-  if (link === undefined) return error ? <ErrorText>{error}</ErrorText> : null;
+  const section = "-mx-5 mt-5 space-y-3 border-t-2 border-rule px-5 pt-5";
+  if (link === undefined)
+    return error ? (
+      <div className={section}>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    ) : null;
 
   if (link === null) {
     return (
-      <div className="space-y-2">
+      <div className={section}>
         <Button onClick={() => change("POST")} disabled={busy || using} className="w-full">
-          <LinkIcon size={15} /> Let people pick what they had
+          <LinkIcon size={18} aria-hidden /> Let people pick what they had
         </Button>
-        <p className="text-xs text-muted">
+        <p className="text-small text-muted">
           Makes a link that works without an account for 14 days. Whoever has it sees this bill, the group&apos;s name, who&apos;s in the group and who picked what, and can pick
           for anyone. Nothing changes until you use that.
         </p>
@@ -131,55 +137,53 @@ export function PickLink({ expense, bill, onOutdated }: { expense: Expense; bill
   const free = bill.items.filter((i) => !taken.has(i.id!));
   const until = formatDate(isoDate(new Date(link.expires_at)));
   return (
-    <div className="space-y-3 rounded-xl border border-border p-4">
+    <div className={section}>
       <div>
-        <p className="text-sm font-medium">Link to pick items</p>
-        <p className="text-xs text-muted">
+        <h3 className="text-section">Link to pick items</h3>
+        <p className="mt-1 text-small text-muted">
           {link.expired
             ? `It stopped working on ${until}. What was picked can still be used.`
             : `Works without an account until ${until}. Whoever has it sees this bill, the group's name, who's in the group and who picked what.`}
         </p>
       </div>
       {!link.expired && (
-        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+        <div className="flex flex-wrap gap-2 @md:flex-nowrap">
           <Input ref={input} readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Link to pick items" className="text-muted" />
           {"share" in navigator && (
-            <Button variant="primary" className="flex-1 sm:flex-none" onClick={share}>
-              <Share2 size={15} /> Share
+            <Button className="flex-1 @md:flex-none" onClick={share}>
+              <Share2 size={18} aria-hidden /> Share
             </Button>
           )}
-          <Button variant={"share" in navigator ? "secondary" : "primary"} className="flex-1 sm:flex-none" onClick={copy}>
-            <Copy size={15} /> {copied === url ? "Copied" : "Copy"}
+          <Button className="flex-1 @md:flex-none" onClick={copy}>
+            <Copy size={18} aria-hidden /> {copied === url ? "Copied" : "Copy"}
           </Button>
         </div>
       )}
-      <div className="space-y-1 text-sm">
+      <div className="space-y-1">
         <p>{picked.length ? `${joinNames(picked.map((m) => m.name))} ${picked.length === 1 ? "has" : "have"} picked.` : "Nobody has picked yet."}</p>
         {picked.length > 0 && <p className="break-words text-muted">{free.length ? `Nobody picked ${joinNames(free.map((i) => i.name))}.` : "Every item was picked."}</p>}
-        <p className="text-xs text-muted">Only people in the group can be chosen. Add anyone who&apos;s missing under People first.</p>
+        <p className="text-small text-muted">Only people in the group can be chosen. Add anyone who&apos;s missing under People in Balances first.</p>
       </div>
       <ErrorText>{error ?? notUsed}</ErrorText>
       {confirming ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="w-full text-sm text-muted">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-full">
             {confirming === "replace" ? "The current link will stop working. Picks are kept." : `The link will stop working${picked.length ? ", and the picks go too" : ""}.`}
           </span>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-            Keep
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => (confirming === "replace" ? change("POST", { replace: true }) : change("DELETE"))} disabled={busy || using}>
+          <Button onClick={() => setConfirming(null)}>Keep</Button>
+          <Button variant="primary" onClick={() => (confirming === "replace" ? change("POST", { replace: true }) : change("DELETE"))} disabled={busy || using}>
             {confirming === "replace" ? "Replace" : "Turn off"}
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={use} disabled={busy || using || picked.length === 0}>
+          <Button className="w-full @md:w-auto" onClick={use} disabled={busy || using || picked.length === 0}>
             {using ? "Loading the picks…" : "Use these picks"}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => (link.expired ? change("POST") : setConfirming("replace"))} disabled={busy || using}>
+          <Button variant="ghost" className="flex-1 @md:flex-none" onClick={() => (link.expired ? change("POST") : setConfirming("replace"))} disabled={busy || using}>
             {link.expired ? "Make a new link" : "Replace link"}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming("remove")} disabled={busy || using}>
+          <Button variant="ghost" className="flex-1 @md:flex-none" onClick={() => setConfirming("remove")} disabled={busy || using}>
             Turn off
           </Button>
         </div>

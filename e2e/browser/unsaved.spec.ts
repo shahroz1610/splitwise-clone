@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { receiptImage } from "../../scripts/receipt-image";
-import { expect, INTERCEPT, signInAs, test } from "../support/browser";
+import { expect, INTERCEPT, openMore, openSplit, signInAs, test } from "../support/browser";
 import { newGroup, newUser } from "../support/fixtures";
 
 const QUESTION = "Close this without saving? What you entered will be lost.";
@@ -34,10 +34,11 @@ test("closing a form with something unsaved in it asks first", async ({ page }) 
   const add = page.getByRole("button", { name: "Add expense" }).first();
   for (const [name, close] of waysToClose) {
     await add.click();
+    await openSplit(dialog);
     await dialog.getByRole("button", { name: "By item" }).click();
     await dialog.getByLabel("Item 1 name", { exact: true }).fill("Soup");
     // Also while another split is chosen.
-    await dialog.getByRole("button", { name: "Equally" }).click();
+    await dialog.getByRole("button", { name: "Equally", exact: true }).click();
     Object.assign(answers, { asked: [], yes: false });
     await close(page);
     await expect.poll(() => answers.asked, name).toEqual([QUESTION]);
@@ -57,6 +58,7 @@ test("each kind of change counts, and changing it back doesn't", async ({ page }
   await page.goto(`/groups/${group.id}`);
   await page.getByRole("button", { name: /Dinner/ }).click();
   await dialog.getByRole("button", { name: "Edit" }).click();
+  await openMore(dialog);
   const press = (name: string) => () => dialog.getByRole("button", { name, exact: true }).click();
   const fill = (label: string, text: string) => () => dialog.getByLabel(label, { exact: true }).fill(text);
   let questions = 0;
@@ -109,6 +111,7 @@ test("amounts typed before choosing another split or a single payer count, blank
   const { group, answers, dialog } = await open(page);
   await page.goto(`/groups/${group.id}`);
   await page.getByRole("button", { name: "Add expense" }).first().click();
+  await openSplit(dialog);
   const split = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
   const payer = (name: string) => dialog.getByLabel("Paid by").selectOption(name);
   /** The same as in a new form, as far as it shows. */

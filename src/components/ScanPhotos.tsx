@@ -1,6 +1,6 @@
 "use client";
 
-import { ScanText } from "lucide-react";
+import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_ITEMS } from "@/lib/bill";
@@ -11,7 +11,7 @@ import { ApiError, type RequestBody, request } from "@/lib/request";
 import type { Scan, ScanInOther } from "@/lib/types";
 import { PendingPhotos, thumbnail } from "./Photos";
 import { useGroup } from "./store";
-import { Button, ErrorText } from "./ui";
+import { Button, ErrorText, Notice } from "./ui";
 
 /**
  * The photos in the form of an expense, each with a button to have it read. `onFill` puts what's read into the form and says what it did. It's only called
@@ -26,6 +26,7 @@ export function ScanPhotos({
   currency,
   onBill,
   onFill,
+  onShow,
 }: {
   /** The ones that are still only in this browser. */
   photos: NewPhoto[];
@@ -42,6 +43,8 @@ export function ScanPhotos({
   onBill: { words: string[]; items: number };
   /** With another currency than that, the form changes to it. */
   onFill: (scan: Scan, how: "replace" | "add", currency: string) => string[];
+  /** Go to what was filled in, which is further up. */
+  onShow: () => void;
 }) {
   const { groupId, state, reload } = useGroup();
   const [error, setError] = useState<string | null>(null);
@@ -160,17 +163,14 @@ export function ScanPhotos({
         }
         action={(photo, i) => button(photo.id, `new photo ${i + 1}`, photo.blob)}
       />
-      <p className="flex gap-2 text-xs text-muted">
-        <ScanText size={15} className="mt-px shrink-0" aria-hidden />
-        <span>
-          {saved.length + photos.length ? "Scan" : "Add a photo of the receipt, then scan it: that"} fills in what&apos;s on it, for you to check. The photo is sent to an AI
-          service to be read.
-        </span>
+      <p className="text-small text-muted">
+        {saved.length + photos.length ? "Scan" : "Add a photo of the receipt, then scan it: that"} fills in what&apos;s on it, for you to check. The photo is sent to an AI service
+        to be read.
       </p>
 
       {scanning ? (
-        <div className="flex items-center gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
-          <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-border border-t-fg" aria-hidden />
+        <div className="flex items-center gap-3 rounded-control bg-subtle px-3 py-2.5 text-sm">
+          <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-field/40 border-t-accent" aria-hidden />
           <span role="status" className="flex-1">
             Reading the receipt… This can take up to a minute.
           </span>
@@ -182,7 +182,7 @@ export function ScanPhotos({
         <div ref={outcome} tabIndex={-1} role="status" className="outline-none empty:hidden">
           {error && <ErrorText>{error}</ErrorText>}
           {other && (
-            <div className="space-y-2 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <div className="space-y-2.5 rounded-control bg-subtle px-3 py-2.5 text-sm">
               <p>
                 This receipt is in {other.printed}, and the amount above is in {currency}. {other.choices.length > 1 && "Which currency is it?"}
               </p>
@@ -199,7 +199,7 @@ export function ScanPhotos({
             </div>
           )}
           {waiting && (
-            <div className="space-y-2 rounded-lg bg-subtle px-3 py-2 text-sm">
+            <div className="space-y-2.5 rounded-control bg-subtle px-3 py-2.5 text-sm">
               <p>
                 On the bill already: {joinNames(onBill.words)}. On the receipt: {waiting.scan.items.length === 1 ? "1 item" : `${waiting.scan.items.length} items`}
                 {waiting.currency !== currency && ` in ${waiting.currency}, instead of ${currency}`}.
@@ -218,18 +218,23 @@ export function ScanPhotos({
                 </Button>
               </div>
               {together > MAX_ITEMS && waiting.currency === currency && (
-                <p className="text-xs text-muted">Together that would be more than {MAX_ITEMS} items, which is the most there can be.</p>
+                <p className="text-small text-muted">Together that would be more than {MAX_ITEMS} items, which is the most there can be.</p>
               )}
             </div>
           )}
           {done && (
-            <ul className="space-y-1.5 rounded-lg bg-subtle px-3 py-2 text-sm">
-              {done.map((line, i) => (
-                <li key={line} className={i ? "break-words text-muted" : "break-words"}>
-                  {line}
-                </li>
-              ))}
-            </ul>
+            <Notice icon={Check}>
+              <ul className="space-y-1.5">
+                {done.map((line, i) => (
+                  <li key={line} className={i ? "text-muted" : undefined}>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+              <Button type="button" size="sm" className="mt-2.5" onClick={onShow}>
+                Show the items
+              </Button>
+            </Notice>
           )}
         </div>
       )}

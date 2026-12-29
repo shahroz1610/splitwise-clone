@@ -6,6 +6,7 @@ import { isInstalled, isIos } from "@/lib/device";
 import { onNews } from "@/lib/kept";
 import { leaveFor, reloadPage } from "@/lib/leave";
 import { stopRequests } from "@/lib/request";
+import { Button, Card, IconButton } from "./ui";
 
 const DISMISS_KEY = "splitwisely-install-dismissed";
 
@@ -136,27 +137,21 @@ export function InstallPrompt({ className }: { className?: string }) {
 
   return (
     <div className={className}>
-      <div className="flex items-start gap-3 rounded-xl border border-border bg-surface p-3 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">Install Splitwisely</p>
-          <p className="mt-0.5 text-xs text-muted">{deferred ? "Add it to your home screen and open it like an app." : "Tap Share, then Add to Home Screen."}</p>
+      <Card className="flex items-center gap-3 py-2 pr-2 pl-4">
+        {!deferred && <Share size={20} className="shrink-0 text-muted" aria-hidden />}
+        <div className="min-w-0 flex-1 py-1">
+          <p className="font-semibold">Install Splitwisely</p>
+          <p className="text-small text-muted">{deferred ? "Add it to your home screen and open it like an app." : "Tap Share, then Add to Home Screen."}</p>
         </div>
-        {deferred ? (
-          <button type="button" onClick={install} className="h-10 shrink-0 rounded-lg bg-accent px-3 text-sm font-medium text-accent-fg">
+        {deferred && (
+          <Button size="sm" onClick={install}>
             Install
-          </button>
-        ) : (
-          <Share size={16} className="mt-1 shrink-0 text-muted" aria-hidden />
+          </Button>
         )}
-        <button
-          type="button"
-          onClick={dismiss}
-          className="-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-subtle"
-          aria-label="Dismiss install prompt"
-        >
-          <X size={16} />
-        </button>
-      </div>
+        <IconButton label="Dismiss install prompt" onClick={dismiss}>
+          <X size={18} />
+        </IconButton>
+      </Card>
     </div>
   );
 }

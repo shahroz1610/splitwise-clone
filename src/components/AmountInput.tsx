@@ -13,9 +13,12 @@ const SYMBOLS = [
   [")", "Close bracket"],
 ];
 
+/** For the currency or sign inside of a field, as its `suffix`. */
+export const suffixClass = "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-small text-muted";
+
 /**
  * An amount that can also be typed as a sum, with what it comes to shown underneath. The keypad phones show for amounts
- * has no operators, so touch screens get buttons for them while the field is in use.
+ * has no operators, so touch screens get buttons for them while the field is in use. In a grid or a flex box that wraps, those get a line of their own.
  */
 export function AmountInput({
   label,
@@ -45,7 +48,7 @@ export function AmountInput({
   /** The buttons are about to go, a moment after the field was left. */
   onSymbolsGone?: () => void;
   "aria-invalid"?: boolean;
-} & Pick<ComponentProps<"input">, "onKeyDown" | "enterKeyHint">) {
+} & Pick<ComponentProps<"input">, "id" | "name" | "onKeyDown" | "enterKeyHint">) {
   const input = useRef<HTMLInputElement>(null);
   const locked = useLocked();
   const [active, setActive] = useState(false);
@@ -89,7 +92,7 @@ export function AmountInput({
         {suffix}
       </div>
       {active && !readOnly && !locked && (
-        <div className="order-last hidden basis-full grid-cols-6 gap-1.5 pointer-coarse:grid">
+        <div className="order-last col-span-full hidden basis-full grid-cols-6 gap-1.5 pointer-coarse:grid">
           {SYMBOLS.map(([symbol, name]) => (
             <button
               key={symbol}
@@ -99,14 +102,14 @@ export function AmountInput({
               // Keeps the field focused, and with it the keypad open.
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insert(symbol)}
-              className="h-10 touch-manipulation rounded-lg bg-subtle text-lg active:bg-border"
+              className="h-11 touch-manipulation rounded-control bg-subtle text-lg active:bg-border"
             >
               {symbol}
             </button>
           ))}
         </div>
       )}
-      {isSum && <output className={cx("order-last block basis-full text-right text-xs text-muted", !error && "tabular")}>{error ?? `= ${fmt(cents)}`}</output>}
+      {isSum && <output className={cx("order-last col-span-full block basis-full text-right text-small text-muted", !error && "tabular")}>{error ?? `= ${fmt(cents)}`}</output>}
     </>
   );
 }
