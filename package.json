@@ -23,6 +23,7 @@
     "try-scan": "bun scripts/try-scan.ts"
   },
   "dependencies": {
+    "@supabase/realtime-js": "^2.121.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
     "lucide-react": "^1.96.0",

@@ -44,11 +44,14 @@ async function exec(command: string[], env: Record<string, string | undefined>, 
 async function checkSchema(stack: LocalStack) {
   const ask = (path: string, method = "GET") =>
     fetch(`${stack.apiUrl}/rest/v1/${path}`, { method, headers: { apikey: stack.serviceRoleKey, authorization: `Bearer ${stack.serviceRoleKey}` } }).catch(() => null);
-  // The last migration added the column.
-  if (!(await ask("scans?count=gt.0", "DELETE"))?.ok || !(await ask("rate_lookups?count=gt.0", "DELETE"))?.ok || !(await ask("expenses?select=sent_id&limit=1"))?.ok)
+  // The last migration added the function.
+  if (!(await ask("scans?count=gt.0", "DELETE"))?.ok || !(await ask("rate_lookups?count=gt.0", "DELETE"))?.ok || !(await ask("rpc/may_listen?p_topic=x"))?.ok)
     throw new SetupError(
       "The local database isn't ready or doesn't have the current schema. Try `bun run db:stop`, `bun run db:start`, then `bun run db:reset` (this deletes local data).",
     );
+  // It was off in supabase/config.toml before there were live updates, and a stack that was started then doesn't have it.
+  const realtime = await fetch(`${stack.apiUrl}/realtime/v1/api/ping`, { headers: { apikey: stack.anonKey } }).catch(() => null);
+  if (!realtime?.ok) throw new SetupError("Realtime isn't running in the local stack. Try `bun run db:stop`, then `bun run db:start` (this keeps local data).");
 }
 
 /** Set something of a run that failed aside, and return where it is. Only the last few stay. */

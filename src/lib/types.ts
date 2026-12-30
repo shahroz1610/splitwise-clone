@@ -252,6 +252,19 @@ export interface GroupState {
   };
 }
 
+/** What a browser needs to listen to Supabase Realtime. */
+export interface LiveAccess {
+  url: string;
+  /** The project's public key. */
+  key: string;
+  /** Proves who's asking, until it runs out. */
+  token: string;
+  /** For how many seconds from now. Not until when, because the clock of a device can be wrong. */
+  valid_for: number;
+  /** As in the state of a group: whose token it is. */
+  account: string;
+}
+
 /** What was read from a photo of a receipt, to fill in a bill with. Nobody is on the items yet. */
 export interface Scan {
   description: string | null;

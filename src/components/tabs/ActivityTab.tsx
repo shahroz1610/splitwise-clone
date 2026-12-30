@@ -17,8 +17,8 @@ import {
   Trash2,
   UserCog,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { ApiError, useLatest } from "@/lib/request";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, request, useLatest } from "@/lib/request";
 import type { Activity, DeletedItems as DeletedPage } from "@/lib/types";
 import { DELETED, usePlaces } from "../places";
 import { useGroup } from "../store";
@@ -128,38 +128,60 @@ export function Entries({ list, restoring }: { list: Activity[]; restoring?: Res
 
 /** Everything that can be restored, however long ago it was deleted. */
 function DeletedItems() {
-  const { api, say } = useGroup();
+  const { groupId, state, say } = useGroup();
   const [items, setItems] = useState<Activity[]>([]);
   /** Where to go on; undefined before the first page. */
   const [next, setNext] = useState<number | null | undefined>(undefined);
+  /** How many pages to show. */
+  const pages = useRef(1);
+  const isShown = useRef(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   /** Why something couldn't be restored, when its entry was out of date and may be gone from the list by now. */
   const [outdated, setOutdated] = useState<string | null>(null);
 
   const start = useLatest();
+  /** Load all that's shown, because what's further up may have changed too. `quietly` if nobody asked for it: then nothing says so, also if it fails. */
   const load = useCallback(
-    async (after?: number) => {
+    async (quietly = false) => {
       const isLatest = start();
-      setBusy(true);
-      setError(null);
+      if (!quietly) {
+        setBusy(true);
+        setError(null);
+      }
       try {
-        const page = await api<DeletedPage>("GET", after ? `/deleted?before=${after}` : "/deleted");
-        // The list was started over since.
-        if (!isLatest()) return;
-        setItems((list) => (after ? [...list, ...page.items] : page.items));
-        setNext(page.next);
+        const list: Activity[] = [];
+        let from: number | null = null;
+        for (let n = 0; n === 0 || (n < pages.current && from); n++) {
+          // Not `api`, for the same reason as with comments.
+          const page: DeletedPage = await request<DeletedPage>("GET", `/api/groups/${groupId}/deleted${from ? `?before=${from}` : ""}`);
+          // The list was started over since.
+          if (!isLatest()) return;
+          list.push(...page.items);
+          from = page.next;
+        }
+        isShown.current = true;
+        setItems(list);
+        setNext(from);
+        setError(null);
       } catch (err) {
-        if (isLatest()) setError(err instanceof Error ? err.message : "Could not load the deleted items.");
+        if (isLatest() && !quietly) setError(err instanceof Error ? err.message : "Could not load the deleted items.");
       } finally {
         if (isLatest()) setBusy(false);
       }
     },
-    [api, start],
+    [groupId, start],
   );
+  // Whenever the group is loaded again, something may have been deleted or restored.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is what says so
   useEffect(() => {
+    load(isShown.current);
+  }, [load, state]);
+
+  function more() {
+    if (!error) pages.current++;
     load();
-  }, [load]);
+  }
 
   function onOutdated(message: string) {
     setOutdated(message);
@@ -209,7 +231,7 @@ function DeletedItems() {
       )}
       <ErrorText>{error}</ErrorText>
       {(busy || error || next) && (
-        <Button className="w-full" onClick={() => load(next ?? undefined)} disabled={busy}>
+        <Button className="w-full" onClick={more} disabled={busy}>
           {busy ? "Loading…" : error ? "Try again" : "Show more"}
         </Button>
       )}

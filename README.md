@@ -56,6 +56,8 @@ Built with Next.js (App Router), Tailwind CSS, Recharts and Supabase (Postgres a
 - **Notifications** — turn them on under **Group → Settings** on each device, and hear about it when someone adds, changes, deletes, restores or comments on something you're part of, or when an
   expense that repeats is added; never about what you did yourself. Tapping one opens it, and asks first if you have something unsaved open. Turn single groups off, or hide the details for a phone whose lock screen others can see.
   On an iPhone or iPad this needs the installed app (iOS 16.4 or newer): tap Share, then Add to Home Screen.
+- **Live** — a group that's open follows what others do in it within about a second: expenses, payments, comments, picks and everything else. A form you're filling in keeps what you typed.
+  Without that connection the app works as it does otherwise, and loads what's new when you come back to it.
 - **Offline** — without a connection the installed app shows your groups as they were last loaded, says when that was, and takes new expenses, which are sent once there's a connection
   again. [How it works](#offline-use).
 - **Reminders** — **Remind** next to what someone owes you in **Balances** sends them a notification with the amount, at most once in 24 hours. If they
@@ -104,11 +106,18 @@ What the app is for is in [`PRODUCT.md`](PRODUCT.md), and how it looks and why i
 - **Archiving** a member revokes their access, and they can't come back by invite link until someone restores them.
   **Deleting** one (only possible with no history) leaves no record of them, so replace the link too if they shouldn't return.
   You can't remove yourself.
-- The browser never talks to Supabase. Google sign-in runs through `/auth/login` → Google → `/auth/callback`.
+- The browser talks to Supabase itself for one thing only, [live updates](#live-updates). Google sign-in runs through `/auth/login` → Google → `/auth/callback`.
   Email sign-in, confirmation, and password reset run through `/auth/email/*`.
-  Sessions live in httpOnly cookies (refreshed by `src/proxy.ts`), and all data goes through
-  the route handlers in `src/app/api/`, which use the **service role key**. RLS is on with no policies,
-  so the anon key can't read or write any table.
+  Sessions live in cookies (refreshed by `src/proxy.ts`) that scripts of this site can read, and all data goes through
+  the route handlers in `src/app/api/`, which use the **service role key**. RLS is on with no policies for the app's tables,
+  so the anon key can't read or write any of them, signed in or not.
+  <a id="live-updates"></a>
+- **Live updates only say that something changed.** The database sends an empty message to the group's private channel in Supabase Realtime, and the page answers by loading the group from the app as
+  always. For that the browser gets the project's address, its anon key and the access token of its own sign-in from `/api/live`; never the refresh token or the service role key.
+  With these it can listen to groups that account is active in, which the only policy there is checks (on `realtime.messages`), and ask the function behind it, `may_listen`, the same thing. It can't send anything there.
+  Supabase looks at that when a page connects and when its token is renewed, within the hour. Until then, a page that someone has open as they're archived or signed out elsewhere can still
+  hear _that_ something changed, but no longer load it. Supabase's free plan allows 200 connections at once, one for each open group page, and 2 million Realtime messages a month, and a group
+  that's open is loaded more often than without live updates: a few seconds after opening it, and after each change.
 - **Photos are only for the group.** They're in a private Storage bucket that has no policies, so only the server gets at them. It checks that
   you're an active member each time it sends one, and tells the browser not to keep it. It only takes real JPEG, PNG and WebP files
   of up to 4 MB, and strips their metadata itself, whatever the browser did.
@@ -266,11 +275,13 @@ description. You can leave those out. If you import a changed one, delete the ol
    [`supabase/templates/recovery.html`](supabase/templates/recovery.html). Both templates include `{{ .Token }}`,
    the 6-digit code the app asks for. The built-in mailer is rate-limited; add custom SMTP on that same page
    before the group relies on it.
-5. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
+5. **Close the public channels** — Realtime → Settings: turn **Allow public access** off. The app only uses private ones for its [live updates](#live-updates), so nobody needs the others.
+   Leave Realtime itself on.
+6. **Allow your app's callback** — Authentication → URL Configuration: set _Site URL_ to your production URL and add
    `http://localhost:3000/auth/callback` and `https://<your-app>.vercel.app/auth/callback` to _Redirect URLs_.
-6. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app, and the `VAPID_` ones are for
+7. **Configure env vars**: copy `.env.example` to `.env.local` and fill in the first four values. `CRON_SECRET` is only for the deployed app, and the `VAPID_` ones are for
    [notifications](#notifications), which work in the built app (`bun run build`, then `bun run start`) but not with `bun run dev`.
-7. **Run locally**:
+8. **Run locally**:
 
    ```bash
    bun install
@@ -295,7 +306,7 @@ address and keys come from the local Supabase stack each time, and every command
 
 ```bash
 bun install
-bun run db:start     # Postgres, Auth, Storage and a test mailbox in Docker, with the migrations applied
+bun run db:start     # Postgres, Auth, Storage, Realtime and a test mailbox in Docker, with the migrations applied
 bun run db:seed      # demo users and groups; safe to run again
 bun run dev:local    # the app on http://localhost:3000, using the local database
 ```
@@ -308,6 +319,8 @@ bun run dev:local    # the app on http://localhost:3000, using the local databas
 
 Carla has a made-up UPI ID, to see how Anna would pay her in Goa trip. These accounts exist only on your computer. The passcode for creating a first group is `letmein`. Emails, such as sign-up codes, show up
 at http://127.0.0.1:54324. `bun run db:reset` deletes everything local, stored photos included, and seeds it again; `bun run db:stop` stops Docker and keeps the data.
+
+If your local stack is from before there were live updates, run `bun run db:stop` and `bun run db:start` once, which starts Realtime and keeps the data, and then `bun run db:reset` for the new migration.
 
 **Tests**
 
@@ -322,11 +335,11 @@ bun run test:browser                              # Chromium, mostly phone-sized
 The e2e tests need `db:start`, but not the seed: each one makes its own users and groups and leaves your data alone. What they
 make stays in the local database until `db:reset`. One of them upgrades a filled database from the single-group version with every migration
 there is, and compares it with a new install; it works in databases of its own and deletes them. They run the app on port 3100, and once more without a key for scanning on 3103.
-Stand-ins answer instead of the services for scanning, notifications and exchange rates, so no test reaches a real one. To run a few of them:
+Stand-ins answer instead of the services for scanning, notifications and exchange rates, so no test reaches a real one. Realtime is the real one, in the local stack. To run a few of them:
 `bun run test:browser settings` (by file) or `bun run test:api -t invite` (by name). Reports, traces and the app's log are in `e2e/.output`,
 with the logs and traces of the last five runs that failed. The log also says which pages were asked for, and how that was answered.
 
-Check these by hand, because nothing automated covers them: looking up a rate at the real service, signing in with Google (needs a real Google project), installing the app on a
+Check these by hand, because nothing automated covers them: looking up a rate at the real service, signing in with Google (needs a real Google project), live updates on the hosted project (open a group on two devices), installing the app on a
 phone, paying with real UPI apps (the link, scanning the code, and choosing a saved picture), sharing a link for picking with the phone's own list of apps and what a chat app shows of it, taking a photo with a phone's camera, HEIC photos, Safari, and the deployed site with its daily call. Scanning is tested with a stand-in for OpenRouter, so how well real
 receipts are read isn't: use `bun run try-scan`. Notifications are tested with a stand-in for the push services, so also check on a real
 phone, on Android and on an iPhone from the installed app:
@@ -344,7 +357,7 @@ phone, on Android and on an iPhone from the installed app:
 1. Push this folder to a Git repo and import it in Vercel (framework preset: Next.js — no extra config needed).
 2. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GROUP_PASSCODE` and `CRON_SECRET` (make one up with
    `openssl rand -hex 32`) under **Project → Settings → Environment Variables**. After changing one, deploy again.
-3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 5 above), then create
+3. Deploy, make sure the Vercel URL's `/auth/callback` is in Supabase's Redirect URLs (step 6 above), then create
    your group and share its invite link.
 
 <a id="notifications"></a>
@@ -410,6 +423,8 @@ then deploy the new version straight away: it needs them, and from 007 on the ve
     changed without saying so. The version before this keeps working on it. If you go back to that one, it ignores the ids: an expense that's sent again then, from an app that's still the newer one,
     is there twice.
     Run it before you deploy: without it groups can't be opened.
+18. [`022_live_updates.sql`](supabase/migrations/022_live_updates.sql) — telling open pages that a group changed. Nothing in your tables changes. Run it before or after you deploy: the version before
+    this ignores it, and without it this one works as before, only not live. Then turn off **Allow public access** under Realtime → Settings.
 
 **Before you deploy**, check in the SQL editor of the hosted project that notifications can tell who's still signed in:
 
@@ -419,7 +434,7 @@ select rolbypassrls from pg_roles where rolname = 'postgres';
 ```
 
 Both have to be `true`, as they are on the local stack. If one isn't, 014 still runs, but its function `is_live_session` can't see any sign-ins. Then notifications can't be
-turned on or sent, so leave out the `VAPID_` variables, nobody can save a UPI ID (removing one works), and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
+turned on or sent, so leave out the `VAPID_` variables, nobody can save a UPI ID (removing one works), nothing is live, and **Sign out on all devices** only signs out the device it's used on, and says so. Everything else works.
 
 A backup of the database, as in step 3 below, doesn't have the photos themselves in it.
 
@@ -520,6 +535,8 @@ src/app/api/push/            notifications in one browser
 src/app/api/join/            open an invite, then join
 src/app/api/picks/           open a link for picking, then save what someone had (no account needed)
 public/sw.js                 service worker: the page that's shown offline, and showing notifications
+src/app/api/live/            what a browser needs to listen to changes
+src/lib/live.ts              listens to whether a group changes; `live-reload.ts` next to it decides when to load it again
 src/lib/kept.ts              what's on the device for offline use; `send-waiting.ts` next to it sends the expenses that wait
 src/components/              client UI: group list, join and sign-in screens, store (context), dialogs, expense form, tabs
 ```

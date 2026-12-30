@@ -25,10 +25,12 @@ async function dropLeftovers(owner: SQL) {
 
 /**
  * Make databases that look like a new Supabase project, next to the one the app uses: the parts Supabase provides are copied from that one,
- * and `public` is empty. `run` gets a function that makes one, and one that
- * connects to one of them once more, for doing several things at once. They're all gone when it's done.
+ * and `public` is empty. `run` gets a function that makes one, one that
+ * connects to one of them once more, for doing several things at once, and one that changes something of what Supabase provides. They're all gone when it's done.
  */
-export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>, connectAgain: (db: SQL) => SQL) => Promise<T>): Promise<T> {
+export async function withEmptyProjects<T>(
+  run: (create: () => Promise<SQL>, connectAgain: (db: SQL) => SQL, asAdmin: (db: SQL, statements: string) => Promise<unknown>) => Promise<T>,
+): Promise<T> {
   const url = new URL(assertLocal(stack.dbUrl, "database URL"));
   const container = (await docker(["ps", "--quiet", "--filter", `publish=${url.port}`])).trim();
   if (!/^\w+$/.test(container)) throw new SetupError(`Could not find the container of the local database on port ${url.port}.`);
@@ -37,6 +39,8 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>, con
   // Held for as long as this runs, and let go of by Postgres if it's cut short: the databases of a run belong to whoever has its lock.
   const owner = new SQL(url.href, { max: 1 });
   await owner`select pg_advisory_lock(hashtext(${PREFIX + id}))`;
+  /** As the only role that may change what belongs to Supabase. */
+  const runAsAdmin = (name: string, statements: string) => docker(["exec", "-i", container, "psql", "-U", "supabase_admin", "-d", name, "-q", "-v", "ON_ERROR_STOP=1"], statements);
   const names: string[] = [];
   const connections = new Map<SQL, string>();
   /** Same as the one the app uses, but for the name of the database. */
@@ -64,11 +68,17 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>, con
       "storage",
       "-n",
       "extensions",
+      "-n",
+      "realtime",
+      // One for each day. Without any, nothing can be sent, as in a project where Realtime is off.
+      "-T",
+      "realtime.messages_*",
       "-e",
       "pgcrypto",
       "postgres",
     ]);
-    await docker(["exec", "-i", container, "psql", "-U", "supabase_admin", "-d", base, "-q", "-v", "ON_ERROR_STOP=1"], provided);
+    // The policy for listening is from the app's own schema.
+    await runAsAdmin(base, provided.replace(/^CREATE POLICY [^;]*;$/gm, ""));
     const setup = connect(base);
     // Projects differ in what the API roles get on new tables. With everything, a forgotten `revoke` shows.
     await setup`grant usage on schema public to anon, authenticated, service_role`;
@@ -84,6 +94,7 @@ export async function withEmptyProjects<T>(run: (create: () => Promise<SQL>, con
     return await run(
       async () => open(await createFrom(base)),
       (db) => open(connections.get(db)!),
+      (db, statements) => runAsAdmin(connections.get(db)!, statements),
     );
   } finally {
     for (const db of connections.keys()) await db.close();

@@ -2,8 +2,9 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import type { Account, DefaultSplit, Member, Settings } from "../types";
+import type { Account, DefaultSplit, LiveAccess, Member, Settings } from "../types";
 import { check } from "./check";
+import { HttpError } from "./errors";
 import { timed } from "./http-timing";
 import { allGroupRows, compare, isUuid } from "./rows";
 import { db } from "./supabase";
@@ -60,6 +61,19 @@ export async function getUser(): Promise<AuthUser | null> {
 /** Whether someone's sign-in is still going. After signing out, here or everywhere, a copy of the token stays valid for a while. */
 export async function isLiveSession({ id, session_id }: AuthUser): Promise<boolean> {
   return isUuid(session_id) && (check(await db().rpc("is_live_session", { p_user_id: id, p_session_id: session_id })) as boolean);
+}
+
+/**
+ * What this sign-in needs to connect to Supabase Realtime itself. The token is the one it has anyway, in a cookie that scripts can read, and it only opens what the
+ * database lets signed-in accounts do: listen. Never the refresh token, which would go on working. Nothing for a sign-in that has ended.
+ */
+export async function liveAccess(user: AuthUser): Promise<LiveAccess> {
+  const { url, anonKey } = authEnv();
+  // `user` comes from checking the token in this very session.
+  const { data } = await (await authClient()).auth.getSession();
+  if (!data.session || !(await isLiveSession(user))) throw new HttpError(401, "Sign in to continue.");
+  const { access_token, expires_at = 0 } = data.session;
+  return { url, key: anonKey, token: access_token, valid_for: Math.max(0, expires_at - Math.floor(Date.now() / 1000)), account: accountKey(user) };
 }
 
 /** The part of the user the browser may see: everything except the ids. */

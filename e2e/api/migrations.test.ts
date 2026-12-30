@@ -492,6 +492,88 @@ test.serial("021 changes no expense or payment, can't be run twice, and takes th
   });
 });
 
+// By itself, for the same reason.
+test.serial("022 changes nothing that's there, can't be run twice, and never gets in the way of saving, whatever is wrong with Realtime", async () => {
+  await withEmptyProjects(async (create, connectAgain, asAdmin) => {
+    const db = await create();
+    const at = files.findIndex((name) => name.startsWith("022_"));
+    const start = files.findIndex((name) => name.startsWith("004_"));
+    await migrate(db, files.slice(0, start));
+    await fillSingleGroup(db);
+    await migrate(db, files.slice(start, at));
+    const before = await contents(db);
+    await migrate(db, [files[at]]);
+    expect(await contents(db)).toEqual(before);
+    const schema = await schemaOf(db);
+    await expect(migrate(db, [files[at]])).rejects.toThrow("already exists");
+    await db`rollback`;
+    expect([await contents(db), await schemaOf(db)]).toEqual([before, schema]);
+
+    const [{ group, people }]: { group: string; people: string[] }[] = await db`select group_id as group, array_agg(id order by name) as people from members group by group_id`;
+    const json = (value: unknown) => JSON.stringify(value);
+    let count = 0;
+    /** One of each: a new expense, a comment on it that's deleted again, and someone's picks. Returns how long all of that took. */
+    const save = async () => {
+      const started = performance.now();
+      const bill = { items: [{ name: "Tea", amount_cents: 1000, member_ids: [people[1]] }], tax_cents: 0, tip_cents: 0, discount_cents: 0 };
+      const [{ id }] = await db`
+        select save_expense(p_group_id => ${group}, p_id => null, p_kind => 'expense', p_description => 'Dinner', p_amount_cents => 1000,
+          p_payers => ${json([{ member_id: people[0], paid_cents: 1000 }])}::text::jsonb, p_category => 'food', p_split_type => 'itemized', p_expense_date => '2026-01-01',
+          p_notes => null, p_splits => ${json([{ member_id: people[1], share_cents: 1000 }])}::text::jsonb, p_activity_kind => 'expense_added', p_activity_message => 'Added',
+          p_actor_name => 'A', p_activity_amount_cents => 1000, p_bill => ${json(bill)}::text::jsonb) as id`;
+      await db`select add_comment(${group}, ${id}, ${people[0]}, 'Hello', 'A')`;
+      await db`delete from comments where expense_id = ${id}`;
+      await db`insert into pick_links (group_id, expense_id) values (${group}, ${id})`;
+      await db`insert into picks (group_id, expense_id, item_id, member_id) select group_id, expense_id, id, ${people[1]} from expense_items where expense_id = ${id}`;
+      await db`delete from picks where expense_id = ${id}`;
+      count += 2;
+      const took = performance.now() - started;
+      expect((await contents(db)).activity).toHaveLength(before.activity.length + count);
+      return took;
+    };
+    const sent = async () => Number((await db`select count(*) from realtime.messages`)[0].count);
+
+    // There's no partition yet, so a message has nowhere to go.
+    await save();
+    expect(await sent()).toBe(0);
+    await asAdmin(db, "create table realtime.messages_all partition of realtime.messages default");
+    await save();
+    // One for each of the five changes above, to one channel, and empty but for the id that Realtime puts in.
+    expect(await sent()).toBe(5);
+    expect([...(await db`select distinct topic, extension, event, private, payload - 'id' as payload from realtime.messages`)]).toEqual([
+      { topic: `group:${group}`, extension: "broadcast", event: "changed", private: true, payload: {} },
+    ]);
+
+    // Realtime is busy with its table, as when it adds or removes a day. Five times a moment is all that this can cost.
+    const other = connectAgain(db);
+    await other.begin(async (tx) => {
+      await tx`lock table realtime.messages in access exclusive mode`;
+      expect(await save()).toBeLessThan(5000);
+    });
+    expect(await sent()).toBe(5);
+
+    // A catch-up saves many expenses in one transaction, and an import many rows in one statement. That's one message for each group.
+    await db.begin(async (tx) => {
+      for (let n = 0; n < 3; n++) await tx`insert into activity (group_id, kind, message) select ${group}, 'x', 'x' from generate_series(1, 100)`;
+    });
+    count += 300;
+    expect(await sent()).toBe(6);
+
+    await asAdmin(db, "drop function realtime.send(jsonb, text, text, boolean)");
+    await save();
+    await asAdmin(db, "drop schema realtime cascade");
+    await save();
+
+    // All of a group at once, as its owner would delete it by hand.
+    await db.begin(async (tx) => {
+      const tables = ["splitwise_rows", "activity", "comments", "payments", "expenses", "schedules", "categories", "members"];
+      for (const table of tables) await tx`delete from ${tx(table)} where group_id = ${group}`;
+      await tx`delete from groups where id = ${group}`;
+    });
+    expect(Object.values(await contents(db)).every((rows) => rows === null)).toBe(true);
+  });
+});
+
 test("two of these at the same time leave each other's databases alone, but not what a run that was cut short left behind", async () => {
   const leftover = `migration_test_${crypto.randomUUID().slice(0, 8)}_0`;
   const exists = async () => (await sql`select 1 from pg_database where datname = ${leftover}`).length > 0;
