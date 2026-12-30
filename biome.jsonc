@@ -2,8 +2,8 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    // Next.js rewrites its block in AGENTS.md, and migrations that have already run stay as they are.
-    "includes": ["**", "!bun.lock", "!AGENTS.md", "!supabase/migrations"]
+    // Next.js rewrites its block in AGENTS.md, the design tool writes .impeccable and DESIGN.md, whose YAML at the top Biome would flatten, and migrations that have already run stay as they are.
+    "includes": ["**", "!bun.lock", "!AGENTS.md", "!DESIGN.md", "!.impeccable", "!supabase/migrations"]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 180 },
   "linter": {

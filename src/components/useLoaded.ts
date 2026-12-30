@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isInstalled } from "@/lib/device";
 import { dropCopies, dropGroupCopy, hasSession, keepCopy, keepingSince, readCopy } from "@/lib/kept";
+import type { Load } from "@/lib/live-reload";
 import { ApiError, NoAnswer, request, useLatest } from "@/lib/request";
 
 /** How long to wait for an answer before showing the copy in the meantime. */
@@ -36,10 +37,14 @@ export function useLoaded<T extends { viewer: { account: string } }>(path: strin
   const [loaded, setLoaded] = useState<Loaded<T>>({ data: null, asOf: null, error: null, ended: null });
   const start = useLatest();
   const shown = useRef<{ data: T; at: number } | null>(null);
+  /** The last time that it was loaded, or still is. Everything that was saved before it began is in what comes. */
+  const latest = useRef<Load>({ startedAt: 0, isUnderWay: false });
 
   /** Returns what it loaded, or null if that failed or something newer is on its way. */
   const reload = useCallback(async (): Promise<T | null> => {
     const isLatest = start();
+    const load = { startedAt: performance.now(), isUnderWay: true };
+    latest.current = load;
     const show = (data: T, at: number, why?: AsOf["why"]) => {
       shown.current = { data, at };
       setLoaded({ data, asOf: why ? { at, why } : null, error: null, ended: null });
@@ -92,6 +97,7 @@ export function useLoaded<T extends { viewer: { account: string } }>(path: strin
       }
       return null;
     } finally {
+      load.isUnderWay = false;
       clearTimeout(slow);
     }
   }, [path, start, onNext]);
@@ -115,5 +121,5 @@ export function useLoaded<T extends { viewer: { account: string } }>(path: strin
     return () => clearInterval(timer);
   }, [isOld, reload]);
 
-  return { ...loaded, reload };
+  return { ...loaded, reload, latest };
 }

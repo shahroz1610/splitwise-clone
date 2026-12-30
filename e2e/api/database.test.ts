@@ -416,7 +416,7 @@ describe("only the server's role gets in", () => {
     expect(rows.map((r: { tablename: string }) => r.tablename)).toEqual(TABLES.toSorted());
   });
 
-  test.each(ROLES)("%s can't call any function", async (role) => {
+  test.each(ROLES)("%s can't call any function, except that signed-in ones can ask what they may listen to", async (role) => {
     const rows = await sql`
       select p.proname as name, has_function_privilege(${role}, p.oid, 'execute') as allowed
         from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1`;
@@ -459,6 +459,7 @@ describe("only the server's role gets in", () => {
       "lock_pickers",
       "lock_pickers_first",
       "make_pick_link",
+      "may_listen",
       "member_net",
       "member_upi_id",
       "members_with_history",
@@ -492,9 +493,10 @@ describe("only the server's role gets in", () => {
       "set_deleted",
       "shared_bill",
       "stop_schedule",
+      "tell_listeners",
       "unused_receipt_files",
     ]);
-    expect(rows.filter((r: { allowed: boolean }) => r.allowed)).toEqual([]);
+    expect(rows.flatMap((r: { name: string; allowed: boolean }) => (r.allowed ? [r.name] : []))).toEqual(role === "authenticated" ? ["may_listen"] : []);
   });
 
   test("the public key gets nothing over REST, signed in or not", async () => {

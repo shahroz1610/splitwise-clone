@@ -2,13 +2,13 @@
 
 import { Copy, RefreshCw, Share2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLatest } from "@/lib/request";
+import { request, useLatest } from "@/lib/request";
 import { usePlaces } from "./places";
 import { useGroup } from "./store";
 import { Button, Card, closeEditor, ErrorText, Input, SectionTitle } from "./ui";
 
 export function InviteCard() {
-  const { api, state, isAlone, say } = useGroup();
+  const { groupId, api, state, isAlone, say } = useGroup();
   const { go } = usePlaces();
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -25,22 +25,21 @@ export function InviteCard() {
   const load = useCallback(async () => {
     const isLatest = start();
     try {
-      const { invite_code } = await api<{ invite_code: string }>("GET", "/invite");
+      // Not `api`, for the same reason as with comments.
+      const { invite_code } = await request<{ invite_code: string }>("GET", `/api/groups/${groupId}/invite`);
       if (!isLatest()) return;
       setCode(invite_code);
       setError(null);
     } catch (err) {
       if (isLatest()) setError(err instanceof Error ? err.message : "Could not load the invite link.");
     }
-  }, [api, start]);
+  }, [groupId, start]);
 
+  // Whenever the group is loaded again, someone else may have replaced the link.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is what says so
   useEffect(() => {
-    // load() only sets state after the fetch resolves, so this doesn't cascade renders.
     load();
-    // Someone else may have replaced the link in the meantime.
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, [load]);
+  }, [load, state]);
 
   async function copy() {
     try {

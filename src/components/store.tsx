@@ -11,6 +11,7 @@ import type { PaymentDraft } from "@/lib/payment-draft";
 import { ApiError, type RequestBody, request } from "@/lib/request";
 import type { Bill, Category, Expense, GroupState, Member, Payment, PickLink, Schedule } from "@/lib/types";
 import { Currency, FailedAlert } from "./ui";
+import { useLive } from "./useLive";
 import { type AsOf, useLoaded } from "./useLoaded";
 import { useSending, useWaiting } from "./Waiting";
 
@@ -171,7 +172,7 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
     },
     [show],
   );
-  const { data: state, asOf, error, ended, reload } = useLoaded<GroupState>(`/api/groups/${groupId}/state`, onNext);
+  const { data: state, asOf, error, ended, reload, latest } = useLoaded<GroupState>(`/api/groups/${groupId}/state`, onNext);
   const blocked = ended === 401 ? "signed_out" : ended === 404 ? "not_found" : null;
   const loadError = error ?? (asOf?.why === "offline" ? "There's no connection." : typeof asOf?.why === "object" ? asOf.why.error : null);
 
@@ -182,19 +183,26 @@ export function GroupProvider({ groupId, children }: { groupId: string; children
   const isHeld = dialog !== null && MAY_HOLD_WAITING.includes(dialog.kind);
   useSending(asOf || isHeld ? null : state, waiting, onSent);
 
+  const saving = useRef(0);
+  useLive({ groupId, account: state?.viewer.account, reload, latest, saving });
+
   const api = useCallback(
     async <T,>(method: string, path: string, body?: RequestBody, signal?: AbortSignal): Promise<T> => {
       const started = performance.now();
+      const isChange = method !== "GET";
+      if (isChange) saving.current++;
       try {
         const data = await request<T>(method, `/api/groups/${groupId}${path}`, body, signal);
         console.log(`[timing] ${method} ${path} ${(performance.now() - started).toFixed(0)}ms`);
         // Refresh in the background so the dialog closes as soon as the save lands.
-        if (method !== "GET") void reload();
+        if (isChange) void reload();
         return data;
       } catch (err) {
         // Session expired, this member was removed from the group, or the item is already gone: re-check.
         if (err instanceof ApiError && (err.status === 401 || err.status === 404)) await reload();
         throw err;
+      } finally {
+        if (isChange) saving.current--;
       }
     },
     [groupId, reload],
